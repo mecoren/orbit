@@ -1375,18 +1375,6 @@ export function DiagnosticsSection() {
     localItems()
       .filter((item) => localSelected().has(item.hash))
       .reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
-  // DEV-only 测试数据：规模档 + 生成/清除两步确认（信息来自 appInfo().development）。
-  const devSeedTasks = signal(1200);
-  const devSeedConfirm = signal<{ action: TestDataAction; step: TestDataConfirmStep } | null>(
-    null,
-  );
-  const devSeedCopy = () => {
-    const confirm = devSeedConfirm();
-    return confirm ? testDataConfirmCopy(confirm.action, confirm.step, devSeedTasks()) : null;
-  };
-  const openDevSeedConfirm = (action: TestDataAction) => {
-    devSeedConfirm.set({ action, step: 1 });
-  };
   return (
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="诊断与维护" />
@@ -1539,80 +1527,6 @@ export function DiagnosticsSection() {
           </Text>
         </View>
       </Card>
-      <If when={info.development}>
-        <Card>
-          <Row
-            title="测试数据"
-            summary="写入覆盖项目/标签/子任务/提醒/评论/关联的示例任务（dev-seed- 前缀，不碰手工数据）"
-          />
-          <View class="px-[16px] pb-[12px] flex-row flex-wrap items-center gap-[6px]">
-            <Each of={[300, 1200, 5000]} key={(n) => n}>
-              {(n) => (
-                <Button
-                  size="sm"
-                  variant={devSeedTasks() === n() ? "primary" : "default"}
-                  selected={devSeedTasks() === n()}
-                  accessibilityLabel={`测试数据规模 ${n()}`}
-                  onPress={() => devSeedTasks.set(n())}
-                >
-                  {`${n()} 条`}
-                </Button>
-              )}
-            </Each>
-            <View class="flex-1" />
-            <Button
-              size="sm"
-              busy={devSeedBusy()}
-              accessibilityLabel="生成测试数据"
-              onPress={() => openDevSeedConfirm("seed")}
-            >
-              生成示例数据
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={devSeedBusy()}
-              accessibilityLabel="清除测试数据"
-              onPress={() => openDevSeedConfirm("clear")}
-            >
-              清除示例数据
-            </Button>
-          </View>
-          <If when={devSeedResult() != null}>
-            <View class="px-[16px] py-[10px] border-t border-border">
-              <Text class="text-[12px] text-muted-foreground">
-                上次生成 {devSeedResult()!.created.tasks} 条任务 ·{" "}
-                {devSeedResult()!.created.projects} 个项目 · {devSeedResult()!.created.labels}{" "}
-                个标签 · {devSeedResult()!.created.subtasks} 个子任务 ·{" "}
-                {devSeedResult()!.created.reminders} 个提醒 · 耗时{" "}
-                {devSeedResult()!.elapsed_ms}ms
-              </Text>
-            </View>
-          </If>
-        </Card>
-      </If>
-      <Dialog
-        open={devSeedConfirm() != null}
-        title={devSeedCopy()?.title}
-        summary={devSeedCopy()?.description}
-        cancelText="取消"
-        confirmText={devSeedCopy()?.confirmLabel ?? "继续"}
-        destructive={devSeedConfirm()?.action === "clear" && devSeedConfirm()?.step === 2}
-        onOpenChange={(e) => {
-          if (!e.open) devSeedConfirm.set(null);
-        }}
-        onConfirm={() => {
-          const confirm = devSeedConfirm();
-          if (!confirm) return;
-          if (confirm.step === 1) {
-            devSeedConfirm.set({ action: confirm.action, step: 2 });
-            return;
-          }
-          devSeedConfirm.set(null);
-          if (confirm.action === "seed") void devSeedDemo(devSeedTasks());
-          else void devSeedClear();
-        }}
-      />
       <Dialog
         open={localCleanupOpen()}
         title="清理孤儿附件"
@@ -1726,6 +1640,109 @@ export function DiagnosticsSection() {
           </View>
         </ScrollArea>
       </Dialog>
+    </View>
+  );
+}
+
+
+// ══════════════ 测试数据（GPUI 14 分区同口径；仅开发构建可用） ══════════════
+
+export function TestDataSection() {
+  const info = appInfo();
+  // DEV-only 测试数据：规模档 + 生成/清除两步确认（信息来自 appInfo().development）。
+  const devSeedTasks = signal(1200);
+  const devSeedConfirm = signal<{ action: TestDataAction; step: TestDataConfirmStep } | null>(
+    null,
+  );
+  const devSeedCopy = () => {
+    const confirm = devSeedConfirm();
+    return confirm ? testDataConfirmCopy(confirm.action, confirm.step, devSeedTasks()) : null;
+  };
+  const openDevSeedConfirm = (action: TestDataAction) => {
+    devSeedConfirm.set({ action, step: 1 });
+  };
+  return (
+    <View class="flex-col gap-[6px]">
+      <SettingsTitle text="测试数据" />
+      <If when={info.development}>
+        <Card>
+          <Row
+            title="测试数据"
+            summary="写入覆盖项目/标签/子任务/提醒/评论/关联的示例任务（dev-seed- 前缀，不碰手工数据）"
+          />
+          <View class="px-[16px] pb-[12px] flex-row flex-wrap items-center gap-[6px]">
+            <Each of={[300, 1200, 5000]} key={(n) => n}>
+              {(n) => (
+                <Button
+                  size="sm"
+                  variant={devSeedTasks() === n() ? "primary" : "default"}
+                  selected={devSeedTasks() === n()}
+                  accessibilityLabel={`测试数据规模 ${n()}`}
+                  onPress={() => devSeedTasks.set(n())}
+                >
+                  {`${n()} 条`}
+                </Button>
+              )}
+            </Each>
+            <View class="flex-1" />
+            <Button
+              size="sm"
+              busy={devSeedBusy()}
+              accessibilityLabel="生成测试数据"
+              onPress={() => openDevSeedConfirm("seed")}
+            >
+              生成示例数据
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={devSeedBusy()}
+              accessibilityLabel="清除测试数据"
+              onPress={() => openDevSeedConfirm("clear")}
+            >
+              清除示例数据
+            </Button>
+          </View>
+          <If when={devSeedResult() != null}>
+            <View class="px-[16px] py-[10px] border-t border-border">
+              <Text class="text-[12px] text-muted-foreground">
+                上次生成 {devSeedResult()!.created.tasks} 条任务 ·{" "}
+                {devSeedResult()!.created.projects} 个项目 · {devSeedResult()!.created.labels}{" "}
+                个标签 · {devSeedResult()!.created.subtasks} 个子任务 ·{" "}
+                {devSeedResult()!.created.reminders} 个提醒 · 耗时{" "}
+                {devSeedResult()!.elapsed_ms}ms
+              </Text>
+            </View>
+          </If>
+        </Card>
+      </If>
+      <Dialog
+        open={devSeedConfirm() != null}
+        title={devSeedCopy()?.title}
+        summary={devSeedCopy()?.description}
+        cancelText="取消"
+        confirmText={devSeedCopy()?.confirmLabel ?? "继续"}
+        destructive={devSeedConfirm()?.action === "clear" && devSeedConfirm()?.step === 2}
+        onOpenChange={(e) => {
+          if (!e.open) devSeedConfirm.set(null);
+        }}
+        onConfirm={() => {
+          const confirm = devSeedConfirm();
+          if (!confirm) return;
+          if (confirm.step === 1) {
+            devSeedConfirm.set({ action: confirm.action, step: 2 });
+            return;
+          }
+          devSeedConfirm.set(null);
+          if (confirm.action === "seed") void devSeedDemo(devSeedTasks());
+          else void devSeedClear();
+        }}
+      />
+      <If when={!info.development}>
+        <Card>
+          <Row title="测试数据" summary="生产构建不提供测试数据播种入口" />
+        </Card>
+      </If>
     </View>
   );
 }

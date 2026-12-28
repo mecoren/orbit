@@ -1046,7 +1046,10 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         .min_w(0.0)
         .gap(SPACE_MD)
         .center_y()
-        .pr(SPACE_MD);
+        .pr(SPACE_MD)
+        // 极小窗 + 最大字号档下行内元信息可能挤到 0 宽：按 GPUI 纸面裁切口径
+        // 收口，不让被压缩的图标/标签溢出到相邻列。
+        .clip_x();
     let keyword = s.search.text.trim();
     let mut title_text = if keyword.is_empty() {
         text(&*task.title)
@@ -1127,8 +1130,6 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .key(format!("reminder-{id}"))
                     .gap(2.0)
                     .center_y()
-                    .min_w(0.0)
-                    .shrink()
                     .help(if fired {
                         format!("提醒已到期（{}）", logic::format_hm(remind_at))
                     } else {
@@ -1151,7 +1152,6 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .key(format!("relation-{id}"))
                     .gap(2.0)
                     .center_y()
-                    .min_w(0.0)
                     .help(format!("关联任务 {count} 个"))
                     .child(meta_icon(&icons::LINK))
                     .child(

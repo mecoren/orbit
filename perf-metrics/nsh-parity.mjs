@@ -96,7 +96,6 @@ const TAURI_ONLY = new Map([
   // ——— 同步引擎序列化：NSH 单入口路由不做 IPC 事件层（引擎构造已接进度发送器）———
   ["cloud_sync_api::result_to_json", "Tauri 事件 payload 序列化；NSH 无 IPC 层"],
   ["csv_import_api::execute_csv_import", "NSH 走可取消作业 start_csv_import_job + 状态轮询"],
-  ["holiday_api::subscribe_holiday_progress", "NSH 以更新中状态 + 取消按钮替代事件流订阅"],
   // 双壳 UI 偏好镜像仅 Tauri↔GPUI；NSH 偏好全量在自身 nsh.json，无 localStorage 载体。
 ]);
 
@@ -363,9 +362,9 @@ const flowChecks = [
     needle: "TL_PAGE = 40",
   },
   {
-    label: "跨壳几何门禁纳入 NSH 10/10 项（SettingsTitle 18px）",
+    label: "跨壳几何门禁纳入 NSH（GPUI 真值 → Rune + NSH）",
     file: "perf-metrics/cross-shell-geometry.mjs",
-    needle: "项 × NSH",
+    needle: "× Rune + NSH",
   },
   {
     label: "计划文档登记第 20 段（时间轴窗口化与几何门禁）",

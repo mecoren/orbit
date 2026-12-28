@@ -1,10 +1,10 @@
 //! 设计 token：间距、控件高、行高、字号、字重、圆角、图标尺寸。
 //!
-//! 取值与 `apps/desktop-gpui/src/ui/tokens.rs` 一致（Apple-inspired 规范）：
+//! 取值与 `apps/desktop-gpui/src/ui/tokens.rs` / `theme.rs` 逐值一致（Arke 规范）：
 //! - 间距 2/4/6/8/10/12/16/20/24；
-//! - 控件高 24/28/30/32/36/48；
-//! - 字号 12/13/15/16/17/20/22/32/56；
-//! - 圆角同心：内嵌控件 6 / 控件 12 / 菜单行 14 / 内容卡 26 / 胶囊 999。
+//! - 控件高 24/26/30/32/36/48；
+//! - 字号 11/12/14/15/20/24；
+//! - 圆角：小控件/标签 4 / 控件·行·卡片 8 / 浮层菜单 12 / 胶囊 999。
 
 #![allow(dead_code)] // 设计 token 成套保留，按页面接线逐项消费。
 
@@ -19,50 +19,75 @@ pub const SPACE_XL: f32 = 16.;
 pub const SPACE_XXL: f32 = 20.;
 pub const SPACE_XXXL: f32 = 24.;
 
-// 控件与行高
+// 控件与行高（Arke）
+/// 主按钮/输入框高度 32。
 pub const CONTROL_HEIGHT: f32 = 32.;
-pub const CONTROL_SMALL: f32 = 24.;
-pub const CONTROL_MEDIUM: f32 = 28.;
-pub const ROW_HEIGHT: f32 = 30.;
-pub const TABLE_HEADER_HEIGHT: f32 = 34.;
-pub const ROW_COMPACT: f32 = 30.;
+/// 小按钮/工具栏控件 26。
+pub const CONTROL_SMALL: f32 = 26.;
+/// 中等图标钮 30。
+pub const CONTROL_MEDIUM: f32 = 30.;
+/// 细按钮/图标钮 24。
+pub const CONTROL_XS: f32 = 24.;
+/// 列表行高（标准 32）。
+pub const ROW_HEIGHT: f32 = 32.;
+/// 表格表头高 30。
+pub const TABLE_HEADER_HEIGHT: f32 = 30.;
+/// 紧凑表行高。
+pub const ROW_COMPACT: f32 = 24.;
+/// 设置行高。
 pub const SETTINGS_ROW_HEIGHT: f32 = 68.;
+/// 分组标题行高。
 pub const GROUP_HEADER_HEIGHT: f32 = 30.;
+/// Logbook 完成日头高度：虚拟列表行高与渲染高度必须同值。
+pub const LOGBOOK_DAY_HEIGHT: f32 = 34.;
+/// 快速添加行高。
 pub const QUICK_ADD_HEIGHT: f32 = 40.;
+/// 单元格水平内边距。
 pub const CELL_PADDING: f32 = 10.;
-pub const TOOLTIP_MAX_WIDTH: f32 = 420.;
+pub const TOOLTIP_MAX_WIDTH: f32 = 360.;
 
 // 壳层
+/// 标题栏高度 48。
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
-pub const PAGE_ACTION_HEIGHT: f32 = 32.;
-pub const PAGE_ACTION_GAP: f32 = 6.;
-pub const NAV_WIDTH: f32 = 184.;
-pub const NAV_RAIL_WIDTH: f32 = 48.;
-pub const NAV_INSET: f32 = 4.;
-pub const NAV_ROW_HEIGHT: f32 = 36.;
-pub const NAV_SECTION_HEIGHT: f32 = 28.;
-// 项目行与导航行同高（Argus 侧栏统一 36；2026-12-15 审计纠偏）。
+/// 待办页工具行 44（Arke 面板工具条）。
+pub const PAGE_ACTION_HEIGHT: f32 = 44.;
+pub const PAGE_ACTION_GAP: f32 = 0.;
+/// 侧导航默认 248 / 折叠 52 / 区间 180–420 / 内缩 8 / 步进 16。
+pub const NAV_WIDTH: f32 = 248.;
+pub const NAV_RAIL_WIDTH: f32 = 52.;
+pub const NAV_INSET: f32 = 8.;
+pub const NAV_ROW_HEIGHT: f32 = 32.;
+pub const NAV_SECTION_HEIGHT: f32 = 32.;
+/// 项目行与导航行同高（Arke 侧栏统一 32）。
 pub const PROJECT_ROW_HEIGHT: f32 = NAV_ROW_HEIGHT;
-pub const STATUS_BAR_HEIGHT: f32 = 31.;
+pub const NAV_MIN_WIDTH: f32 = 180.;
+pub const NAV_MAX_WIDTH: f32 = 420.;
+pub const NAV_KEY_STEP: f32 = 16.;
 pub const DETAILS_WIDTH: f32 = 348.;
-pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
-// 窗控命中区占满标题栏高（hover 满高），图标居中与相邻动作钮同中线。
-pub const CAPTION_BUTTON_HEIGHT: f32 = TITLE_BAR_HEIGHT;
-pub const TAB_BAR_HEIGHT: f32 = 32.;
-pub const TAB_BAR_GAP: f32 = 6.;
+pub const DETAILS_MIN_WIDTH: f32 = 280.;
+pub const DETAILS_MAX_WIDTH: f32 = 640.;
+pub const DETAILS_WINDOW_SHARE: f32 = 0.45;
+pub const CONTENT_MIN_WIDTH_WITH_DETAILS: f32 = 620.;
+/// 窗控按钮：Arke caption 32×32 圆角（垂直居中于 48 标题栏），间距 2、贴右 8。
+pub const CAPTION_BUTTON_WIDTH: f32 = 32.;
+pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
+pub const CAPTION_BUTTON_GAP: f32 = 2.;
+pub const CAPTION_EDGE_PADDING: f32 = 8.;
+pub const TAB_BAR_HEIGHT: f32 = 44.;
+pub const TAB_BAR_GAP: f32 = 0.;
 
-// 字号
-// Apple 字阶（CJK 不低于 12）。
+// 字号（Arke 角色字阶：说明 12 / 元信息 11 / 正文 14 / 分区与对话框 15 /
+// Hero 20 / 页标题 24 / 指标 24；字号档位缩放仍经 theme::font）。
 pub const FONT_CAPTION: f32 = 12.;
-pub const FONT_TINY: f32 = 12.;
-pub const FONT_XS: f32 = 13.;
-pub const FONT_SM: f32 = 15.;
-pub const FONT_MD: f32 = 16.;
-pub const FONT_LG: f32 = 17.;
+pub const FONT_TINY: f32 = 11.;
+pub const FONT_XS: f32 = 12.;
+pub const FONT_SM: f32 = 14.;
+pub const FONT_MD: f32 = 15.;
+pub const FONT_LG: f32 = 15.;
 pub const FONT_XL: f32 = 20.;
-pub const FONT_XXL: f32 = 22.;
-pub const FONT_TITLE: f32 = 32.;
-pub const FONT_METRIC: f32 = 56.;
+pub const FONT_XXL: f32 = 20.;
+pub const FONT_TITLE: f32 = 24.;
+pub const FONT_METRIC: f32 = 24.;
 
 // 字重
 pub const WEIGHT_NORMAL: f32 = 400.;
@@ -79,12 +104,24 @@ pub const ICON_XL: f32 = 20.;
 pub const ICON_BRAND: f32 = 24.;
 
 // 圆角
-pub const RADIUS_INNER: f32 = 6.;
-pub const RADIUS: f32 = 12.;
-pub const RADIUS_MENU: f32 = 14.;
-pub const RADIUS_CARD_INNER: f32 = 18.;
-pub const RADIUS_PANEL: f32 = 20.;
-pub const RADIUS_CARD: f32 = 26.;
+/// 内嵌标签/小控件 4。
+pub const RADIUS_INNER: f32 = 4.;
+/// 控件/按钮/输入框圆角 8。
+pub const RADIUS: f32 = 8.;
+/// 浮层/菜单/对话框 12。
+pub const RADIUS_MENU: f32 = 12.;
+/// 内嵌 tile / 图标块 8。
+pub const RADIUS_CARD_INNER: f32 = 8.;
+/// 面板 8。
+pub const RADIUS_PANEL: f32 = 8.;
+/// 内容卡/列表行 8。
+pub const RADIUS_CARD: f32 = 8.;
+pub const RADIUS_TILE: f32 = 8.;
+/// 标签 / 序号 / 小徽标 4。
+pub const RADIUS_TAG: f32 = 4.;
+/// 头像 / 图标圆角方块 8。
+pub const RADIUS_ICON: f32 = 8.;
+pub const RADIUS_SMALL: f32 = 4.;
 pub const RADIUS_PILL: f32 = 999.;
 
 // 紧凑标签 / 状态胶囊

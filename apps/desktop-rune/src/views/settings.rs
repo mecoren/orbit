@@ -1,8 +1,8 @@
-//! 设置页（13 分区）：外观 / 数据 / 待办 / 日历 / 安全 / 同步 / 备份 /
-//! 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 关于。
+//! 设置页（14 分区，GPUI `SettingsSection::ALL` 同序）：外观 / 数据 / 待办 / 日历 /
+//! 安全 / 同步 / 备份 / 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 测试数据 / 关于。
 //!
-//! 外壳几何照 GPUI `views/settings.rs`：左导航 184、内容最大宽 720、行 44、
-//! 卡头 20/14、卡脚 11。所有开关/表单都落真实数据源（`orbit-core` 或
+//! 外壳几何照 GPUI `views/settings.rs`：左导航 208、内容最大宽 1000、px 24、
+//! 搜索框在内容区顶部与内容列同宽、分区名作 H1 24/600 页标题。所有开关/表单都落真实数据源（`orbit-core` 或
 //! `rune_settings.json`），不摆空壳。
 
 use rune::{Color, El, col, el, icon, row, text};
@@ -17,9 +17,39 @@ use crate::ui::settings::{card_header, label_cell_ex, row_frame};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
+/// 设置页左导航宽（GPUI `views/settings.rs::NAV_WIDTH`：Arke 208）。
+const SETTINGS_NAV_WIDTH: f32 = 208.0;
+/// 设置页内容列最大宽（GPUI `CONTENT_MAX_WIDTH`：Arke page_max_w 1000）。
+const SETTINGS_CONTENT_MAX_WIDTH: f32 = 1000.0;
+
 pub fn render(s: &State, p: &Palette, dark: bool) -> El {
-    let section = s.settings_section.min(12);
+    let section = s.settings_section.min(13);
     let searching = !s.settings_query.text.trim().is_empty();
+    let label = crate::ui::settings::SETTINGS_SECTIONS[section as usize];
+    // 搜索框（GPUI 口径）：移到内容区顶部、与内容列同宽；输入即跨分区过滤。
+    let mut search_input = TextInput::new(&s.settings_query)
+        .placeholder("搜索设置")
+        .leading_icon(&icons::SEARCH)
+        .width(None)
+        .height(32.0);
+    if searching {
+        search_input = search_input.clear_button();
+    }
+    let search_input = search_input
+        .on_edit(|s: &mut State| &mut s.settings_query)
+        .build(s.kit(dark))
+        .key("settings-search-input");
+    let search_row = row()
+        .key("settings-search-row")
+        .w_full()
+        .px(SPACE_XXXL)
+        .pt(SPACE_XL)
+        .justify_center()
+        .child(
+            el().w_full()
+                .max_w(SETTINGS_CONTENT_MAX_WIDTH)
+                .child(search_input),
+        );
     row()
         .key("settings-page")
         .w_full()
@@ -27,57 +57,77 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(nav(s, p, section, dark))
         .child(
             col()
-                .key("settings-scroll")
                 .grow(1.0)
                 .min_w(0.0)
+                .min_h(0.0)
                 .h_full()
-                .scroll(rune::ScrollSpec::default())
-                .px(40.0)
-                .py(SPACE_XXL)
-                .items_center()
+                .child(search_row)
                 .child(
                     col()
-                        .key("settings-column")
+                        .key("settings-scroll")
                         .w_full()
-                        // Argus：内容列 780 基准、最宽 960（窄窗按 780 收缩）。
-                        .max_w(960.0)
-                        .gap(SPACE_XL)
-                        .child(if let Some((ok, message)) = &s.settings_message {
-                            message_banner(p, *ok, message)
-                        } else {
-                            el()
-                        })
-                        .child(if searching {
-                            search_results(s, p)
-                        } else {
-                            match section {
-                                1 => data_card(s, p, dark),
-                                2 => todo_card(s, p),
-                                3 => calendar_card(s, p),
-                                4 => security_card(s, p, dark),
-                                5 => sync_card(s, p, dark),
-                                6 => backup_card(s, p, dark),
-                                7 => shortcut_card(s, p),
-                                8 => template_card(s, p, dark),
-                                9 => conflicts_card(s, p),
-                                10 => notification_card(s, p, dark),
-                                11 => diagnostics_card(s, p),
-                                12 => about_card(s, p),
-                                _ => appearance_card(s, p),
-                            }
-                        }),
-                )
-                .scroll_with_bar(p),
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .items_center()
+                        .scroll(rune::ScrollSpec::default())
+                        .child(
+                            col()
+                                .key("settings-column")
+                                .w_full()
+                                .max_w(SETTINGS_CONTENT_MAX_WIDTH)
+                                .px(SPACE_XXXL)
+                                .pt(SPACE_XXXL)
+                                .pb(SPACE_XXXL)
+                                .gap(SPACE_MD)
+                                .child(if let Some((ok, message)) = &s.settings_message {
+                                    message_banner(p, *ok, message)
+                                } else {
+                                    el()
+                                })
+                                .child(if searching {
+                                    el()
+                                } else {
+                                    text(label)
+                                        .font(theme::style(theme::TEXT_PAGE_TITLE))
+                                        .color(p.ink)
+                                        .pb(SPACE_MD)
+                                })
+                                .child(if searching {
+                                    search_results(s, p)
+                                } else {
+                                    match section {
+                                        1 => data_card(s, p, dark),
+                                        2 => todo_card(s, p),
+                                        3 => calendar_card(s, p),
+                                        4 => security_card(s, p, dark),
+                                        5 => sync_card(s, p, dark),
+                                        6 => backup_card(s, p, dark),
+                                        7 => shortcut_card(s, p),
+                                        8 => template_card(s, p, dark),
+                                        9 => conflicts_card(s, p),
+                                        10 => notification_card(s, p, dark),
+                                        11 => diagnostics_card(s, p),
+                                        12 => test_data_card(s, p),
+                                        13 => about_card(s, p),
+                                        _ => appearance_card(s, p),
+                                    }
+                                }),
+                        )
+                        .scroll_with_bar(p),
+                ),
         )
 }
 
-fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
+/// 设置页左侧导航（GPUI `views/settings.rs` 同口径）：宽 208、行 32 高 px12 圆角 8、
+/// 14 号字；选中为墨色 10% 叠纸面底 + ink 文字（无强调色侧条/描边），关于前一条分隔线。
+fn nav(s: &State, p: &Palette, active: u8, _dark: bool) -> El {
     let item = |key: &'static str, name: &'static str, ic: &'static rune::Icon, idx: u8| {
         let on = active == idx;
-        let glyph = icon(ic, ICON_MD).color(if on { p.ink } else { p.muted });
+        let active_bg = p.nav_selection();
+        let glyph = icon(ic, ICON_MD).color(if on { p.ink } else { p.faint });
         let glyph = match s.icon_pose(key) {
             Some(pose) => glyph.transform_matrix(pose.matrix()),
-            None => glyph.group_scale(1.1),
+            None => glyph,
         };
         row()
             .key(key)
@@ -86,20 +136,16 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
             .help(name)
             .focusable(true)
             .w_full()
-            // Argus 设置分区轨：行 36、选中 sidebar_active 同款强调色浅底 +
-            // 左侧 3×18 主题条（top 8 / r2）；pl14/pr12/gap10、13px。
             .h(NAV_ROW_HEIGHT)
-            .pl(SPACE_LG + SPACE_XXS)
-            .pr(SPACE_LG)
-            .gap(SPACE_TEN)
+            .px(SPACE_LG)
+            .gap(SPACE_MD)
             .center_y()
-            .radius(RADIUS_MENU)
-            .fill(if on { p.sidebar_active() } else { NONE })
+            .radius(RADIUS)
+            .fill(if on { active_bg } else { NONE })
             .border(1.0, NONE)
-            .hover_fill(if on { p.sidebar_active() } else { p.hover })
+            .hover_fill(if on { active_bg } else { p.hover })
             .press_fill(p.press)
             .hover_group()
-            // Argus `section_rail`：只有非当前分区触发图标一次性动效。
             .on_hover_change(move |s: &mut State, hovered: bool, tx: &mut rune::Tx| {
                 if hovered && !on && !s.reduced_motion.get() {
                     s.start_icon_play(key, crate::icon_motion::Motion::of(key));
@@ -107,70 +153,54 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
                 }
             })
             .on_press(move |s: &mut State| s.open_settings(idx))
-            .child(if on {
-                el().absolute(0.0, 8.0)
-                    .w(3.0)
-                    .h(18.0)
-                    .radius(2.0)
-                    .fill(p.accent)
-            } else {
-                el()
-            })
             .child(glyph)
             .child(
                 text(name)
-                    .font(theme::style(theme::TEXT_UI))
+                    .font(if on {
+                        theme::style(theme::TEXT_UI_MEDIUM)
+                    } else {
+                        theme::style(theme::TEXT_UI)
+                    })
                     .color(if on { p.ink } else { p.muted })
                     .grow(1.0)
                     .min_w(0.0)
                     .truncate(),
             )
     };
-    // 搜索框：有内容才挂清空钮（空态不显示 ×，与 Argus 搜索框一致）。
-    let mut search_input = TextInput::new(&s.settings_query)
-        .placeholder("搜索设置")
-        .leading_icon(&icons::SEARCH)
-        .width(None)
-        .height(32.0);
-    if !s.settings_query.text.trim().is_empty() {
-        search_input = search_input.clear_button();
-    }
-    let search_input = search_input
-        .on_edit(|s: &mut State| &mut s.settings_query)
-        .build(s.kit(dark))
-        .key("settings-search-input");
+    let pending = s
+        .settings_data
+        .as_ref()
+        .map(|data| {
+            let listed = data
+                .conflicts
+                .iter()
+                .filter(|conflict| conflict.resolution == "unresolved")
+                .count();
+            // core count_conflicts 为权威总数（列表可能分页截断），
+            // 与本地列表计数取大，兼容未走 load_settings 的单测夹具。
+            listed.max(data.conflict_unresolved_count.max(0) as usize)
+        })
+        .unwrap_or(0);
+    let conflicts = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
+    let conflicts = if pending > 0 {
+        conflicts.child(widgets::count_pill(p, pending))
+    } else {
+        conflicts
+    };
     col()
         .key("settings-nav")
-        .w(NAV_WIDTH)
+        .w(SETTINGS_NAV_WIDTH)
         .h_full()
         .padding(SPACE_MD)
-        .gap(2.0)
-        .fill(p.layer)
+        .gap(SPACE_XXS)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke)
-        .child(
-            text("设置")
-                .font(theme::style(theme::TEXT_14_SEMIBOLD))
-                .color(p.ink)
-                .px(SPACE_LG)
-                .pt(SPACE_MD)
-                .pb(SPACE_LG),
-        )
-        // 设置搜索（Argus `section_search_box`）：输入即跨分区过滤，结果页点开即定位。
-        .child(
-            row()
-                .key("settings-search-row")
-                .w_full()
-                .px(SPACE_SM)
-                .pb(SPACE_MD)
-                .child(el().grow(1.0).min_w(0.0).child(search_input)),
-        )
         .child(
             col()
                 .key("settings-nav-list")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .gap(2.0)
+                .gap(SPACE_XXS)
                 .scroll(rune::ScrollSpec::default())
                 .child(item("set-appearance", "外观", &icons::SUN, 0))
                 .child(item("set-data", "数据", &icons::DATABASE, 1))
@@ -181,39 +211,20 @@ fn nav(s: &State, p: &Palette, active: u8, dark: bool) -> El {
                 .child(item("set-backup", "备份", &icons::HARD_DRIVE, 6))
                 .child(item("set-keys", "快捷键", &icons::KEYBOARD, 7))
                 .child(item("set-template", "模板", &icons::COPY, 8))
-                .child({
-                    let pending = s
-                        .settings_data
-                        .as_ref()
-                        .map(|data| {
-                            let listed = data
-                                .conflicts
-                                .iter()
-                                .filter(|conflict| conflict.resolution == "unresolved")
-                                .count();
-                            // core count_conflicts 为权威总数（列表可能分页截断），
-                            // 与本地列表计数取大，兼容未走 load_settings 的单测夹具。
-                            listed.max(data.conflict_unresolved_count.max(0) as usize)
-                        })
-                        .unwrap_or(0);
-                    let row = item("set-conflicts", "冲突记录", &icons::TRIANGLE_ALERT, 9);
-                    if pending > 0 {
-                        row.child(widgets::count_pill(p, pending))
-                    } else {
-                        row
-                    }
-                })
+                .child(conflicts)
                 .child(item("set-notify", "通知", &icons::BELL, 10))
                 .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
-                .child(item("set-about", "关于", &icons::INFO, 12))
+                .child(item("set-test-data", "测试数据", &icons::FLASK, 12))
+                .child(
+                    el().w_full()
+                        .h(1.0)
+                        .mx(SPACE_LG)
+                        .my(SPACE_XS)
+                        .fill(p.stroke)
+                        .a11y_hidden(),
+                )
+                .child(item("set-about", "关于", &icons::INFO, 13))
                 .scroll_with_bar(p),
-        )
-        .child(
-            text("改动自动保存 · 本地优先")
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint)
-                .px(SPACE_LG)
-                .py(SPACE_MD),
         )
 }
 
@@ -275,7 +286,7 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
     }
     for (name, version, license, _) in OSS_COMPONENTS {
         out.push(DynamicSetting {
-            section: 12,
+            section: 13,
             title: (*name).to_string(),
             description: format!("开源组件 · {version} · {license}"),
             icon: &icons::LAYERS,
@@ -283,7 +294,7 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
     }
     for version in orbit_core::api::changelog_api::changelog_versions() {
         out.push(DynamicSetting {
-            section: 12,
+            section: 13,
             title: format!("{} · {}", version.version, version.date),
             description: format!("更新日志 · {}", version.summary),
             icon: &icons::FILE_TEXT,
@@ -291,7 +302,7 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
     }
     if cfg!(debug_assertions) {
         out.push(DynamicSetting {
-            section: 11,
+            section: 12,
             title: "测试数据（仅开发构建）".to_string(),
             description: "开发辅助 · 一键生成/清除示例任务库（两步确认，不碰手工数据）".to_string(),
             icon: &icons::DATABASE,
@@ -423,7 +434,7 @@ fn search_results(s: &State, p: &Palette) -> El {
             let title_for_locate = title.clone();
             let description = hit.description.clone().unwrap_or_default();
             let icon_ = hit.icon;
-            let about_tab = if section_index == 12 {
+            let about_tab = if section_index == 13 {
                 about_tab_for_title(&title)
             } else {
                 None
@@ -659,8 +670,6 @@ fn appearance_card(s: &State, p: &Palette) -> El {
             ),
         ],
     );
-    card = card.child(theme_preset_rows(s, p));
-    card = card.child(custom_theme_rows(s, p));
     card = card.child(density_motion_rows(s, p));
     card
 }
@@ -712,237 +721,6 @@ fn density_motion_rows(s: &State, p: &Palette) -> El {
             )),
         ))
 }
-
-/// 外观页「主题预设」区：默认墨色 + Tauri 同款 5 套（4 深色 + 日光），
-/// 两行三列色板卡片；点选即应用并切到预设亮暗基底（自定义主题互斥）。
-fn theme_preset_rows(s: &State, p: &Palette) -> El {
-    const ROWS: [[&str; 3]; 2] = [
-        ["default", "obsidian", "deep-sea"],
-        ["twilight", "emerald-night", "daylight"],
-    ];
-    let mut grid = col()
-        .key("theme-preset-grid")
-        .w_full()
-        .gap(SPACE_MD)
-        .px(SPACE_XL)
-        .pb(SPACE_MD);
-    for ids in ROWS {
-        let mut line = row().w_full().gap(SPACE_MD);
-        for id in ids {
-            line = line.child(theme_preset_card(s, p, id));
-        }
-        grid = grid.child(line);
-    }
-    col()
-        .key("theme-preset-section")
-        .w_full()
-        .gap(0.0)
-        .child(
-            row()
-                .key("theme-preset-head")
-                .w_full()
-                .h(36.0)
-                .px(SPACE_XL)
-                .center_y()
-                .child(
-                    text("主题预设")
-                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                        .color(p.muted),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    text("切换即时生效")
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                ),
-        )
-        .child(grid)
-}
-
-fn theme_preset_card(s: &State, p: &Palette, id: &'static str) -> El {
-    let Some(preset) = theme::theme_preset(id) else {
-        return el();
-    };
-    let active = s.theme_preset == preset.id && s.custom_theme_id.is_none();
-    let [accent, background] = theme::preset_preview(preset.id, p.dark);
-    let mode_label = if preset.is_default() {
-        "自适应"
-    } else if preset.dark {
-        "深色"
-    } else {
-        "浅色"
-    };
-    col()
-        .key(format!("theme-preset-{}", preset.id))
-        .role("button")
-        .label(preset.label)
-        .help(preset.label)
-        .focusable(true)
-        .grow(1.0)
-        .min_w(0.0)
-        .h(64.0)
-        .padding(SPACE_MD)
-        .gap(SPACE_SM)
-        .radius(RADIUS_MENU)
-        .fill(if active {
-            p.sidebar_active()
-        } else {
-            p.card_soft()
-        })
-        .border(1.0, if active { p.accent } else { p.stroke })
-        .hover(p.hover_strong)
-        .on_press(move |s: &mut State| s.apply_theme_preset(preset.id))
-        .child(
-            row()
-                .w_full()
-                .h(24.0)
-                .gap(2.0)
-                .radius(6.0)
-                .clip_rounded(6.0)
-                .child(el().grow(1.0).h_full().fill(accent))
-                .child(el().grow(1.0).h_full().fill(background)),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(SPACE_XS)
-                .center_y()
-                .child(
-                    text(preset.label)
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(if active { p.accent } else { p.ink })
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                )
-                .child(
-                    text(mode_label)
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(if active {
-                    icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.accent)
-                } else {
-                    el()
-                }),
-        )
-}
-
-/// 外观页「自定义主题」区：列表点选即应用，行尾编辑；新增/编辑走弹层。
-fn custom_theme_rows(s: &State, p: &Palette) -> El {
-    let mut list = col().key("custom-themes").w_full().gap(0.0);
-    for theme in &s.custom_themes {
-        let id = theme.id.clone();
-        let edit_id = id.clone();
-        let active = s.custom_theme_id.as_deref() == Some(theme.id.as_str());
-        let accent = crate::views::dialogs::parse_hex(&theme.accent, p.accent);
-        list = list.child(
-            row()
-                .key(format!("theme-row-{id}"))
-                .role("button")
-                .label(format!("应用自定义主题 {}", theme.name))
-                .help(format!("应用自定义主题：{}", theme.name))
-                .focusable(true)
-                .w_full()
-                .h(40.0)
-                .px(SPACE_XL)
-                .gap(SPACE_MD)
-                .center_y()
-                .hover(p.hover)
-                .press(p.press)
-                .on_press(move |s: &mut State| s.apply_custom_theme(&id))
-                .child(el().size(12.0, 12.0).radius(6.0).fill(accent))
-                .child(
-                    text(theme.name.clone())
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.ink),
-                )
-                .child(
-                    text(if theme.dark { "深色" } else { "浅色" })
-                        .font(theme::style(theme::TEXT_XS))
-                        .color(p.faint),
-                )
-                .child(el().grow(1.0))
-                .child(if active {
-                    icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.accent)
-                } else {
-                    el()
-                })
-                .child({
-                    let edit_key = format!("theme-edit-{edit_id}");
-                    let glyph = match s.icon_pose(&edit_key) {
-                        Some(pose) => icon(&icons::SQUARE_PEN, ICON_XS)
-                            .color(p.muted)
-                            .transform_matrix(pose.matrix()),
-                        None => icon(&icons::SQUARE_PEN, ICON_XS).color(p.muted),
-                    };
-                    el().key(edit_key.clone())
-                        .role("button")
-                        .focusable(true)
-                        .label("编辑主题")
-                        .help("编辑主题")
-                        .size(24.0, 24.0)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .press(p.press)
-                        .hover_group()
-                        .on_hover_change(widgets::icon_hover_play(edit_key))
-                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
-                            s.open_theme_editor(Some(edit_id.clone()), tx)
-                        })
-                        .child(glyph)
-                }),
-        );
-    }
-    let mut section = col()
-        .key("custom-theme-section")
-        .w_full()
-        .gap(0.0)
-        .child(
-            row()
-                .w_full()
-                .h(36.0)
-                .px(SPACE_XL)
-                .center_y()
-                .child(
-                    text("自定义主题")
-                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                        .color(p.muted),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    el().key("theme-add")
-                        .role("button")
-                        .focusable(true)
-                        .label("新增自定义主题")
-                        .h(24.0)
-                        .px(SPACE_MD)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_theme_editor(None, tx))
-                        .child(
-                            text("+ 新增")
-                                .font(theme::style(theme::TEXT_CAPTION))
-                                .color(p.accent),
-                        ),
-                ),
-        )
-        .child(list);
-    if s.custom_themes.is_empty() {
-        section = section.child(
-            text("在预设亮/暗之上叠加自定义强调色")
-                .font(theme::style(theme::TEXT_XS))
-                .color(p.faint)
-                .px(SPACE_XL)
-                .pb(SPACE_MD),
-        );
-    }
-    section
-}
-
-// ── 待办 ────────────────────────────────────────────────────────────────────
 
 fn todo_card(s: &State, p: &Palette) -> El {
     let retention = s
@@ -1901,7 +1679,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     let mut status_buttons = if compact {
         col().w_full().gap(SPACE_SM)
     } else {
-        row().gap(SPACE_MD)
+        row().w_full().gap(SPACE_MD).flex_wrap()
     }
     .child(action_button(
         p,
@@ -3900,7 +3678,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         Some(info_text(
             p,
             format!(
-                "{} {} · 循迹 v{} · Rune dev ea6b329c",
+                "{} {} · 循迹 v{} · Rune dev 3a1c368d",
                 std::env::consts::OS,
                 std::env::consts::ARCH,
                 env!("CARGO_PKG_VERSION")
@@ -4364,6 +4142,15 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "打开日志目录",
         |s: &mut State| s.open_log_dir(),
     ));
+    settings_card(p, "诊断", "本地库读数与维护（只读聚合）", rows)
+}
+
+// ── 测试数据 ────────────────────────────────────────────────────────────────
+
+/// 测试数据分区（GPUI `SettingsSection::TestData` 同口径）：DEV-only 示例数据播种与清除；
+/// 生产构建不编译该能力，只提示不可用。
+fn test_data_card(s: &State, p: &Palette) -> El {
+    let mut rows: Vec<El> = Vec::new();
     // DEV-only 测试数据（Tauri test-data-section / GPUI dev_seed_section 同口径）：
     // 仅开发构建展示；release 常量折叠不出现入口，service 侧也返回不可用。
     if cfg!(debug_assertions) {
@@ -4488,7 +4275,20 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
             );
         }
     }
-    settings_card(p, "诊断", "本地库读数与维护（只读聚合）", rows)
+    if !cfg!(debug_assertions) {
+        rows.push(setting_row(
+            s,
+            p,
+            "测试数据",
+            Some(info_text(p, "生产构建不提供测试数据播种入口".to_string())),
+        ));
+    }
+    settings_card(
+        p,
+        "测试数据",
+        "开发构建专用的示例数据播种与清除入口；生产构建不编译该能力。",
+        rows,
+    )
 }
 
 // ── 安全 ────────────────────────────────────────────────────────────────────
@@ -4626,13 +4426,13 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev ea6b329c",
+        "dev 3a1c368d",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev ea6b329c",
+        "dev 3a1c368d",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
@@ -5246,7 +5046,9 @@ fn located_row(s: &State, p: &Palette, label: &str, body: El) -> El {
 /// 大字号档（≥1.15×）设置行改上下两段：标题占满整行、控件区独立横向滚动，
 /// 避免 900×600 最小窗里「标题被压缩 + 分段/按钮行横向逃逸」。
 fn settings_compact_rows() -> bool {
-    theme::font_scale() > 1.1
+    // Arke 字号档：0.923 / 1.0 / 1.077 / 1.154 / 1.231；≥ 第 2 档转纵向紧凑行
+    // （对应旧 15px 档位下 1.125/1.25/1.375 的紧凑阈值）。
+    theme::font_scale() > 1.05
 }
 
 fn setting_row(s: &State, p: &Palette, label: &str, control: Option<El>) -> El {

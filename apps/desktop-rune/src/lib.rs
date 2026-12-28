@@ -188,11 +188,12 @@ mod tests {
     }
 
     #[test]
-    fn shell_renders_titlebar_sidebar_statusbar_and_empty_list() {
+    fn shell_renders_titlebar_sidebar_and_empty_list() {
         let rt = boot();
         assert!(rt.find("titlebar").is_some(), "titlebar");
         assert!(rt.find("sidebar").is_some(), "sidebar");
-        assert!(rt.find("statusbar").is_some(), "statusbar");
+        // GPUI 已撤底部状态栏：壳层不再渲染 statusbar。
+        assert!(rt.find("statusbar").is_none(), "statusbar 不应存在");
         assert!(rt.find("todo-card").is_some(), "todo card");
         assert!(rt.find("todo-empty").is_some(), "empty state");
         assert!(rt.find("nav-review").is_some(), "review entry");
@@ -256,9 +257,10 @@ mod tests {
         assert_eq!(rt.state.theme_mode.cycle().cycle().cycle(), start);
     }
 
-    /// 主题预设卡片：点击即应用并切到预设亮暗；自定义主题与亮暗切换互斥；偏好往返。
+    /// GPUI 口径：外观页不再暴露主题预设/自定义主题，旧数据保留但不覆盖色板；
+    /// 亮暗切换仍即时生效。
     #[test]
-    fn theme_preset_cards_apply_and_roundtrip() {
+    fn legacy_theme_presets_are_ignored_by_palette() {
         let dir =
             std::env::temp_dir().join(format!("orbit-rune-theme-preset-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -270,24 +272,22 @@ mod tests {
             s.data_dir = dir.clone();
         });
         rt.frame(0.0);
-        let (x, y) = rt
-            .find("theme-preset-obsidian")
-            .expect("obsidian preset card");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.0);
-        assert_eq!(rt.state.theme_preset, "obsidian");
-        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Dark);
+        assert!(
+            rt.find("theme-preset-obsidian").is_none(),
+            "外观页不应再出现主题预设卡片"
+        );
+        let base_light = crate::theme::Palette::of(false);
+        let base_dark = crate::theme::Palette::of(true);
+        // 旧预设只切亮暗基底（legacy 行为），色板不再被预设覆盖。
+        rt.update(|s, _| s.apply_theme_preset("obsidian"));
         assert_eq!(
             rt.state.palette(false).background,
-            crate::theme::rgb(0x0d1018)
+            base_dark.background,
+            "legacy 预设切到深色基底，但不覆盖 Linear 令牌"
         );
-        assert_eq!(
-            crate::settings::load(&dir).theme_preset.as_deref(),
-            Some("obsidian")
-        );
+        let _ = (base_light, base_dark);
 
-        // 应用自定义主题：退出预设（default），强调色覆盖。
+        // 应用自定义主题：旧数据保留，但强调色/色板不再被覆盖。
         rt.update(|s, _| {
             s.custom_themes.push(crate::settings::CustomTheme {
                 id: "c1".to_string(),
@@ -297,35 +297,23 @@ mod tests {
             });
             s.apply_custom_theme("c1");
         });
-        assert_eq!(rt.state.theme_preset, "default");
-        assert_eq!(rt.state.custom_theme_id.as_deref(), Some("c1"));
-        assert_eq!(rt.state.palette(false).accent, crate::theme::rgb(0xf5d90a));
-
-        // 亮暗模式切换回默认预设并退出自定义主题（Tauri setThemeMode 同口径）。
-        rt.update(|s, _| s.set_theme_mode(crate::state::ThemeMode::Light));
-        assert_eq!(rt.state.theme_preset, "default");
-        assert!(rt.state.custom_theme_id.is_none());
-        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Light);
-
-        // 日光预设切浅色基底并落盘。
-        rt.update(|s, _| s.apply_theme_preset("daylight"));
-        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Light);
         assert_eq!(
-            crate::settings::load(&dir).theme_preset.as_deref(),
-            Some("daylight")
+            rt.state.palette(true).accent,
+            crate::theme::Palette::of(true).accent
         );
-        // 默认预设卡标注「自适应」：点击后恢复跟随系统（不再残留固定亮暗档）。
-        rt.update(|s, _| s.apply_theme_preset("default"));
-        assert_eq!(rt.state.theme_preset, "default");
-        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::System);
+        assert_eq!(rt.state.palette(true).background, base_dark.background);
+
+        rt.update(|s, _| s.set_theme_mode(crate::state::ThemeMode::Light));
+        assert_eq!(rt.state.theme_mode, crate::state::ThemeMode::Light);
+        assert_eq!(rt.state.palette(false).background, base_light.background);
         assert!(rt.state.custom_theme_id.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// R50-6：900×600 最小窗表格横向滚动（整卡最小宽 1020，表头/表体同卡不裁列）；
-    /// 1280×832 宽窗不包横向滚动容器。
+    /// GPUI 表格口径：标题列弹性压缩，900×600 与 1280×832 都铺满可用宽度，
+    /// 不包横向滚动容器（旧「固定最小宽 1020 + 横滚」布局随 Arke 侧栏 248 退场）。
     #[test]
-    fn table_narrow_window_scrolls_horizontally() {
+    fn table_fills_width_without_horizontal_scroll() {
         let make = |width: f32, height: f32| {
             let mut state = State::default();
             state.boot = crate::state::Boot::Ready;
@@ -336,23 +324,23 @@ mod tests {
             state.viewport_h = height;
             Runtime::new(state, app::view, (width, height), Env::new(false, 1.0))
         };
-        let mut narrow = make(900.0, 600.0);
-        narrow.frame(0.0);
-        assert!(
-            narrow.find("table-x-scroll").is_some(),
-            "900 宽应出现表格横向滚动容器"
-        );
-        let (rect, _) = narrow.presented("table-card").expect("table card");
-        assert!(
-            rect[2] >= 1020.0 - 1.0,
-            "表格卡片最小宽应 ≥1020，实际 {rect:?}"
-        );
-        let mut wide = make(1280.0, 832.0);
-        wide.frame(0.0);
-        assert!(
-            wide.find("table-x-scroll").is_none(),
-            "1280 宽不应出现横向滚动容器"
-        );
+        for (width, height) in [(900.0, 600.0), (1280.0, 832.0)] {
+            let mut rt = make(width, height);
+            rt.update(|s, _| {
+                s.viewport_w = width;
+                s.viewport_h = height;
+            });
+            rt.frame(0.0);
+            assert!(
+                rt.find("table-x-scroll").is_none(),
+                "{width} 宽不应出现表格横向滚动容器"
+            );
+            let (rect, _) = rt.presented("table-card").expect("table card");
+            assert!(
+                rect[2] > 0.0 && rect[2] <= width,
+                "{width} 宽表格卡应铺满可用宽度而不溢出：{rect:?}"
+            );
+        }
     }
 
     #[test]
@@ -577,11 +565,16 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_eq!(rt.state.table_sort, crate::state::TableSort::Due);
-        let (x, y) = rt.find("table-col-toggle-3").expect("label column toggle");
+        // 列显隐：点尾部列按钮请求锚定菜单（GPUI 同口径），再经状态动作隐藏「标签」列。
+        let (x, y) = rt.find("table-columns").expect("columns button");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);
-        assert!(rt.state.table_hidden[3], "标签列显隐");
+        assert!(rt.popup_menu().is_some(), "列显隐菜单已请求");
+        rt.update(|_, tx| tx.resolve_popup_menu(None));
+        rt.update(|s, _| s.toggle_table_column(1));
+        rt.frame(0.0);
+        assert!(rt.state.table_hidden[1], "标签列显隐");
 
         rt.update(|s, _| {
             s.view_mode = crate::state::ViewMode::Calendar;
@@ -1379,8 +1372,8 @@ mod tests {
         rt.frame(0.0);
         let standard_h = rt.presented("task-1").expect("标准档任务行").0[3];
         assert!(
-            (standard_h - 30.0).abs() < 0.5,
-            "标准档行高应为 30，实际 {standard_h}"
+            (standard_h - 32.0).abs() < 0.5,
+            "标准档行高应为 32，实际 {standard_h}"
         );
         rt.update(|s, _| s.set_density(Density::Compact));
         rt.frame(0.0);
@@ -1437,7 +1430,7 @@ mod tests {
         state.page = crate::state::Page::Settings;
         state.data_dir =
             std::env::temp_dir().join(format!("orbit-rune-settings-ui-{}", std::process::id()));
-        let expected: [(u8, &str); 13] = [
+        let expected: [(u8, &str); 14] = [
             (0, "theme-segment"),
             (1, "backup-schedule"),
             (2, "retention-segment"),
@@ -1450,7 +1443,8 @@ mod tests {
             (9, "conflict-filter-pending"),
             (10, "digest-time-input"),
             (11, "setting-数据库体积"),
-            (12, "setting-版本"),
+            (12, "setting-测试数据（仅开发构建）"),
+            (13, "setting-版本"),
         ];
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         for (section, key) in expected {
@@ -1580,14 +1574,14 @@ mod tests {
         rt.update(|s, _| s.settings_query = rune::TextEdit::new("rune-kit"));
         rt.frame(0.0);
         let (rect, _) = rt
-            .presented("settings-hit-12-rune-kit")
+            .presented("settings-hit-13-rune-kit")
             .expect("OSS 组件命中行");
         let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_eq!(rt.state.page, crate::state::Page::Settings);
-        assert_eq!(rt.state.settings_section, 12);
+        assert_eq!(rt.state.settings_section, 13);
         assert_eq!(rt.state.about_tab, 3, "命中 OSS 组件应切到开源组件页签");
         assert!(
             rt.state.settings_located_tint("rune-kit") > 0.9,
@@ -2669,7 +2663,7 @@ mod tests {
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(crate::service::Snapshot::default());
         state.page = crate::state::Page::Settings;
-        state.settings_section = 11;
+        state.settings_section = 12;
         state.settings_data = Some(crate::service::SettingsData::default());
         state.set_dev_seed_tasks(5_000);
         state.rebuild_rows();
@@ -3280,8 +3274,8 @@ mod tests {
             quick_view: Some("week".to_string()),
             board_group: Some("按标签".to_string()),
             table_sort: Some("优先级".to_string()),
-            table_widths: Some(vec![78.0, 92.0, 96.0, 104.0, 78.0, 58.0]),
-            table_hidden: Some(vec![false, false, false, false, true, false]),
+            table_widths: Some(vec![96.0, 104.0, 96.0, 96.0, 58.0]),
+            table_hidden: Some(vec![false, true, false, false, false]),
             calendar_mode: Some("时间轴".to_string()),
             calendar_span: Some(3),
             autostart: Some(true),
@@ -3293,7 +3287,7 @@ mod tests {
         assert_eq!(loaded.quick_view.as_deref(), Some("week"));
         assert_eq!(loaded.board_group.as_deref(), Some("按标签"));
         assert_eq!(loaded.table_sort.as_deref(), Some("优先级"));
-        assert_eq!(loaded.table_hidden.as_ref().map(|v| v[4]), Some(true));
+        assert_eq!(loaded.table_hidden.as_ref().map(|v| v[1]), Some(true));
         assert_eq!(loaded.calendar_span, Some(3));
         assert_eq!(loaded.autostart, Some(true));
         prefs.autostart = Some(false);
@@ -3944,10 +3938,11 @@ mod tests {
     /// 显式 MEDIUM/SEMIBOLD 保持绝对权重（与 CSS 显式 font-weight 覆盖根值同语义）。
     #[test]
     fn font_scale_and_weight_levels() {
-        let base = crate::theme::TEXT_UI; // 15 / 400 / lh 21.0
-        let large = crate::theme::scaled(base, 1.25, 400.0);
-        assert!((large.size - 18.75).abs() < 0.01);
-        assert!((large.line_height - 26.25).abs() < 0.01);
+        let base = crate::theme::TEXT_UI; // 14 / 400 / lh 22.4（Arke 正文档）
+        let scale = crate::theme::FONT_SIZE_SCALES[3]; // 15/13
+        let large = crate::theme::scaled(base, scale, 400.0);
+        assert!((large.size - 14.0 * scale).abs() < 0.01);
+        assert!((large.line_height - 22.4 * scale).abs() < 0.01);
         assert!((large.weight - 400.0).abs() < 0.01);
 
         let thin = crate::theme::scaled(base, 1.0, 300.0);
@@ -3962,17 +3957,13 @@ mod tests {
         assert_eq!(crate::theme::FONT_WEIGHT_LABELS.len(), 5);
     }
 
-    /// 分段控件选中文字必须用胶囊对比色（默认墨/白强调色下 `ink` 与胶囊同色
-    /// 会整段不可见）；未选保持 muted。
+    /// GPUI `ui/segmented.rs` 同口径：选中块抬起（浮层面）上文字取 `ink`，未选保持 muted。
     #[test]
-    fn segmented_active_label_uses_on_accent() {
+    fn segmented_active_label_uses_ink() {
         for dark in [false, true] {
             let p = crate::theme::Palette::of(dark);
-            assert_eq!(
-                crate::ui::widgets::segment_label_color(&p, true),
-                p.on_accent
-            );
-            assert_ne!(p.on_accent, p.accent, "选中文字不应与胶囊同色");
+            assert_eq!(crate::ui::widgets::segment_label_color(&p, true), p.ink);
+            assert_ne!(p.ink, p.muted);
             assert_eq!(crate::ui::widgets::segment_label_color(&p, false), p.muted);
         }
     }
@@ -4117,12 +4108,10 @@ mod tests {
             });
             rt.frame(0.0);
             if width == 1280.0 && scale == 1.0 && !dark {
-                // 浮起侧栏卡：外层 184 − 左右 8 外距 − 行左右 4 边距 = 160。
+                // GPUI 平面侧栏：248 − 行左右 8 内缩 = 232。
                 // 防止「修掉溢出却把行缩成内容宽」的回归。
                 let (rect, _) = rt.presented("quick-all").expect("quick-all row");
-                let expected = crate::ui::tokens::NAV_WIDTH
-                    - 2.0 * crate::ui::tokens::SPACE_MD
-                    - 2.0 * crate::ui::tokens::NAV_INSET;
+                let expected = crate::ui::tokens::NAV_WIDTH - 2.0 * crate::ui::tokens::NAV_INSET;
                 assert!(
                     (rect[2] - expected).abs() <= 1.0,
                     "侧栏行宽应为 {expected}，实际 {}",
@@ -4160,7 +4149,7 @@ mod tests {
                 rt.frame(0.0);
                 check(&rt, &format!("{page:?}"), &mut failures);
             }
-            for section in 0..=12u8 {
+            for section in 0..=13u8 {
                 rt.update(|s, _| {
                     s.page = Page::Settings;
                     s.settings_section = section;
@@ -4442,7 +4431,7 @@ mod tests {
     #[test]
     fn detail_sidebar_toggles_closed_on_second_click() {
         let mut rt = boot();
-        assert!(rt.find("sidebar-card").is_some(), "浮起侧栏卡存在");
+        assert!(rt.find("sidebar").is_some(), "侧栏存在");
         let (x, y) = rt.find("toggle-details").expect("详情开关");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
@@ -5762,7 +5751,7 @@ mod tests {
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(crate::service::Snapshot::default());
         state.page = Page::Settings;
-        state.settings_section = 12;
+        state.settings_section = 13;
         state.settings_data = Some(crate::service::SettingsData::default());
         state.update_available = Some(crate::updater::DesktopUpdate {
             version: "9.9.9".to_string(),
@@ -6174,7 +6163,7 @@ mod tests {
                 rt.frame(0.0);
                 check(&rt, &format!("s{scale}/{page:?}"), &mut failures);
             }
-            for section in 0..=12u8 {
+            for section in 0..=13u8 {
                 rt.update(|s, _| {
                     s.page = Page::Settings;
                     s.settings_section = section;
@@ -6400,7 +6389,7 @@ mod tests {
                 check(&rt, &format!("About/{tab}"), &mut failures);
             }
             // 设置 13 分区。
-            for section in 0..=12u8 {
+            for section in 0..=13u8 {
                 rt.update(|s, _| {
                     s.page = Page::Settings;
                     s.settings_section = section;

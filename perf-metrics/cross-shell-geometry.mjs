@@ -1,15 +1,13 @@
 #!/usr/bin/env node
 /**
- * 跨壳视觉几何门禁（零依赖）。
+ * 跨壳视觉几何 / 令牌 / 色板门禁（零依赖，GPUI 为唯一真值）。
  *
- * 口径：
- * - 几何真值 = Tauri/Argus 基线（docs/04 + `apps/desktop-gpui/scripts/check-geometry.mjs`
- *   的 expected）；GPUI 与 Rune 必须逐项相等。
- * - 只锁壳层稳定常量（标题栏/页签/状态栏/侧栏/详情/行高/分组头/表头/设置行/设置标题），
- *   不锁页面内部像素；按钮级差异由截图目检负责。
- * - `ui-entry-parity.mjs` 负责“入口存在”，本脚本负责“入口尺寸”，两者互补。
- *
- * 退出码：0 = 全部相等；1 = 有漂移或解析失败。
+ * 口径（docs/72）：
+ * - GPUI 源码（skin.rs / theme.rs / ui/tokens.rs）是唯一真值，Rune 与 NSH 必须逐字段相等；
+ * - 覆盖：壳层几何（标题栏 48 / 页面工具行 44 / 侧栏 248·52·内缩 8 / 详情 348 /
+ *   行高 32 / 分组头 30 / 表头 30 / 设置行 68 / 控件与圆角 / 字阶）、亮暗完整色板、
+ *   无状态栏/顶部页签/底栏；
+ * - 只锁稳定常量与色板；按钮级观感由截图目检 / style-audit 负责。
  */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -18,27 +16,11 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => readFileSync(join(root, rel), "utf8");
 
-/** Tauri/Argus 基线（与 check-geometry.mjs 的 expected 同源）。 */
-const EXPECTED = {
-  titlebar: 48,
-  tabs: 32,
-  status: 31,
-  nav: 184,
-  details: 348,
-  row: 30,
-  group_header: 30,
-  table_header: 34,
-  settings_row: 68,
-  settings_title: 18,
-};
-
-/** 从 Rust 源码提取 `pub const NAME: f32 = <number|别名>;` 并解析别名。 */
+// ── Rust 常量解析 ───────────────────────────────────────────────────────────
 function rustConsts(source) {
   const raw = new Map();
-  for (const match of source.matchAll(
-    /pub(?:\(crate\))? const (\w+): f32 = ([\d.]+|\w+);/g,
-  )) {
-    raw.set(match[1], match[2]);
+  for (const m of source.matchAll(/pub(?:\(crate\))? const (\w+): f32 = ([\d.]+|\w+);/g)) {
+    raw.set(m[1], m[2]);
   }
   const out = new Map();
   const resolveValue = (value, depth = 0) => {
@@ -51,316 +33,372 @@ function rustConsts(source) {
   return out;
 }
 
-/** 从 GPUI 几何脚本提取 expected 对象，防止两处基线漂移。 */
-function geometryScriptExpected(source) {
-  const block = source.match(/const expected = \{([\s\S]*?)\};/);
-  if (!block) return null;
-  const out = {};
-  for (const match of block[1].matchAll(/(\w+):\s*(\d+)/g)) {
-    out[match[1]] = Number(match[2]);
+// ── 色板解析 ────────────────────────────────────────────────────────────────
+function normColor(hex, alpha = 1) {
+  const n = Number.parseInt(hex, 16);
+  return `${((n >> 16) & 255)},${((n >> 8) & 255)},${n & 255},${Math.round(alpha * 1000)}`;
+}
+
+function parseColorString(text) {
+  const value = String(text ?? "").trim().toLowerCase();
+  let m = value.match(/^#([0-9a-f]{6})$/);
+  if (m) return normColor(m[1], 1);
+  m = value.match(/^#([0-9a-f]{3})$/);
+  if (m) {
+    const [r, g, b] = m[1].split("").map((c) => c + c);
+    return normColor(`${r}${g}${b}`, 1);
   }
+  m = value.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/);
+  if (m) return `${Number(m[1])},${Number(m[2])},${Number(m[3])},${Math.round(Number(m[4] ?? 1) * 1000)}`;
+  return value;
+}
+
+/** 解析 GPUI `skin.rs` 的 `const NAME: SkinPalette = SkinPalette { ... };` 块。 */
+function parseSkinPalette(source, name) {
+  const start = source.indexOf(`const ${name}: SkinPalette = SkinPalette {`);
+  if (start < 0) return null;
+  let i = source.indexOf("{", start);
+  let depth = 0;
+  let end = i;
+  for (; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  const body = source.slice(start, end + 1);
+  const out = {};
+  const skip = new Set(["chart", "priority", "status", "kanban_status", "quick_view"]);
+  for (const m of body.matchAll(/^\s*(\w+):\s*(c|a)\(0x([0-9a-fA-F]{6})(?:,\s*([\d.]+))?\)/gm)) {
+    if (!skip.has(m[1])) out[m[1]] = normColor(m[3], Number(m[4] ?? 1));
+  }
+  for (const m of body.matchAll(/^\s*(\w+):\s*\[([\s\S]*?)\]/gm)) {
+    const items = [];
+    for (const c of m[2].matchAll(/(c|a)\(0x([0-9a-fA-F]{6})(?:,\s*([\d.]+))?\)/g)) {
+      items.push(normColor(c[2], Number(c[3] ?? 1)));
+    }
+    out[m[1]] = items;
+  }
+  // aura: false 等 bool 忽略
   return out;
 }
 
-const gpuiTheme = rustConsts(read("apps/desktop-gpui/src/theme.rs"));
-const gpuiTokens = rustConsts(read("apps/desktop-gpui/src/ui/tokens.rs"));
-const runeTokens = rustConsts(read("apps/desktop-rune/src/ui/tokens.rs"));
-const gpuiSettings = rustConsts(read("apps/desktop-gpui/src/ui/settings.rs"));
-const runeSettings = rustConsts(read("apps/desktop-rune/src/ui/settings.rs"));
-const scriptExpected = geometryScriptExpected(
-  read("apps/desktop-gpui/scripts/check-geometry.mjs"),
-);
+/** 解析 Rune `theme.rs` `Palette::of` 的 if dark / else 两个 `Self { ... }` 块。 */
+function parseRunePalettes(source) {
+  const fnStart = source.indexOf("pub fn of(dark: bool) -> Self {");
+  if (fnStart < 0) return { light: null, dark: null };
+  const block = (from) => {
+    const start = source.indexOf("Self {", from);
+    if (start < 0) return null;
+    let i = source.indexOf("{", start);
+    let depth = 0;
+    let end = i;
+    for (; i < source.length; i += 1) {
+      if (source[i] === "{") depth += 1;
+      else if (source[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    return { body: source.slice(start, end + 1), end };
+  };
+  const darkBlock = block(source.indexOf("if dark {", fnStart));
+  const elseAt = source.indexOf("} else {", darkBlock ? darkBlock.end : fnStart);
+  const lightBlock = block(elseAt);
+  const parse = (body) => {
+    if (!body) return null;
+    const out = {};
+    for (const m of body.matchAll(/(\w+):\s*(rgb|rgba)\(0x([0-9a-fA-F]{6}),?\s*([\d.]+)?\)/g)) {
+      out[m[1]] = normColor(m[3], Number(m[4] ?? 1));
+    }
+    for (const m of body.matchAll(/(\w+):\s*\[([\s\S]*?)\]/g)) {
+      const items = [];
+      for (const c of m[2].matchAll(/(rgb|rgba)\(0x([0-9a-fA-F]{6}),?\s*([\d.]+)?\)/g)) {
+        items.push(normColor(c[2], Number(c[3] ?? 1)));
+      }
+      out[m[1]] = items;
+    }
+    return out;
+  };
+  return { dark: parse(darkBlock?.body), light: parse(lightBlock?.body) };
+}
 
-const gpui = {
-  titlebar: gpuiTheme.get("TITLE_BAR_HEIGHT"),
-  tabs: gpuiTheme.get("TAB_BAR_HEIGHT"),
-  status: gpuiTheme.get("STATUS_HEIGHT"),
-  nav: gpuiTheme.get("NAV_WIDTH"),
-  details: gpuiTheme.get("DETAILS_WIDTH"),
-  row: gpuiTokens.get("ROW_HEIGHT"),
-  group_header: gpuiTokens.get("GROUP_HEADER_HEIGHT"),
-  table_header: gpuiTokens.get("TABLE_HEADER_HEIGHT"),
-  settings_row: gpuiSettings.get("ROW_HEIGHT"),
-  settings_title: gpuiSettings.get("SECTION_TITLE_SIZE"),
+const PALETTE_SCALARS = [
+  "ink", "muted", "faint", "background", "layer", "layer_strong", "flyout",
+  "stroke", "stroke_strong", "control_edge", "control", "control_hover",
+  "control_checked", "hover", "hover_strong", "press", "accent", "accent_ink",
+  "on_accent", "selection", "danger", "on_danger", "ok", "warn", "fav", "scrim",
+  "scroll_thumb", "scroll_thumb_hover", "tip",
+];
+const PALETTE_ARRAYS = {
+  chart: "chart_colors",
+  priority: "priority_colors",
+  status: "status_colors",
+  kanban_status: "kanban_status_colors",
+  quick_view: "quick_view_colors",
 };
-
-const rune = {
-  titlebar: runeTokens.get("TITLE_BAR_HEIGHT"),
-  tabs: runeTokens.get("TAB_BAR_HEIGHT"),
-  status: runeTokens.get("STATUS_BAR_HEIGHT"),
-  nav: runeTokens.get("NAV_WIDTH"),
-  details: runeTokens.get("DETAILS_WIDTH"),
-  row: runeTokens.get("ROW_HEIGHT"),
-  group_header: runeTokens.get("GROUP_HEADER_HEIGHT"),
-  table_header: runeTokens.get("TABLE_HEADER_HEIGHT"),
-  settings_row: runeSettings.get("ROW_HEIGHT"),
-  settings_title: runeSettings.get("SECTION_TITLE_SIZE"),
-};
-
-const nshUi = read("apps/desktop-nsh/app/ui.tsx");
-const nshDetail = read("apps/desktop-nsh/app/detail.tsx");
-const nshMore = read("apps/desktop-nsh/app/more_views.tsx");
-const nshSettings = read("apps/desktop-nsh/app/settings.tsx");
-const nshKit = read("apps/desktop-nsh/app/kit.tsx");
-const firstNumber = (text, re) => {
-  const match = re.exec(text);
-  return match ? Number(match[1]) : undefined;
-};
-// NSH 走 Tailwind 原子类而非 Rust token 常量：按稳定类名锚点提取；settings_title
-// 取 SettingsTitle 原语（18px，与 GPUI/Rune 同档）。
-const nsh = {
-  titlebar: firstNumber(nshUi, /testID="titlebar"[^\n]*h-\[(\d+)px\]/),
-  tabs: firstNumber(nshUi, /export function ViewHeader[\s\S]*?h-\[(\d+)px\]/),
-  status: firstNumber(nshUi, /h-\[(\d+)px\][^\n]*border-t border-border bg-transparent/),
-  nav: firstNumber(nshSettings, /testID="settings-nav"[^\n]*w-\[(\d+)px\]/),
-  details: firstNumber(
-    nshDetail,
-    /w-\[(\d+)px\] h-full shrink-0 flex-col/,
-  ),
-  row: firstNumber(nshUi, /h-\[(\d+)px\][^\n]*data-dragging:opacity-45/),
-  group_header: firstNumber(
-    nshUi,
-    /h-\[(\d+)px\] w-full shrink-0 flex-row items-center gap-\[6px\] px-\[10px\] bg-accent border-b border-border/,
-  ),
-  table_header: firstNumber(
-    nshMore,
-    /h-\[(\d+)px\] shrink-0 flex-row items-center gap-\[8px\] px-\[22px\] border-b border-border/,
-  ),
-  settings_row: firstNumber(
-    nshSettings,
-    /min-h-\[(\d+)px\] py-\[10px\] flex-row items-center gap-\[10px\] px-\[16px\]/,
-  ),
-  settings_title: firstNumber(nshKit, /export function SettingsTitle[\s\S]*?text-\[(\d+)px\]/),
-};
-
-const problems = [];
-const names = Object.keys(EXPECTED);
-// GPUI 壳层几何脚本只覆盖壳层 8 项；设置行/标题两项由本脚本直接对 GPUI/Rune 源码常量。
-const SHELL_BASELINE = [
-  "titlebar",
-  "tabs",
-  "status",
-  "nav",
-  "details",
-  "row",
-  "group_header",
-  "table_header",
+const PALETTE_EXTRA = [
+  "todo_accent", "my_day", "favorite", "done", "calendar_weekend",
+  "calendar_off_day_bg", "holiday_bg", "workday_bg", "calendar_badge_fg",
+  "calendar_spring", "calendar_newmoon", "calendar_today_border",
+  "table_fallback", "kanban_favorite",
 ];
 
-if (!scriptExpected) {
-  problems.push("check-geometry.mjs 未解析到 expected 基线");
-} else {
-  for (const name of SHELL_BASELINE) {
-    if (scriptExpected[name] !== EXPECTED[name]) {
-      problems.push(
-        `基线漂移：${name} 脚本=${scriptExpected[name]} 本表=${EXPECTED[name]}`,
-      );
-    }
-  }
+// ── 真值读取 ────────────────────────────────────────────────────────────────
+const gpuiThemeSrc = read("apps/desktop-gpui/src/theme.rs");
+const gpuiTokensSrc = read("apps/desktop-gpui/src/ui/tokens.rs");
+const gpuiSkinSrc = read("apps/desktop-gpui/src/skin.rs");
+const gpuiTheme = rustConsts(gpuiThemeSrc);
+const gpuiTokens = rustConsts(gpuiTokensSrc);
+const gpuiGet = (name) => gpuiTokens.get(name) ?? gpuiTheme.get(name);
+const gpuiLight = parseSkinPalette(gpuiSkinSrc, "FEISHU_LIGHT");
+const gpuiDark = parseSkinPalette(gpuiSkinSrc, "LINEAR_DARK");
+
+const problems = [];
+const expectEq = (label, got, want) => {
+  if (got !== want) problems.push(`${label}：${got} ≠ 真值 ${want}`);
+};
+
+// GPUI 自身必须齐备（真值自检）。
+const TRUTH_CONSTANTS = {
+  titlebar: "TOOLBAR_HEIGHT",
+  page_bar: "TAB_BAR_HEIGHT",
+  nav: "NAV_WIDTH",
+  nav_rail: "NAV_RAIL",
+  nav_min: "NAV_MIN_WIDTH",
+  nav_max: "NAV_MAX_WIDTH",
+  nav_inset: "NAV_INSET",
+  details: "DETAILS_WIDTH",
+  details_min: "DETAILS_MIN_WIDTH",
+  details_max: "DETAILS_MAX_WIDTH",
+  details_share: "DETAILS_WINDOW_SHARE",
+  content_min_with_details: "CONTENT_MIN_WIDTH_WITH_DETAILS",
+  row: "ROW_HEIGHT",
+  group_header: "GROUP_HEADER_HEIGHT",
+  table_header: "TABLE_HEADER_HEIGHT",
+  logbook_day: "LOGBOOK_DAY_HEIGHT",
+  settings_row: "SETTINGS_ROW_HEIGHT",
+  control: "CONTROL_HEIGHT",
+  control_small: "CONTROL_SMALL",
+  control_medium: "CONTROL_MEDIUM",
+  control_xs: "CONTROL_XS",
+  font_caption: "FONT_CAPTION",
+  font_tiny: "FONT_TINY",
+  font_xs: "FONT_XS",
+  font_sm: "FONT_SM",
+  font_md: "FONT_MD",
+  font_lg: "FONT_LG",
+  font_xl: "FONT_XL",
+  font_xxl: "FONT_XXL",
+  font_title: "FONT_TITLE",
+  font_metric: "FONT_METRIC",
+  radius: "RADIUS",
+  radius_menu: "RADIUS_MENU",
+  radius_card: "RADIUS_CARD",
+  radius_tile: "RADIUS_TILE",
+  radius_tag: "RADIUS_TAG",
+  radius_icon: "RADIUS_ICON",
+  radius_pill: "RADIUS_PILL",
+};
+const truth = {};
+for (const [key, name] of Object.entries(TRUTH_CONSTANTS)) {
+  const value = gpuiGet(name);
+  if (value === undefined) problems.push(`GPUI 真值缺常量 ${name}`);
+  truth[key] = value;
+}
+if (/pub const STATUS_HEIGHT/.test(gpuiThemeSrc + gpuiTokensSrc)) {
+  problems.push("GPUI 仍定义 STATUS_HEIGHT（状态栏已撤）");
+}
+if (!gpuiLight || !gpuiDark) problems.push("GPUI skin.rs 色板解析失败");
+if (gpuiLight && gpuiDark) {
+  expectEq("GPUI 浅色背景", gpuiLight.background, normColor("f5f6f7"));
+  expectEq("GPUI 深色背景", gpuiDark.background, normColor("0e0e10"));
+  expectEq("GPUI 浅色强调", gpuiLight.accent, normColor("3482ff"));
+  expectEq("GPUI 深色强调", gpuiDark.accent, normColor("277af7"));
+  expectEq("GPUI 浅色文字", gpuiLight.ink, normColor("1f2329"));
+  expectEq("GPUI 深色文字", gpuiDark.ink, normColor("ededef"));
 }
 
-for (const [shell, values] of [
-  ["GPUI", gpui],
-  ["Rune", rune],
+// ── Rune ────────────────────────────────────────────────────────────────────
+const runeTokensSrc = read("apps/desktop-rune/src/ui/tokens.rs");
+const runeThemeSrc = read("apps/desktop-rune/src/theme.rs");
+const runeAppSrc = read("apps/desktop-rune/src/app.rs");
+const runeTokens = rustConsts(runeTokensSrc);
+const runeTheme = rustConsts(runeThemeSrc);
+const runeGet = (name) => runeTokens.get(name) ?? runeTheme.get(name);
+const RUNE_MAP = {
+  titlebar: "TITLE_BAR_HEIGHT",
+  page_bar: "PAGE_ACTION_HEIGHT",
+  nav: "NAV_WIDTH",
+  nav_rail: "NAV_RAIL_WIDTH",
+  nav_min: "NAV_MIN_WIDTH",
+  nav_max: "NAV_MAX_WIDTH",
+  nav_inset: "NAV_INSET",
+  details: "DETAILS_WIDTH",
+  details_min: "DETAILS_MIN_WIDTH",
+  details_max: "DETAILS_MAX_WIDTH",
+  details_share: "DETAILS_WINDOW_SHARE",
+  content_min_with_details: "CONTENT_MIN_WIDTH_WITH_DETAILS",
+  row: "ROW_HEIGHT",
+  group_header: "GROUP_HEADER_HEIGHT",
+  table_header: "TABLE_HEADER_HEIGHT",
+  logbook_day: "LOGBOOK_DAY_HEIGHT",
+  settings_row: "SETTINGS_ROW_HEIGHT",
+  control: "CONTROL_HEIGHT",
+  control_small: "CONTROL_SMALL",
+  control_medium: "CONTROL_MEDIUM",
+  control_xs: "CONTROL_XS",
+  font_caption: "FONT_CAPTION",
+  font_tiny: "FONT_TINY",
+  font_xs: "FONT_XS",
+  font_sm: "FONT_SM",
+  font_md: "FONT_MD",
+  font_lg: "FONT_LG",
+  font_xl: "FONT_XL",
+  font_xxl: "FONT_XXL",
+  font_title: "FONT_TITLE",
+  font_metric: "FONT_METRIC",
+  radius: "RADIUS",
+  radius_menu: "RADIUS_MENU",
+  radius_card: "RADIUS_CARD",
+  radius_tile: "RADIUS_TILE",
+  radius_tag: "RADIUS_TAG",
+  radius_icon: "RADIUS_ICON",
+  radius_pill: "RADIUS_PILL",
+};
+for (const [key, name] of Object.entries(RUNE_MAP)) {
+  const got = runeGet(name);
+  if (got === undefined) problems.push(`Rune 缺常量 ${name}`);
+  else expectEq(`Rune ${name}`, got, truth[key]);
+}
+expectEq("Rune 侧栏行高", runeGet("NAV_ROW_HEIGHT"), 32);
+expectEq("Rune 侧栏分组头高", runeGet("NAV_SECTION_HEIGHT"), 32);
+expectEq("Rune 窗控宽", runeGet("CAPTION_BUTTON_WIDTH"), 32);
+expectEq("Rune 窗控高", runeGet("CAPTION_BUTTON_HEIGHT"), 32);
+expectEq("Rune 窗控间距", runeGet("CAPTION_BUTTON_GAP"), 2);
+expectEq("Rune 窗控贴右", runeGet("CAPTION_EDGE_PADDING"), 8);
+if (/pub const STATUS_BAR_HEIGHT/.test(runeTokensSrc) || /fn status_bar/.test(runeAppSrc)) {
+  problems.push("Rune 仍保留状态栏（GPUI 已撤）");
+}
+
+const runePalettes = parseRunePalettes(runeThemeSrc);
+for (const [mode, truthPalette, runePalette] of [
+  ["浅色", gpuiLight, runePalettes.light],
+  ["深色", gpuiDark, runePalettes.dark],
 ]) {
-  for (const name of names) {
-    const got = values[name];
-    if (got === undefined) {
-      problems.push(`${shell} 缺常量：${name}`);
-    } else if (got !== EXPECTED[name]) {
-      problems.push(`${shell} ${name}=${got}，基线=${EXPECTED[name]}`);
-    }
+  if (!runePalette) {
+    problems.push(`Rune ${mode}色板解析失败`);
+    continue;
+  }
+  for (const field of PALETTE_SCALARS) {
+    expectEq(`Rune ${mode} ${field}`, runePalette[field], truthPalette[field]);
+  }
+  for (const [gpuiName, runeName] of Object.entries(PALETTE_ARRAYS)) {
+    const want = JSON.stringify(truthPalette[gpuiName]);
+    const got = JSON.stringify(runePalette[runeName]);
+    if (got !== want) problems.push(`Rune ${mode} ${runeName} 与 GPUI ${gpuiName} 不一致`);
+  }
+  for (const field of PALETTE_EXTRA) {
+    expectEq(`Rune ${mode} ${field}`, runePalette[field], truthPalette[field]);
   }
 }
 
-for (const name of names) {
-  const got = nsh[name];
-  if (got === undefined) {
-    problems.push(`NSH 缺几何锚点：${name}`);
-  } else if (got !== EXPECTED[name]) {
-    problems.push(`NSH ${name}=${got}，基线=${EXPECTED[name]}`);
-  }
-}
-
-// ── 窗口尺寸基线（X-P1-1 补强）：Tauri/GPUI/Rune/NSH 默认 1280×832、最小 900×600 ──
-const WINDOW_BASELINE = { width: 1280, height: 832, minWidth: 900, minHeight: 600 };
-let tauriWindow = {};
-try {
-  const tauriConf = JSON.parse(read("apps/desktop-tauri/src-tauri/tauri.conf.json"));
-  tauriWindow = tauriConf.app?.windows?.find((w) => w.label === "main") ?? {};
-} catch {
-  problems.push("Tauri 窗口配置解析失败：apps/desktop-tauri/src-tauri/tauri.conf.json");
-}
-const nshWindow = (() => {
-  try {
-    const nshConf = JSON.parse(read("apps/desktop-nsh/nsh.json"));
-    return {
-      width: nshConf.window?.defaultSize?.width,
-      height: nshConf.window?.defaultSize?.height,
-      minWidth: nshConf.window?.minSize?.width,
-      minHeight: nshConf.window?.minSize?.height,
-    };
-  } catch {
-    return {};
-  }
-})();
-const runeSpecSrc = read("apps/desktop-rune/src/lib.rs");
-const runeWindow = (() => {
-  const app = runeSpecSrc.match(/AppSpec::new\("循迹", \((\d+(?:\.\d+)?), (\d+(?:\.\d+)?)\)/);
-  const min = runeSpecSrc.match(/min_size: Some\(\((\d+(?:\.\d+)?), (\d+(?:\.\d+)?)\)\)/);
-  return {
-    width: app ? Number(app[1]) : undefined,
-    height: app ? Number(app[2]) : undefined,
-    minWidth: min ? Number(min[1]) : undefined,
-    minHeight: min ? Number(min[2]) : undefined,
-  };
-})();
-const gpuiWindow = {
-  width: gpuiTheme.get("WINDOW_WIDTH"),
-  height: gpuiTheme.get("WINDOW_HEIGHT"),
-  minWidth: gpuiTheme.get("WINDOW_MIN_WIDTH"),
-  minHeight: gpuiTheme.get("WINDOW_MIN_HEIGHT"),
-};
-for (const [shell, values] of [
-  ["Tauri", tauriWindow],
-  ["GPUI", gpuiWindow],
-  ["Rune", runeWindow],
-  ["NSH", nshWindow],
-]) {
-  for (const [key, expected] of Object.entries(WINDOW_BASELINE)) {
-    if (values[key] !== expected) {
-      problems.push(`窗口 ${shell}.${key}=${values[key]}，基线=${expected}`);
-    }
-  }
-}
-
-// ── 圆角 / 字阶 / 色板 token（X-P1-1，2026-12-20）────────────────────────────
-// Tauri 参考不参与；GPUI / Rune 锁同心圆角与字阶常量，NSH 按其主题 token 同口径。
-const RADIUS_BASELINE = { control: 12, menu: 14, card: 26, pill: 999 };
-const TYPE_BASELINE = { caption: 12, body: 15, title: 32, metric: 56 };
-const PALETTE_BASELINE = {
-  air: "#f3f4f6",
-  ink: "#111114",
-  titanium: "#63636a",
-  titanium2: "#9c9ca3",
-  jade: "#1a9e6f",
-  ember: "#d9480f",
-};
-const gpuiRadii = {
-  control: gpuiTokens.get("RADIUS"),
-  menu: gpuiTokens.get("RADIUS_MENU"),
-  card: gpuiTokens.get("RADIUS_CARD"),
-  pill: gpuiTokens.get("RADIUS_PILL"),
-};
-const runeRadii = {
-  control: runeTokens.get("RADIUS"),
-  menu: runeTokens.get("RADIUS_MENU"),
-  card: runeTokens.get("RADIUS_CARD"),
-  pill: runeTokens.get("RADIUS_PILL"),
-};
-const gpuiTypes = {
-  caption: gpuiTokens.get("FONT_CAPTION"),
-  body: gpuiTokens.get("FONT_SM"),
-  title: gpuiTokens.get("FONT_TITLE"),
-  metric: gpuiTokens.get("FONT_METRIC"),
-};
-const runeTypes = {
-  caption: runeTokens.get("FONT_CAPTION"),
-  body: runeTokens.get("FONT_SM"),
-  title: runeTokens.get("FONT_TITLE"),
-  metric: runeTokens.get("FONT_METRIC"),
-};
-for (const [shell, values] of [
-  ["GPUI", gpuiRadii],
-  ["Rune", runeRadii],
-]) {
-  for (const [name, expected] of Object.entries(RADIUS_BASELINE)) {
-    const got = values[name];
-    if (got !== expected) problems.push(`${shell} 圆角 ${name}=${got}，基线=${expected}`);
-  }
-}
-for (const [shell, values] of [
-  ["GPUI", gpuiTypes],
-  ["Rune", runeTypes],
-]) {
-  for (const [name, expected] of Object.entries(TYPE_BASELINE)) {
-    const got = values[name];
-    if (got !== expected) problems.push(`${shell} 字阶 ${name}=${got}，基线=${expected}`);
-  }
-}
-
-// 色板：GPUI/Rune 源码常量 vs NSH 主题 JSON（light 语义 token）。
-const gpuiThemeSrc = read("apps/desktop-gpui/src/theme.rs").split("#[cfg(test)]")[0].toLowerCase();
-const runeThemeSrc = read("apps/desktop-rune/src/theme.rs").split("#[cfg(test)]")[0].toLowerCase();
-for (const [name, hex] of Object.entries(PALETTE_BASELINE)) {
-  const rustHex = hex.slice(1);
-  if (!gpuiThemeSrc.includes(`0x${rustHex}`)) problems.push(`GPUI 色板缺 ${name}=${hex}`);
-  if (!runeThemeSrc.includes(`0x${rustHex}`)) problems.push(`Rune 色板缺 ${name}=${hex}`);
-}
+// ── NSH ─────────────────────────────────────────────────────────────────────
 let nshTheme = {};
 try {
   nshTheme = JSON.parse(read("apps/desktop-nsh/themes/orbit.json"));
 } catch {
-  problems.push("NSH 主题 JSON 解析失败：apps/desktop-nsh/themes/orbit.json");
+  problems.push("NSH 主题 JSON 解析失败");
 }
-const nshCss = nshTheme.cssVars ?? {};
-const nshLight = nshCss.light ?? {};
-const nshThemeVars = nshCss.theme ?? {};
+const nshVars = nshTheme.cssVars?.theme ?? {};
+const nshLight = nshTheme.cssVars?.light ?? {};
+const nshDark = nshTheme.cssVars?.dark ?? {};
 const px = (v) => {
-  const next = v === undefined ? undefined : Number.parseFloat(String(v));
-  return Number.isFinite(next) ? next : undefined;
+  const n = v === undefined ? undefined : Number.parseFloat(String(v));
+  return Number.isFinite(n) ? n : undefined;
 };
-const nshRadii = {
-  control: px(nshThemeVars["radius-sm"]),
-  card: px(nshThemeVars["radius-xl"]),
-  pill: px(nshThemeVars["radius-full"]) === 9999 ? 999 : px(nshThemeVars["radius-full"]),
+expectEq("NSH control-height", px(nshVars["control-height"]), 32);
+expectEq("NSH font-size", px(nshVars["font-size"]), 14);
+expectEq("NSH radius-xs", px(nshVars["radius-xs"]), 4);
+expectEq("NSH radius-md", px(nshVars["radius-md"]), 8);
+expectEq("NSH radius-xl", px(nshVars["radius-xl"]), 12);
+expectEq("NSH card-radius", px(nshVars["card-radius"]), 8);
+expectEq("NSH button-radius", px(nshVars["button-radius"]), 8);
+expectEq("NSH text-field-radius", px(nshVars["text-field-radius"]), 8);
+expectEq("NSH checkbox-radius", px(nshVars["checkbox-radius"]), 4);
+expectEq("NSH dialog-radius", px(nshVars["dialog-radius"]), 12);
+expectEq("NSH menu-radius", px(nshVars["menu-radius"]), 12);
+expectEq("NSH menu-item-radius", px(nshVars["menu-item-radius"]), 8);
+expectEq("NSH snackbar-radius", px(nshVars["snackbar-radius"]), 12);
+expectEq("NSH text-footnote2", px(nshVars["text-footnote2"]), 11);
+expectEq("NSH text-body1", px(nshVars["text-body1"]), 14);
+expectEq("NSH text-title1", px(nshVars["text-title1"]), 24);
+
+const NSH_PALETTE = {
+  ink: ["on-surface", "ink"],
+  muted: ["muted-foreground", "muted"],
+  faint: ["on-surface-variant-actions", "faint"],
+  background: ["surface", "background"],
+  layer: ["card", "layer"],
+  flyout: ["popover", "flyout"],
+  stroke: ["border", "stroke"],
+  accent: ["primary", "accent"],
+  on_accent: ["on-primary", "on_accent"],
+  danger: ["destructive", "danger"],
+  ok: ["success", "ok"],
+  scrim: ["overlay", "scrim"],
 };
-for (const [name, expected] of [
-  ["control", RADIUS_BASELINE.control],
-  ["card", RADIUS_BASELINE.card],
-  ["pill", RADIUS_BASELINE.pill],
-]) {
-  if (nshRadii[name] !== expected) {
-    problems.push(`NSH 圆角 ${name}=${nshRadii[name]}，基线=${expected}`);
-  }
-}
-const nshTypes = {
-  caption: px(nshThemeVars["text-footnote2"]),
-  body: px(nshThemeVars["text-body1"]),
-  title: px(nshThemeVars["text-title1"]),
-};
-for (const [name, expected] of [
-  ["caption", TYPE_BASELINE.caption],
-  ["body", TYPE_BASELINE.body],
-  ["title", TYPE_BASELINE.title],
-]) {
-  if (nshTypes[name] !== expected) {
-    problems.push(`NSH 字阶 ${name}=${nshTypes[name]}，基线=${expected}`);
-  }
-}
-const nshPalette = {
-  air: nshLight["surface"],
-  ink: nshLight["on-surface"],
-  titanium: nshLight["on-surface-variant-summary"],
-  titanium2: nshLight["on-surface-variant-actions"],
-  jade: nshLight["success"],
-  ember: nshLight["error"],
-};
-for (const [name, expected] of Object.entries(PALETTE_BASELINE)) {
-  const got = String(nshPalette[name] ?? "").toLowerCase();
-  if (got !== expected) problems.push(`NSH 色板 ${name}=${got || "缺"}，基线=${expected}`);
+for (const [field, [lightKey, gpuiKey]] of Object.entries(NSH_PALETTE)) {
+  expectEq(`NSH 浅色 ${field}`, parseColorString(nshLight[lightKey]), gpuiLight?.[gpuiKey]);
+  expectEq(`NSH 深色 ${field}`, parseColorString(nshDark[lightKey]), gpuiDark?.[gpuiKey]);
 }
 
+const nshLayout = read("apps/desktop-nsh/app/layout.ts");
+const nshNum = (name) => {
+  const m = nshLayout.match(new RegExp(`export const ${name} = ([\\d.]+);`));
+  return m ? Number(m[1]) : undefined;
+};
+expectEq("NSH NAV_EXPANDED_WIDTH", nshNum("NAV_EXPANDED_WIDTH"), 248);
+expectEq("NSH NAV_COLLAPSED_WIDTH", nshNum("NAV_COLLAPSED_WIDTH"), 52);
+expectEq("NSH NAV_MIN_WIDTH", nshNum("NAV_MIN_WIDTH"), 180);
+expectEq("NSH NAV_MAX_WIDTH", nshNum("NAV_MAX_WIDTH"), 420);
+expectEq("NSH DETAIL_PANE_WIDTH", nshNum("DETAIL_PANE_WIDTH"), 348);
+expectEq("NSH DETAIL_MIN_WIDTH", nshNum("DETAIL_MIN_WIDTH"), 280);
+expectEq("NSH DETAIL_MAX_WIDTH", nshNum("DETAIL_MAX_WIDTH"), 640);
+expectEq("NSH DETAIL_WINDOW_SHARE", nshNum("DETAIL_WINDOW_SHARE"), 0.45);
+expectEq("NSH CONTENT_MIN_WIDTH_WITH_DETAILS", nshNum("CONTENT_MIN_WIDTH_WITH_DETAILS"), 620);
+expectEq("NSH PAPER_GAP", nshNum("PAPER_GAP"), 4);
+expectEq("NSH PAPER_RADIUS", nshNum("PAPER_RADIUS"), 8);
+
+const nshUi = read("apps/desktop-nsh/app/ui.tsx");
+const nshApp = read("apps/desktop-nsh/App.tsx");
+const nshDetailSrc = read("apps/desktop-nsh/app/detail.tsx");
+expectEq("NSH 标题栏高", /testID="titlebar"[^\n]*h-\[(\d+)px\]/.exec(nshUi)?.[1] ? Number(/testID="titlebar"[^\n]*h-\[(\d+)px\]/.exec(nshUi)[1]) : undefined, 48);
+expectEq("NSH 品牌块宽", /w-\[(\d+)px\] shrink-0 flex-row items-center gap-\[10px\]/.exec(nshUi)?.[1] ?? undefined, "248");
+expectEq("NSH 侧栏展开宽", /w-\[(248)px\] h-full shrink-0 flex-col/.test(nshUi), true);
+expectEq("NSH 侧栏折叠宽", /w-\[(52)px\] h-full shrink-0 flex-col/.test(nshUi), true);
+expectEq("NSH 页面头高", /h-\[(\d+)px\] w-full flex-row items-center gap-\[8px\] px-\[16px\]/.exec(nshUi)?.[1] ? Number(/h-\[(\d+)px\] w-full flex-row items-center gap-\[8px\] px-\[16px\]/.exec(nshUi)[1]) : undefined, 44);
+expectEq("NSH 窗控 32×32", /w-\[32px\] h-\[32px\] shrink-0 items-center justify-center rounded-\[8px\]/.test(nshUi), true);
+expectEq("NSH 详情宽", /w-\[(\d+)px\] h-full shrink-0 flex-col/.exec(nshDetailSrc)?.[1] ? Number(/w-\[(\d+)px\] h-full shrink-0 flex-col/.exec(nshDetailSrc)[1]) : undefined, 348);
+if (/<StatusBar\b/.test(nshApp) || /<BottomNav\b/.test(nshApp)) {
+  problems.push("NSH 仍渲染状态栏或底部导航（GPUI 已撤）");
+}
+expectEq("NSH 纸面圆角 8", /mr-\[4px\] mb-\[4px\] rounded-\[8px\] border border-border bg-card/.test(nshApp), true);
+
 if (problems.length > 0) {
-  console.error("[cross-shell-geometry] 失败：");
-  for (const problem of problems) console.error(` - ${problem}`);
+  console.error("[cross-shell-geometry] 失败（GPUI 真值 → Rune/NSH）：");
+  for (const p of problems) console.error(` - ${p}`);
   process.exit(1);
 }
 
 console.log(
-  `CROSS_SHELL_GEOMETRY_OK（${names.length} 项几何 × GPUI/Rune + ${names.length}/${
-    names.length
-  } 项 × NSH；圆角 4 项 + 字阶 4 项 + 色板 6 项 × GPUI/Rune，NSH 圆角 3 项/字阶 3 项/色板 6 项；基线 ${names
-    .map((name) => `${name}=${EXPECTED[name]}`)
-    .join(" / ")}）`,
+  `CROSS_SHELL_GEOMETRY_OK（GPUI 真值 ${Object.keys(TRUTH_CONSTANTS).length} 项几何/控件/字阶/圆角 × Rune + NSH；` +
+    `亮暗色板逐字段 ${PALETTE_SCALARS.length + Object.keys(PALETTE_ARRAYS).length + PALETTE_EXTRA.length} 项 × Rune + NSH 语义映射）`,
 );

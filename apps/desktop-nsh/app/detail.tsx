@@ -429,11 +429,11 @@ export function DetailPanel() {
     <View
       class={
         wide()
-          ? "w-[348px] h-full shrink-0 flex-col py-[8px] pr-[8px]"
-          : "flex-1 min-h-0 flex-col p-[8px]"
+          ? "w-[348px] h-full shrink-0 flex-col mr-[4px] mb-[4px]"
+          : "flex-1 min-h-0 flex-col mr-[4px] mb-[4px]"
       }
     >
-      <View class="flex-1 min-h-0 flex-col rounded-[26px] border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
+      <View class="flex-1 min-h-0 flex-col rounded-[8px] border border-border bg-card overflow-hidden">
       <View class="h-[44px] w-full shrink-0 flex-row items-center gap-[6px] px-[16px]">
         <Text class="flex-1 text-[15px] font-semibold text-foreground">任务详情</Text>
         <IconButton

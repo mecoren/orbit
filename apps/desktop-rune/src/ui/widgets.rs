@@ -143,9 +143,8 @@ pub(crate) fn icon_hover_play(
     }
 }
 
-/// 工具栏图标钮（侧栏折叠 rail）：36×36 玻璃圆钮、图标 16；选中态走墨色
-/// 胶囊 + on_accent（Apple 选中态 = ink，不是蓝）；hover/press 用替换语义。
-/// 指针进入播一次 Argus 同款图标动作，静止回落 `group_scale` 微缩放。
+/// 折叠侧栏条目（GPUI `widgets::rail_item`）：36×36 圆角 8；选中 accent_soft + accent 图标，
+/// 未选中透明底 + muted；指针进入播一次图标动作。
 pub fn icon_button(
     state: &crate::state::State,
     p: &Palette,
@@ -155,12 +154,19 @@ pub fn icon_button(
     active: bool,
     on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
-    let bg = if active { p.accent } else { NONE };
-    let fg = if active { p.on_accent } else { p.muted };
+    let bg = if active { p.accent_soft() } else { NONE };
+    let fg = if active { p.accent } else { p.muted };
+    let hover_fg = if active { p.accent } else { p.ink };
     let key: String = key.into();
     let glyph = match state.icon_pose(&key) {
-        Some(pose) => icon(ic, ICON_MD).color(fg).transform_matrix(pose.matrix()),
-        None => icon(ic, ICON_MD).color(fg).group_scale(1.12),
+        Some(pose) => icon(ic, ICON_MD)
+            .color(fg)
+            .group_color(hover_fg)
+            .transform_matrix(pose.matrix()),
+        None => icon(ic, ICON_MD)
+            .color(fg)
+            .group_color(hover_fg)
+            .group_scale(1.12),
     };
     el().key(key.clone())
         .role("button")
@@ -171,12 +177,71 @@ pub fn icon_button(
         .radius(RADIUS)
         .center()
         .fill(bg)
-        .hover_fill(if active { p.accent } else { p.hover })
+        .hover_fill(if active { p.accent_soft() } else { p.hover })
         .press_fill(p.press)
         .hover_group()
         .on_hover_change(icon_hover_play(key))
         .on_press(on_press)
         .child(glyph)
+}
+
+/// 侧栏页脚图标钮（GPUI `shell::nav_foot_button`）：32×32、圆角 8、纯图标 16；
+/// 选中走中性纸面填充 + 1px hairline + 轻阴影，未选中 hover 出浅灰洗底。
+pub fn foot_icon_button(
+    state: &crate::state::State,
+    p: &Palette,
+    key: impl Into<String>,
+    ic: &'static Icon,
+    name: &'static str,
+    active: bool,
+    on_press: impl Fn(&mut crate::state::State) + 'static,
+) -> El {
+    let active_bg = if p.dark {
+        mix(p.layer, p.ink, 0.07)
+    } else {
+        p.card()
+    };
+    let bg = if active { active_bg } else { NONE };
+    let fg = if active { p.ink } else { p.muted };
+    let key: String = key.into();
+    let glyph = match state.icon_pose(&key) {
+        Some(pose) => icon(ic, ICON_MD).color(fg).transform_matrix(pose.matrix()),
+        None => icon(ic, ICON_MD).color(fg),
+    };
+    let mut button = el()
+        .key(key.clone())
+        .role("button")
+        .label(name)
+        .help(name)
+        .focusable(true)
+        .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
+        .radius(RADIUS)
+        .center()
+        .border(
+            1.0,
+            if active {
+                p.stroke
+            } else {
+                Color { a: 0.0, ..p.stroke }
+            },
+        )
+        .fill(bg)
+        .hover_fill(if active { active_bg } else { p.hover })
+        .press_fill(p.press)
+        .on_hover_change(icon_hover_play(key))
+        .on_press(on_press)
+        .child(glyph);
+    if active {
+        button = button.shadow(
+            0.0,
+            1.0,
+            Color {
+                a: if p.dark { 0.30 } else { 0.08 },
+                ..crate::theme::rgb(0x000000)
+            },
+        );
+    }
+    button
 }
 
 /// 标题栏 / 分段里的小图标钮：24×24 圆形玻璃（hairline + control 面）；指针进入播
@@ -191,10 +256,17 @@ pub fn icon_button_small(
     on_press: impl Fn(&mut crate::state::State) + 'static,
 ) -> El {
     let fg = if active { p.accent } else { p.muted };
+    let hover_fg = if active { p.accent } else { p.ink };
     let key: String = key.into();
     let glyph = match state.icon_pose(&key) {
-        Some(pose) => icon(ic, ICON_SM).color(fg).transform_matrix(pose.matrix()),
-        None => icon(ic, ICON_SM).color(fg).group_scale(1.12),
+        Some(pose) => icon(ic, ICON_SM)
+            .color(fg)
+            .group_color(hover_fg)
+            .transform_matrix(pose.matrix()),
+        None => icon(ic, ICON_SM)
+            .color(fg)
+            .group_color(hover_fg)
+            .group_scale(1.12),
     };
     el().key(key.clone())
         .role("button")
@@ -202,15 +274,10 @@ pub fn icon_button_small(
         .help(name)
         .focusable(true)
         .size(CONTROL_SMALL, CONTROL_SMALL)
-        .radius(RADIUS_PILL)
+        .radius(RADIUS)
         .center()
-        .border(1.0, p.stroke)
-        .fill(if active { p.accent_soft() } else { p.control })
-        .hover_fill(if active {
-            p.accent_soft()
-        } else {
-            p.control_hover
-        })
+        .fill(if active { p.accent_soft() } else { NONE })
+        .hover_fill(if active { p.accent_soft() } else { p.hover })
         .press_fill(p.press)
         .hover_group()
         .on_hover_change(icon_hover_play(key))
@@ -230,8 +297,10 @@ pub fn toolbar_icon_button(
     on_press: impl Fn(&mut crate::state::State, &mut rune::Tx) + 'static,
 ) -> El {
     let name = name.into();
-    // 指针进入播一次 Argus 同款图标动作；rest 时按原样绘制（不建变换层）。
-    let glyph = icon(ic, ICON_MD).color(if active { p.accent } else { p.ink });
+    // GPUI `toolbar_icon_button`：32×32 安静图标钮（透明底，hover 才出浅灰面）。
+    let fg = if active { p.accent } else { p.muted };
+    let hover_fg = if active { p.accent } else { p.ink };
+    let glyph = icon(ic, ICON_MD).color(fg).group_color(hover_fg);
     let glyph = match pose {
         Some(pose) => glyph.transform_matrix(pose.matrix()),
         None => glyph,
@@ -242,23 +311,15 @@ pub fn toolbar_icon_button(
         .help(name)
         .focusable(true)
         .size(CONTROL_HEIGHT, CONTROL_HEIGHT)
-        .radius(RADIUS_PILL)
+        .radius(RADIUS)
         .center()
-        .border(1.0, p.stroke)
-        .fill(if active { p.accent_soft() } else { p.control })
-        .hover_fill(p.control_hover)
+        .fill(NONE)
+        .hover_fill(p.hover)
         .press_fill(p.press)
         .hover_group()
         .on_hover_change(icon_hover_play(key.to_string()))
         .on_press(on_press)
         .child(glyph)
-        .child(
-            el().absolute(0.0, CONTROL_HEIGHT - 1.0)
-                .w_full()
-                .h(1.0)
-                .fill(p.control_edge)
-                .a11y_hidden(),
-        )
 }
 
 /// 侧导航行：36 高、mx 4、px 8、gap 10、圆角 14；Apple 风格：
@@ -278,7 +339,7 @@ pub fn nav_row_ex<S: 'static>(
 ) -> El {
     let key: String = key.into();
     let name: String = name.into();
-    let fg = if active { p.on_accent } else { p.muted };
+    let fg = if active { p.ink } else { p.muted };
     let glyph = icon(ic, ICON_MD).color(fg).group_scale(1.1);
     nav_row_shell(p, key, glyph, name, count, active, draw_indicator).on_press(on_press)
 }
@@ -301,7 +362,7 @@ pub fn nav_row_motion_ex(
     let key: String = key.into();
     let motion_key = key.clone();
     let name: String = name.into();
-    let fg = if active { p.on_accent } else { p.muted };
+    let fg = if active { p.ink } else { p.muted };
     let glyph = icon(ic, ICON_MD).color(fg);
     let glyph = match pose {
         Some(pose) => glyph.transform_matrix(pose.matrix()),
@@ -327,7 +388,8 @@ pub fn nav_row_motion(
     nav_row_motion_ex(p, key, ic, name, count, active, false, pose, on_press)
 }
 
-/// 侧导航行的公共壳（不含 on_press / hover 事件，由调用点按 State 形态挂）。
+/// 侧导航行的公共壳（GPUI `shell::nav_row`）：32 高、mx 8、px 8、gap 8、圆角 8；
+/// 选中采用中性纸面填充 + 1px hairline，图标 16 无独立 tile 底。
 fn nav_row_shell(
     p: &Palette,
     key: String,
@@ -337,16 +399,13 @@ fn nav_row_shell(
     active: bool,
     _draw_indicator: bool,
 ) -> El {
-    let bg = if active { p.accent } else { NONE };
-    let fg = if active { p.on_accent } else { p.ink };
-    let well_bg = if active {
-        Color {
-            a: 0.16,
-            ..p.on_accent
-        }
+    let active_bg = if p.dark {
+        mix(p.layer, p.ink, 0.07)
     } else {
-        p.card_soft()
+        p.card()
     };
+    let bg = if active { active_bg } else { NONE };
+    let fg = p.ink;
     let mut r = row()
         .key(key)
         .role("button")
@@ -356,43 +415,43 @@ fn nav_row_shell(
         .h(NAV_ROW_HEIGHT)
         .mx(NAV_INSET)
         .px(SPACE_MD)
-        .gap(SPACE_TEN)
+        .gap(SPACE_MD)
         .center_y()
-        .radius(RADIUS_MENU)
+        .radius(RADIUS)
+        .border(
+            1.0,
+            if active {
+                p.stroke
+            } else {
+                Color { a: 0.0, ..p.stroke }
+            },
+        )
         .fill(bg)
-        .hover_fill(if active { p.accent } else { p.hover })
+        .hover_fill(if active { active_bg } else { p.hover })
         .press_fill(p.press)
         .hover_group();
     if active {
         r = r.current(rune::Current::Page);
     }
-    r = r
-        .child(
-            el().size(26.0, 26.0)
-                .radius(8.0)
-                .center()
-                .fill(well_bg)
-                .child(glyph),
-        )
-        .child(
-            text(name)
-                .font(crate::theme::style(if active {
-                    crate::theme::TEXT_UI_MEDIUM
-                } else {
-                    crate::theme::TEXT_UI
-                }))
-                .color(fg)
-                .grow(1.0)
-                .truncate(),
-        );
+    r = r.child(glyph).child(
+        text(name)
+            .font(crate::theme::style(if active {
+                crate::theme::TEXT_UI_MEDIUM
+            } else {
+                crate::theme::TEXT_UI
+            }))
+            .color(fg)
+            .grow(1.0)
+            .truncate(),
+    );
     if let Some(count) = count {
         r = r.child(
             text(count.to_string())
-                .font(crate::theme::style(crate::theme::TEXT_CAPTION))
+                .font(crate::theme::style(crate::theme::TEXT_TINY))
                 .color(if active {
                     Color {
                         a: 0.78,
-                        ..p.on_accent
+                        ..p.accent
                     }
                 } else {
                     p.faint
@@ -415,7 +474,8 @@ pub fn nav_row<S: 'static>(
     nav_row_ex(p, key, ic, name, count, active, true, on_press)
 }
 
-/// 侧栏分组头：28 高、px 12、12px MEDIUM、faint（Apple 分组标题）；可选尾部 22 高图标钮。
+/// 侧栏分组头（GPUI `shell::nav_section`）：32 高、px 8、14px SEMIBOLD muted；
+/// 可选尾部 22 高图标钮。
 #[allow(clippy::type_complexity)] // 原语签名：图标 + 无障碍文案 + 动作。
 pub fn nav_section<S: 'static>(
     p: &Palette,
@@ -427,13 +487,12 @@ pub fn nav_section<S: 'static>(
         .w_full()
         .h(NAV_SECTION_HEIGHT)
         .px(SPACE_MD)
-        .pt(SPACE_XS)
         .center_y()
         .justify_between()
         .child(
             text(name)
-                .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
-                .color(p.faint),
+                .font(crate::theme::style(crate::theme::TEXT_UI_SEMIBOLD))
+                .color(p.muted),
         );
     if let Some((ic, help, f)) = action {
         r = r.child(
@@ -454,17 +513,18 @@ pub fn nav_section<S: 'static>(
     r
 }
 
-/// 计数胶囊：18 高、px 6、圆角 999、11px MEDIUM。
+/// 计数胶囊（GPUI `widgets::count_pill`）：20 高、px 6、圆角 4、11px MEDIUM，
+/// 浅蓝（accent_soft）底 + 主蓝字。
 pub fn count_pill(p: &Palette, count: impl ToString) -> El {
-    el().h(18.0)
+    el().h(CHIP_HEIGHT)
         .px(SPACE_SM)
-        .radius(RADIUS_PILL)
+        .radius(RADIUS_TAG)
         .center()
-        .fill(p.hover)
+        .fill(p.accent_soft())
         .child(
             text(count.to_string())
                 .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
-                .color(p.muted),
+                .color(p.accent),
         )
 }
 
@@ -474,7 +534,7 @@ pub fn soft_chip(p: &Palette, label: impl Into<String>, color: Color) -> El {
     el().h(CHIP_HEIGHT)
         .px(SPACE_SM)
         .center()
-        .radius(RADIUS_PILL)
+        .radius(RADIUS_TAG)
         .fill(p.on_card(Color {
             a: if p.dark { 0.20 } else { 0.11 },
             ..color
@@ -491,7 +551,7 @@ pub fn neutral_chip(p: &Palette, label: impl Into<String>) -> El {
     el().h(CHIP_HEIGHT)
         .px(SPACE_SM)
         .center()
-        .radius(RADIUS_PILL)
+        .radius(RADIUS_TAG)
         .fill(p.on_card(p.hover))
         .child(
             text(label.into())
@@ -500,11 +560,10 @@ pub fn neutral_chip(p: &Palette, label: impl Into<String>) -> El {
         )
 }
 
-/// 嵌套弱面板：20pt 同心圆角（看板列 / 四象限格 / 次级分区），卡片弱底 + hairline。
-/// 父卡 26 → 内嵌面板 20 → 面板内卡片 18，避免内层再用 26 与外卡撞同心档。
+/// 嵌套弱面板（Arke）：8 圆角、卡片弱底 + hairline。
 pub fn panel(p: &Palette) -> El {
     col()
-        .radius(RADIUS_PANEL)
+        .radius(RADIUS_CARD)
         .border(1.0, p.stroke)
         .fill(p.card_soft())
 }
@@ -619,14 +678,6 @@ pub fn card(p: &Palette) -> El {
         .radius(RADIUS_CARD)
         .border(1.0, p.stroke)
         .fill(p.card())
-        .shadow(
-            0.0,
-            8.0,
-            Color {
-                a: if p.dark { 0.30 } else { 0.05 },
-                ..crate::theme::rgb(0x000000)
-            },
-        )
         .clip_rounded(RADIUS_CARD)
 }
 
@@ -712,10 +763,8 @@ pub fn v_divider(p: &Palette) -> El {
     el().size(1.0, 20.0).mx(SPACE_SM).fill(p.stroke)
 }
 
-/// 复选框（Apple 内嵌控件口径）：17×17、同心 6 圆角、1px 描边；
-/// 选中 = 强调色实底 + 12px `on_accent` 勾；未选 = 透明底 + ring（默认 muted）。
-///
-/// `ring` 逾期行传 `danger`；悬停描边转强调色（无点击缩放）。
+/// 方形勾选框（GPUI `widgets::checkbox`）：18×18 / 4 圆角 / 2px 描边；
+/// 未完成 = ring 色描边（默认 muted），完成 = 强调色实底 + `on_accent` 勾。
 pub fn checkbox<S: 'static>(
     p: &Palette,
     key: impl Into<String>,
@@ -731,28 +780,23 @@ pub fn checkbox<S: 'static>(
         .label(name)
         .checked(checked)
         .focusable(true)
-        .size(17.0, 17.0)
-        .radius(RADIUS_INNER)
+        .size(18.0, 18.0)
+        .radius(RADIUS_TAG)
         .center()
-        .border(1.0, if checked { p.accent } else { ring })
+        .border(2.0, if checked { p.accent } else { ring })
         .on_press(on_press);
     if checked {
         r = r
             .fill(p.accent)
             .child(icon(&icons::CHECK, 12.0).color(p.on_accent));
     } else {
-        r = r
-            .hover_fill(Color {
-                a: 0.08,
-                ..p.accent
-            })
-            .hover_border(p.accent);
+        r = r.fill(p.card()).hover_border(p.accent);
     }
     r
 }
 
-/// 标准动作钮（Argus `.btn`）：32 高 / px12 / 13px；主钮强调色底白字，
-/// 次钮 control 底 + 1px stroke + 底缘 control_edge。设置/弹层共用同一档。
+/// 标准按钮（GPUI `widgets::button`）：32 高、px 16、圆角 8、14px MEDIUM；
+/// 主钮强调色实心，次钮 control 面带 1px stroke。
 pub fn action_button<S: 'static>(
     p: &Palette,
     key: impl Into<String>,
@@ -760,34 +804,17 @@ pub fn action_button<S: 'static>(
     primary: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    // Argus active 态 = 强调色 90% 压在背景上（不叠同色 alpha）；主钮按下用
-    // `mix(accent, background, 0.1)` 等价表达，明暗两主题都有可见反馈。
-    // Apple 规范：主操作 = 墨色玻璃胶囊；次要 = 玻璃胶囊；破坏性走浅灰底 + ember 字。
     let (bg, fg, hover, press) = if primary {
         (
-            if p.dark {
-                Color {
-                    a: 0.92,
-                    ..p.accent
-                }
-            } else {
-                Color {
-                    a: 0.86,
-                    ..p.accent
-                }
-            },
-            p.on_accent,
             p.accent,
-            Color {
-                a: 0.90,
-                ..p.accent
-            },
+            p.on_accent,
+            crate::theme::mix(p.accent, p.on_accent, 0.08),
+            crate::theme::mix(p.accent, p.on_accent, 0.14),
         )
     } else {
         (p.control, p.ink, p.control_hover, p.press)
     };
-    let button = el()
-        .key(key.into())
+    el().key(key.into())
         .role("button")
         .label(label)
         .help(label)
@@ -795,31 +822,17 @@ pub fn action_button<S: 'static>(
         .h(CONTROL_HEIGHT)
         .px(SPACE_XL)
         .center()
-        .radius(RADIUS_PILL)
+        .radius(RADIUS)
         .fill(bg)
-        // 次钮四边各 1px stroke（Argus `.btn`）。`border_sides` 会整体替换边框，
-        // 曾把上/左/右三边清零只剩一条 control_edge（2026-12-14 审计定位）。
         .border(1.0, if primary { NONE } else { p.stroke })
         .hover_fill(hover)
         .press_fill(press)
-        .on_press(on_press);
-    let button = if primary {
-        button
-    } else {
-        // Argus Plain 按钮底缘：left/right 3、bottom −1、h1 `control_edge`
-        // （toolbar_icon_button 同法；无相对定位原语，用绝对子件内嵌）。
-        button.child(
-            el().pin(Some(3.0), Some(CONTROL_HEIGHT - 1.0), Some(3.0), None)
-                .h(1.0)
-                .fill(p.control_edge)
-                .a11y_hidden(),
+        .on_press(on_press)
+        .child(
+            text(label)
+                .font(crate::theme::style(crate::theme::TEXT_UI_MEDIUM))
+                .color(fg),
         )
-    };
-    button.child(
-        text(label)
-            .font(crate::theme::style(crate::theme::TEXT_UI_SEMIBOLD))
-            .color(fg),
-    )
 }
 
 /// 行内元信息图标 + 文本（11px faint，gap 2）。
@@ -858,6 +871,11 @@ pub fn segmented<S: 'static>(
         .collect();
     let current = current.min(labels.len().saturating_sub(1));
     let (pill_x, pill_w) = segment_pill_rect(&widths, current);
+    let track_bg = if p.dark {
+        p.background
+    } else {
+        p.on_card(Color { a: 0.06, ..p.ink })
+    };
     let track = row()
         .key(key.clone())
         .role("radiogroup")
@@ -865,35 +883,35 @@ pub fn segmented<S: 'static>(
         .h(SEGMENT_HEIGHT)
         .padding(SEGMENT_PAD)
         .gap(SEGMENT_GAP)
-        .radius(RADIUS_PILL)
-        .border(1.0, p.stroke)
-        .fill(p.control);
+        .radius(RADIUS)
+        .fill(track_bg);
     let spring = if crate::theme::motion_reduced() {
         rune::Spring::NONE
     } else {
         rune::Spring::new(0.25, 0.0)
     };
+    let thumb_bg = if p.dark {
+        mix(p.layer, p.ink, 0.08)
+    } else {
+        p.card()
+    };
     let pill = el()
         .key(format!("{key}-pill"))
         .absolute(pill_x, 1.0)
         .size(pill_w, SEGMENT_HEIGHT - 2.0)
-        .radius(RADIUS_PILL)
-        .fill(p.accent)
+        .radius(6.0)
+        .fill(thumb_bg)
         .motion(spring)
         .a11y_hidden();
-    // 亮色浮起胶囊：Argus 加 0/1/2 8% 阴影与底色区分（暗色不需要）。
-    let pill = if p.dark {
-        pill
-    } else {
-        pill.shadow(
-            0.0,
-            2.0,
-            Color {
-                a: 0.08,
-                ..crate::theme::rgb(0x000000)
-            },
-        )
-    };
+    // 选中块抬起：GPUI `thumb_shadow` 轻阴影。
+    let pill = pill.shadow(
+        0.0,
+        1.0,
+        Color {
+            a: if p.dark { 0.30 } else { 0.08 },
+            ..crate::theme::rgb(0x000000)
+        },
+    );
     let mut track = track.child(pill);
     for (index, label) in labels.iter().enumerate() {
         let active = index == current;
@@ -921,15 +939,14 @@ pub fn segmented<S: 'static>(
     track
 }
 
-/// 分段选项文字色：选中在强调色胶囊上必须用 `on_accent`（默认墨/白强调色下
-/// `ink` 与胶囊同色会不可见），未选 muted。
+/// 分段选项文字色（GPUI `segmented.rs`）：选中 ink，未选 muted。
 pub fn segment_label_color(p: &Palette, active: bool) -> Color {
-    if active { p.on_accent } else { p.muted }
+    if active { p.ink } else { p.muted }
 }
 
-/// 分段控件几何：轨道高 / 选项高 / 内边距 / 间距（Argus 30/26/2/2）。
+/// 分段控件几何（GPUI/Arke）：轨道高 32 / 选项高 28 / 内边距 2 / 间距 2。
 pub const SEGMENT_HEIGHT: f32 = 32.0;
-pub const SEGMENT_OPTION_HEIGHT: f32 = 26.0;
+pub const SEGMENT_OPTION_HEIGHT: f32 = 28.0;
 pub const SEGMENT_PAD: f32 = 2.0;
 pub const SEGMENT_GAP: f32 = 2.0;
 

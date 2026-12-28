@@ -261,7 +261,8 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
         .gap(gap)
         .center_y()
         .min_w(0.0)
-        .shrink();
+        .shrink()
+        .clip_x();
     for (i, (title, color, take)) in label_rows.into_iter().enumerate() {
         let text_w = (take - 14.0).max(12.0);
         info = info.child(

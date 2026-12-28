@@ -1,11 +1,12 @@
-//! Orbit 主题：Apple-inspired（iOS 26 Liquid Glass）设计令牌的 Rune 实现。
+//! Orbit 主题：浅色取飞书色板，深色取 Linear 色板；几何/字阶固定采用 Arke 规格。
 //!
-//! 口径与 `apps/desktop-gpui/src/theme.rs` 一致（Apple-inspired 规范）：
+//! 口径与 `apps/desktop-gpui/src/theme.rs` / `skin.rs` 逐字段一致（GPUI 为唯一真值）：
 //! - 颜色只从 [`Palette`] 取，页面不写裸 hex；
-//! - air 底 + 近不透明白卡 + ink/titanium 单色字阶；jade 只做正向数据、ember 警示；
-//! - 圆角同心：控件 12 / 菜单行 14 / 内容卡 26 / 胶囊 999（`ui::tokens`）。
+//! - 浅色：灰白底 `#F5F6F7` + 白纸卡 `#FFFFFF` + 1px `#DEE0E3` 细线，强调色 `#3482FF`；
+//! - 深色：暖黑画布 `#0E0E10` / 面板 `#161618` / 选中 `#1D1D20`，强调色 `#277AF7`；
+//! - 形状/排版：Arke 固定令牌（控件/卡片 8、浮层 12、标签 4、胶囊 999；正文 14、行高 1.6）。
 //!
-//! Rune 的 `Color` 是**线性 sRGB + 直通 alpha**，而 Argus 令牌是 sRGB 8-bit；
+//! Rune 的 `Color` 是**线性 sRGB + 直通 alpha**，而 GPUI 令牌是 sRGB 8-bit；
 //! [`rgb`]/[`rgba`] 在入口做一次 sRGB→linear 解码，动画/混合在 Rune 侧保持线性。
 
 #![allow(dead_code)] // 设计系统表面按页面接线逐项消费。
@@ -84,7 +85,7 @@ pub fn density() -> Density {
     }
 }
 
-/// 列表/表格/回收站/日历议程任务行高（紧凑 24 / 标准 30 / 宽松 40）。
+/// 列表/表格/回收站/日历议程任务行高（紧凑 24 / 标准 32 / 宽松 40，Arke）。
 pub fn list_row_height() -> f32 {
     match density() {
         Density::Compact => 24.0,
@@ -93,13 +94,104 @@ pub fn list_row_height() -> f32 {
     }
 }
 
-/// 分组头与 Logbook 完成日头行高（紧凑 24 / 标准 30 / 宽松 38）。
+/// 分组标题/Logbook 日头等行高（紧凑 24 / 标准 30 / 宽松 38，Arke）。
 pub fn group_header_height() -> f32 {
     match density() {
         Density::Compact => 24.0,
         Density::Standard => crate::ui::tokens::GROUP_HEADER_HEIGHT,
         Density::Spacious => 38.0,
     }
+}
+
+/// Logbook 完成日头高度（紧凑 28 / 标准 34 / 宽松 40，GPUI 同口径）。
+pub fn logbook_day_height() -> f32 {
+    match density() {
+        Density::Compact => 28.0,
+        Density::Standard => crate::ui::tokens::LOGBOOK_DAY_HEIGHT,
+        Density::Spacious => 40.0,
+    }
+}
+
+/// 纸面与窗口右/下缘的间距（Arke：紧凑 2 / 标准 4 / 宽松 8）。
+pub fn paper_gap() -> f32 {
+    match density() {
+        Density::Compact => 2.0,
+        Density::Standard => 4.0,
+        Density::Spacious => 8.0,
+    }
+}
+
+/// 纸面圆角（Arke：紧凑 6 / 标准 8 / 宽松 12）。
+pub fn paper_radius() -> f32 {
+    match density() {
+        Density::Compact => 6.0,
+        Density::Standard => 8.0,
+        Density::Spacious => 12.0,
+    }
+}
+
+/// 列表内容左右内缩（Arke：紧凑 12 / 标准 16 / 宽松 20）。
+pub fn list_inset() -> f32 {
+    match density() {
+        Density::Compact => 12.0,
+        Density::Standard => 16.0,
+        Density::Spacious => 20.0,
+    }
+}
+
+/// 详情面板默认宽度（Arke）：内容宽 22%，clamp 280–380 取整；非有限/非正回落 348。
+pub fn default_details_width(content_width: f32) -> f32 {
+    if !content_width.is_finite() || content_width <= 0.0 {
+        return crate::ui::tokens::DETAILS_WIDTH;
+    }
+    (content_width * 0.22)
+        .round()
+        .clamp(crate::ui::tokens::DETAILS_MIN_WIDTH, 380.0)
+}
+
+/// 详情面板宽度吸附：280–640，且不超过视口 45%；非有限值回落 348。
+pub fn clamp_details_width(width: f32, viewport_width: f32) -> f32 {
+    let cap = (viewport_width * crate::ui::tokens::DETAILS_WINDOW_SHARE).max(0.0);
+    if width.is_finite() {
+        width
+            .round()
+            .clamp(
+                crate::ui::tokens::DETAILS_MIN_WIDTH,
+                crate::ui::tokens::DETAILS_MAX_WIDTH,
+            )
+            .min(cap)
+    } else {
+        crate::ui::tokens::DETAILS_WIDTH.min(cap)
+    }
+}
+
+/// 解析详情宽度：`saved`（0/NaN = 未持久化，取内容宽 22% 默认值）。
+pub fn resolve_details_width(saved: f32, viewport_width: f32, nav_width: f32) -> f32 {
+    let content = (viewport_width - nav_width - paper_gap()).max(0.0);
+    let base = if saved.is_finite() && saved > 0.0 {
+        saved
+    } else {
+        default_details_width(content)
+    };
+    clamp_details_width(base, viewport_width)
+}
+
+/// 侧导航宽度吸附：非有限值回落 248，其余夹到 180–420 并取整。
+pub fn clamp_nav_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.round().clamp(
+            crate::ui::tokens::NAV_MIN_WIDTH,
+            crate::ui::tokens::NAV_MAX_WIDTH,
+        )
+    } else {
+        crate::ui::tokens::NAV_WIDTH
+    }
+}
+
+/// 详情栏是否改为右缘覆盖抽屉（GPUI `details_overlay_mode` 同口径）。
+pub fn details_overlay_mode(viewport_width: f32, nav_width: f32, details_width: f32) -> bool {
+    viewport_width - nav_width - paper_gap() - 10.0 - details_width
+        < crate::ui::tokens::CONTENT_MIN_WIDTH_WITH_DETAILS
 }
 
 /// 设置行最小行高（紧凑 60 / 标准 68 / 宽松 76）。
@@ -321,9 +413,9 @@ pub const FAMILY_MONO: &str = "Cascadia Mono, Consolas, Microsoft YaHei UI";
 // ── 字号 / 字重档（设置页「外观」；与 Tauri `lib/theme.ts` 同口径）──────────────
 
 /// 字号五档缩放（0=小 … 4=超大；默认 1=标准）。
-pub const FONT_SIZE_SCALES: [f32; 5] = [0.875, 1.0, 1.125, 1.25, 1.375];
-/// 字号档位文案（设置页与测试共用）。
-pub const FONT_SIZE_LABELS: [&str; 5] = ["小", "标准", "大", "特大", "超大"];
+pub const FONT_SIZE_SCALES: [f32; 5] = [12.0 / 13.0, 1.0, 14.0 / 13.0, 15.0 / 13.0, 16.0 / 13.0];
+/// 字号档位文案（与 GPUI `FONT_SIZES` 同口径）。
+pub const FONT_SIZE_LABELS: [&str; 5] = ["很小", "小", "标准", "大", "很大"];
 /// 字重五档（0=细 … 4=粗体；默认 1=常规）。
 pub const FONT_WEIGHT_VALUES: [f32; 5] = [300.0, 400.0, 500.0, 600.0, 700.0];
 /// 字重档位文案。
@@ -466,53 +558,56 @@ pub fn scaled(base: TextStyle, scale: f32, level_weight: f32) -> TextStyle {
 }
 
 // 字号档（与 ui/tokens 同值，独立成常量便于 TextStyle 组合）。
-// Apple 字阶（CJK 不低于 12）：注 12 / 正文 15 / 卡片题 17 / 分区头 22 / 大标题 32 / hero 56。
+// Arke 字阶（与 GPUI `ui/tokens.rs` 同值）：说明 12 / 元信息 11 / 正文 14 /
+// 分区与对话框 15 / Hero 20 / 页标题 24 / 指标 24。
 pub const FONT_CAPTION: f32 = 12.0;
-pub const FONT_TINY: f32 = 12.0;
-pub const FONT_XS: f32 = 13.0;
-pub const FONT_SM: f32 = 15.0;
-pub const FONT_MD: f32 = 16.0;
-pub const FONT_LG: f32 = 17.0;
+pub const FONT_TINY: f32 = 11.0;
+pub const FONT_XS: f32 = 12.0;
+pub const FONT_SM: f32 = 14.0;
+pub const FONT_MD: f32 = 15.0;
+pub const FONT_LG: f32 = 15.0;
 pub const FONT_XL: f32 = 20.0;
-pub const FONT_XXL: f32 = 22.0;
-pub const FONT_TITLE: f32 = 32.0;
-pub const FONT_METRIC: f32 = 56.0;
+pub const FONT_XXL: f32 = 20.0;
+pub const FONT_TITLE: f32 = 24.0;
+pub const FONT_METRIC: f32 = 24.0;
 
 pub const WEIGHT_NORMAL: f32 = 400.0;
 pub const WEIGHT_MEDIUM: f32 = 500.0;
 pub const WEIGHT_SEMIBOLD: f32 = 600.0;
 pub const WEIGHT_BOLD: f32 = 700.0;
 
-/// 正文行高倍率（Argus 1.4）。
-pub const LINE_HEIGHT: f32 = 1.4;
+/// 正文行高倍率（GPUI / Arke 1.6）。
+pub const LINE_HEIGHT: f32 = 1.6;
 
-/// 常用文本样式（行高 = 字号 × 1.4，与 GPUI 根 `line_height(1.4)` 等价）。
-pub const TEXT_UI: TextStyle = TextStyle::new(FONT_SM, WEIGHT_NORMAL).lh(21.0);
-pub const TEXT_UI_MEDIUM: TextStyle = TextStyle::new(FONT_SM, WEIGHT_MEDIUM).lh(21.0);
-pub const TEXT_UI_SEMIBOLD: TextStyle = TextStyle::new(FONT_SM, WEIGHT_SEMIBOLD).lh(21.0);
-/// 常规 16px。
-pub const TEXT_14: TextStyle = TextStyle::new(FONT_MD, WEIGHT_NORMAL).lh(22.4);
-pub const TEXT_14_MEDIUM: TextStyle = TextStyle::new(FONT_MD, WEIGHT_MEDIUM).lh(22.4);
-pub const TEXT_14_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(22.4);
-pub const TEXT_XS: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(18.2);
-pub const TEXT_SMALL: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(18.2);
-pub const TEXT_SMALL_MEDIUM: TextStyle = TextStyle::new(FONT_XS, WEIGHT_MEDIUM).lh(18.2);
-pub const TEXT_CAPTION: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(16.8);
-pub const TEXT_CAPTION_MEDIUM: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_MEDIUM).lh(16.8);
-/// 轻量 12px（快捷键提示等 caption 档）。
-pub const TEXT_TINY: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(16.8);
-pub const TEXT_MICRO: TextStyle = TextStyle::new(FONT_CAPTION, WEIGHT_NORMAL).lh(15.4);
-pub const TEXT_TITLE: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(30.8);
-pub const TEXT_20_SEMIBOLD: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(30.8);
+/// 常用文本样式（行高 = 字号 × 1.6，与 GPUI 根 `line_height(1.6)` 等价）。
+pub const TEXT_UI: TextStyle = TextStyle::new(FONT_SM, WEIGHT_NORMAL).lh(22.4);
+pub const TEXT_UI_MEDIUM: TextStyle = TextStyle::new(FONT_SM, WEIGHT_MEDIUM).lh(22.4);
+pub const TEXT_UI_SEMIBOLD: TextStyle = TextStyle::new(FONT_SM, WEIGHT_SEMIBOLD).lh(22.4);
+/// 常规 15px（详情/对话框/分区标题档）。
+pub const TEXT_14: TextStyle = TextStyle::new(FONT_MD, WEIGHT_NORMAL).lh(24.0);
+pub const TEXT_14_MEDIUM: TextStyle = TextStyle::new(FONT_MD, WEIGHT_MEDIUM).lh(24.0);
+pub const TEXT_14_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(24.0);
+pub const TEXT_XS: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(19.2);
+pub const TEXT_SMALL: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(19.2);
+pub const TEXT_SMALL_MEDIUM: TextStyle = TextStyle::new(FONT_XS, WEIGHT_MEDIUM).lh(19.2);
+pub const TEXT_CAPTION: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(17.6);
+pub const TEXT_CAPTION_MEDIUM: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_MEDIUM).lh(17.6);
+/// 轻量 11px（快捷键提示等 caption 档）。
+pub const TEXT_TINY: TextStyle = TextStyle::new(FONT_TINY, WEIGHT_NORMAL).lh(17.6);
+pub const TEXT_MICRO: TextStyle = TextStyle::new(FONT_CAPTION, WEIGHT_NORMAL).lh(19.2);
+pub const TEXT_TITLE: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(32.0);
+/// 页标题（GPUI `TYPOGRAPHY.page_title`：24 / 600，行高 1.6）。
+pub const TEXT_PAGE_TITLE: TextStyle = TextStyle::new(FONT_TITLE, WEIGHT_SEMIBOLD).lh(38.4);
+pub const TEXT_20_SEMIBOLD: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_SEMIBOLD).lh(32.0);
 
-/// 设置分区卡标题（Argus/GPUI `SECTION_TITLE_SIZE` = 18；tokens 无 18 档）。
-pub const TEXT_18_SEMIBOLD: TextStyle = TextStyle::new(18.0, WEIGHT_SEMIBOLD).lh(25.2);
-/// 对话框标题（Apple 22px / 500 / 行高 1.4）。
-pub const TEXT_20_MEDIUM: TextStyle = TextStyle::new(FONT_XXL, WEIGHT_MEDIUM).lh(30.8);
-pub const TEXT_MD_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(22.4);
-pub const TEXT_DETAIL_TITLE: TextStyle = TextStyle::new(FONT_LG, WEIGHT_SEMIBOLD).lh(23.8);
-pub const TEXT_METRIC: TextStyle = TextStyle::new(FONT_METRIC, WEIGHT_SEMIBOLD).lh(61.6);
-pub const TEXT_MONO: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(18.2);
+/// 设置分区卡标题（Arke 标题档 15 / 600）。
+pub const TEXT_18_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(24.0);
+/// 对话框标题（Arke 15 / 600）。
+pub const TEXT_20_MEDIUM: TextStyle = TextStyle::new(FONT_MD, WEIGHT_MEDIUM).lh(24.0);
+pub const TEXT_MD_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD).lh(24.0);
+pub const TEXT_DETAIL_TITLE: TextStyle = TextStyle::new(FONT_LG, WEIGHT_SEMIBOLD).lh(24.0);
+pub const TEXT_METRIC: TextStyle = TextStyle::new(FONT_METRIC, WEIGHT_SEMIBOLD).lh(38.4);
+pub const TEXT_MONO: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(19.2);
 
 // ── 调色板 ───────────────────────────────────────────────────────────────────
 
@@ -539,6 +634,8 @@ pub struct Palette {
     pub hover_strong: Color,
     pub press: Color,
     pub accent: Color,
+    /// 强调色文字档（深色 `#5DAAFF`；浅色与 accent 同值 `#3482FF`）。
+    pub accent_ink: Color,
     pub on_accent: Color,
     pub selection: Color,
     pub danger: Color,
@@ -553,97 +650,203 @@ pub struct Palette {
     pub dark: bool,
     /// Mica 背景档：窗口底透明、卡片走半透明 `layer`（叠在 DWM 材质上）。
     pub backdrop: bool,
+    // ── 扩展语义色（与 GPUI `skin.rs` 同名同值） ──
+    pub chart_colors: [Color; 5],
+    pub priority_colors: [Color; 6],
+    pub status_colors: [Color; 3],
+    pub kanban_status_colors: [Color; 3],
+    pub todo_accent: Color,
+    pub my_day: Color,
+    pub favorite: Color,
+    pub done: Color,
+    pub quick_view_colors: [Color; 8],
+    pub calendar_weekend: Color,
+    pub calendar_off_day_bg: Color,
+    pub holiday_bg: Color,
+    pub workday_bg: Color,
+    pub calendar_badge_fg: Color,
+    pub calendar_spring: Color,
+    pub calendar_newmoon: Color,
+    pub calendar_today_border: Color,
+    pub table_fallback: Color,
+    pub kanban_favorite: Color,
 }
 
 impl Palette {
     pub fn of(dark: bool) -> Self {
         if dark {
             Self {
-                ink: rgb(0xf5f5f7),
-                muted: rgb(0xa1a1aa),
-                faint: rgb(0x6e6e78),
-                background: rgb(0x0f1013),
-                layer: rgba(0xffffff, 0.07),
-                layer_strong: rgba(0xffffff, 0.10),
-                flyout: over(rgb(0x0f1013), rgba(0x25262c, 0.94)),
-                stroke: rgba(0xffffff, 0.08),
+                ink: rgb(0xededef),
+                muted: rgb(0xa0a0a8),
+                faint: rgb(0x75757d),
+                background: rgb(0x0e0e10),
+                layer: rgb(0x161618),
+                layer_strong: rgb(0x1d1d20),
+                flyout: rgb(0x1d1d20),
+                stroke: rgba(0xffffff, 0.07),
                 stroke_strong: rgba(0xffffff, 0.14),
-                control_edge: remainder(rgba(0xffffff, 0.08), rgba(0xffffff, 0.14)),
-                control: rgba(0xffffff, 0.08),
-                control_hover: rgba(0xffffff, 0.12),
-                control_checked: rgba(0xffffff, 0.16),
-                hover: rgba(0xffffff, 0.06),
-                hover_strong: rgba(0xffffff, 0.10),
-                press: rgba(0xffffff, 0.14),
-                accent: rgb(0xf5f5f7),
-                on_accent: rgb(0x111114),
-                selection: rgb(0xf5f5f7),
-                danger: rgb(0xff6b3d),
-                on_danger: rgb(0x1a0a04),
-                ok: rgb(0x34c48f),
-                warn: rgb(0xff6b3d),
-                fav: rgb(0xf5f5f7),
-                scrim: rgba(0x000000, 0.50),
-                scroll_thumb: rgba(0xffffff, 0.20),
-                scroll_thumb_hover: rgba(0xffffff, 0.34),
-                tip: rgba(0x2c2d34, 0.96),
+                control_edge: rgba(0xffffff, 0.075),
+                control: rgba(0xffffff, 0.06),
+                control_hover: rgba(0xffffff, 0.10),
+                control_checked: rgba(0x277af7, 0.18),
+                hover: rgba(0xffffff, 0.045),
+                hover_strong: rgba(0xffffff, 0.075),
+                press: rgba(0xffffff, 0.09),
+                accent: rgb(0x277af7),
+                accent_ink: rgb(0x5daaff),
+                on_accent: rgb(0xffffff),
+                selection: rgb(0x5daaff),
+                danger: rgb(0xf2784b),
+                on_danger: rgb(0xffffff),
+                ok: rgb(0x4cb782),
+                warn: rgb(0xf0bf4c),
+                fav: rgb(0xf0bf4c),
+                scrim: rgba(0x000000, 0.60),
+                scroll_thumb: rgba(0xffffff, 0.10),
+                scroll_thumb_hover: rgba(0xffffff, 0.18),
+                tip: rgb(0x1d1d20),
                 dark,
                 backdrop: false,
+                chart_colors: [
+                    rgb(0x277af7),
+                    rgb(0x5daaff),
+                    rgb(0x4cb782),
+                    rgb(0xf0bf4c),
+                    rgb(0xf2784b),
+                ],
+                priority_colors: [
+                    rgb(0x2a2a30),
+                    rgb(0x75757d),
+                    rgb(0x5daaff),
+                    rgb(0xf0bf4c),
+                    rgb(0xf2784b),
+                    rgb(0xd6503a),
+                ],
+                status_colors: [rgb(0x75757d), rgb(0xf0bf4c), rgb(0x4cb782)],
+                kanban_status_colors: [rgb(0x75757d), rgb(0xf0bf4c), rgb(0x4cb782)],
+                todo_accent: rgb(0x277af7),
+                my_day: rgb(0xf0bf4c),
+                favorite: rgb(0xf0bf4c),
+                done: rgb(0x4cb782),
+                quick_view_colors: [
+                    rgb(0xf0bf4c),
+                    rgb(0x277af7),
+                    rgb(0xa0a0a8),
+                    rgb(0x4cb782),
+                    rgb(0x277af7),
+                    rgb(0x5daaff),
+                    rgb(0x75757d),
+                    rgb(0xf0bf4c),
+                ],
+                calendar_weekend: rgb(0xa0a0a8),
+                calendar_off_day_bg: rgba(0x5e6ad2, 0.10),
+                holiday_bg: rgb(0x5e6ad2),
+                workday_bg: rgb(0xf2784b),
+                calendar_badge_fg: rgb(0xffffff),
+                calendar_spring: rgb(0xf2784b),
+                calendar_newmoon: rgb(0x8f98f5),
+                calendar_today_border: rgba(0xffffff, 0.25),
+                table_fallback: rgb(0x75757d),
+                kanban_favorite: rgb(0xf0bf4c),
             }
         } else {
             Self {
-                ink: rgb(0x111114),
-                muted: rgb(0x63636a),
-                faint: rgb(0x9c9ca3),
-                background: rgb(0xf3f4f6),
-                layer: rgba(0xffffff, 0.90),
-                layer_strong: rgba(0xffffff, 0.96),
-                flyout: over(rgb(0xf3f4f6), rgba(0xffffff, 0.95)),
-                stroke: rgba(0x111114, 0.07),
-                stroke_strong: rgba(0x111114, 0.14),
-                control_edge: remainder(rgba(0x111114, 0.07), rgba(0x111114, 0.14)),
-                control: rgba(0xffffff, 0.78),
-                control_hover: rgba(0xffffff, 0.94),
-                control_checked: rgb(0xffffff),
-                hover: rgba(0x111114, 0.04),
-                hover_strong: rgba(0x111114, 0.07),
-                press: rgba(0x111114, 0.09),
-                accent: rgb(0x111114),
+                ink: rgb(0x1f2329),
+                muted: rgb(0x646a73),
+                faint: rgb(0x8f959e),
+                background: rgb(0xf5f6f7),
+                layer: rgb(0xffffff),
+                layer_strong: rgb(0xffffff),
+                flyout: rgb(0xffffff),
+                stroke: rgb(0xdee0e3),
+                stroke_strong: rgb(0xc2c7cf),
+                control_edge: rgb(0xc2c7cf),
+                control: rgb(0xffffff),
+                control_hover: rgb(0xf7f8fa),
+                control_checked: rgb(0xeaf2ff),
+                hover: rgba(0x1f2329, 0.04),
+                hover_strong: rgba(0x1f2329, 0.07),
+                press: rgba(0x1f2329, 0.09),
+                accent: rgb(0x3482ff),
+                accent_ink: rgb(0x3482ff),
                 on_accent: rgb(0xffffff),
-                selection: rgb(0x111114),
-                danger: rgb(0xd9480f),
+                selection: rgb(0x3482ff),
+                danger: rgb(0xd93025),
                 on_danger: rgb(0xffffff),
-                ok: rgb(0x1a9e6f),
-                warn: rgb(0xd9480f),
-                fav: rgb(0x111114),
-                scrim: rgba(0x000000, 0.32),
-                scroll_thumb: rgba(0x111114, 0.22),
-                scroll_thumb_hover: rgba(0x111114, 0.38),
-                tip: rgba(0x111114, 0.94),
+                ok: rgb(0x00a28e),
+                warn: rgb(0xde7802),
+                fav: rgb(0xde7802),
+                scrim: rgba(0x1f2329, 0.32),
+                scroll_thumb: rgba(0x1f2329, 0.20),
+                scroll_thumb_hover: rgba(0x1f2329, 0.34),
+                tip: rgba(0x1f2329, 0.94),
                 dark,
                 backdrop: false,
+                chart_colors: [
+                    rgb(0x3482ff),
+                    rgb(0x00a28e),
+                    rgb(0x133c9a),
+                    rgb(0x7f3bf5),
+                    rgb(0xde7802),
+                ],
+                priority_colors: [
+                    rgb(0xdee0e3),
+                    rgb(0x8f959e),
+                    rgb(0x3482ff),
+                    rgb(0x7f3bf5),
+                    rgb(0xde7802),
+                    rgb(0xd93025),
+                ],
+                status_colors: [rgb(0x3482ff), rgb(0xde7802), rgb(0x00a28e)],
+                kanban_status_colors: [rgb(0x6b7280), rgb(0x63636a), rgb(0x22c55e)],
+                todo_accent: rgb(0x3482ff),
+                my_day: rgb(0xde7802),
+                favorite: rgb(0xfacc15),
+                done: rgb(0x22c55e),
+                quick_view_colors: [
+                    rgb(0xde7802),
+                    rgb(0x3482ff),
+                    rgb(0x8f959e),
+                    rgb(0x00a28e),
+                    rgb(0x3482ff),
+                    rgb(0x7f3bf5),
+                    rgb(0x00d6b9),
+                    rgb(0xde7802),
+                ],
+                calendar_weekend: rgb(0x0284c7),
+                calendar_off_day_bg: rgba(0x4c7df0, 0.10),
+                holiday_bg: rgb(0x4c7df0),
+                workday_bg: rgb(0xff7043),
+                calendar_badge_fg: rgb(0xffffff),
+                calendar_spring: rgb(0xf43f5e),
+                calendar_newmoon: rgb(0x0ea5e9),
+                calendar_today_border: rgba(0xffffff, 0.45),
+                table_fallback: rgb(0x8e92a0),
+                kanban_favorite: rgb(0xf5b83d),
             }
         }
     }
 
-    /// 强调色底（Argus `table_active = primary.opacity(.15)`）。
+    /// 强调色浅底（GPUI 同口径：深色 accent 14%、浅色 8%）。
     pub fn accent_soft(&self) -> Color {
         Color {
-            a: 0.15,
+            a: if self.dark { 0.14 } else { 0.08 },
             ..self.accent
         }
     }
 
-    /// 侧栏活动行底：强调色低比例叠在壳背景上（自定义强调色时带浅色相，
-    /// 默认墨色强调仍保持中性层次；只用于导航/项目/筛选器等可选中行）。
+    /// 侧栏活动行底：与 GPUI `accent_soft` 同值。
     pub fn sidebar_active(&self) -> Color {
-        over(
-            self.background,
-            Color {
-                a: if self.dark { 0.16 } else { 0.085 },
-                ..self.accent
-            },
-        )
+        self.accent_soft()
+    }
+
+    /// 设置页导航选中项底色（GPUI `ui/settings.rs::nav_selection`：墨色 10% 叠纸面）。
+    pub fn nav_selection(&self) -> Color {
+        if self.dark {
+            mix(self.layer, self.ink, 0.10)
+        } else {
+            mix(self.card(), self.ink, 0.10)
+        }
     }
 
     /// 卡片内的次级面板底（看板列、表头带、分组容器）：`hover` 叠在卡片上。
@@ -659,73 +862,29 @@ impl Palette {
         })
     }
 
-    /// 自定义主题强调色覆盖：accent/selection/on_accent 三者同源重算，
-    /// 其余层级色仍取 Argus 亮暗基线（R13 自定义主题）。
-    pub fn with_accent(mut self, accent: Option<u32>) -> Self {
-        if let Some(hex) = accent {
-            self.accent = rgb(hex);
-            self.selection = rgb(hex);
-            let luminance = 0.2126 * srgb_decode(channel(hex, 16))
-                + 0.7152 * srgb_decode(channel(hex, 8))
-                + 0.0722 * srgb_decode(channel(hex, 0));
-            self.on_accent = if luminance > 0.45 {
-                rgb(0x111114)
-            } else {
-                rgb(0xffffff)
-            };
-        }
+    /// 兼容旧自定义主题入口：GPUI 已停用外观覆盖（旧数据保留但不生效）。
+    pub fn with_accent(self, _accent: Option<u32>) -> Self {
         self
     }
 
-    /// 主题预设覆盖（R50）：Tauri 5 套预设（黑曜石/深海/暮光/翡翠夜/日光）
-    /// 的表面/文字/强调 token；`default` 保持 Apple 墨色基线。
-    /// 自定义主题强调色仍由 [`Self::with_accent`] 后置覆盖。
-    pub fn with_preset(mut self, id: &str) -> Self {
-        let Some(preset) = theme_preset(id) else {
-            return self;
-        };
-        let Some(tokens) = preset.tokens else {
-            return self;
-        };
-        self.background = rgb(tokens.background);
-        self.ink = rgb(tokens.ink);
-        self.muted = rgb(tokens.muted);
-        self.faint = rgb(tokens.faint);
-        self.layer = rgba(tokens.card, 0.92);
-        self.layer_strong = rgba(tokens.card_strong, 0.96);
-        self.flyout = rgb(tokens.flyout);
-        self.stroke = rgba(tokens.ink, if self.dark { 0.10 } else { 0.08 });
-        self.stroke_strong = rgba(tokens.ink, if self.dark { 0.16 } else { 0.14 });
-        self.control_edge = remainder(self.stroke, self.stroke_strong);
-        if self.dark {
-            self.control = rgba(0xffffff, 0.08);
-            self.control_hover = rgba(0xffffff, 0.12);
-            self.control_checked = rgba(0xffffff, 0.16);
-            self.hover = rgba(0xffffff, 0.06);
-            self.hover_strong = rgba(0xffffff, 0.10);
-            self.press = rgba(0xffffff, 0.14);
-        } else {
-            self.control = rgba(0xffffff, 0.78);
-            self.control_hover = rgba(0xffffff, 0.94);
-            self.control_checked = rgb(0xffffff);
-            self.hover = rgba(tokens.ink, 0.04);
-            self.hover_strong = rgba(tokens.ink, 0.07);
-            self.press = rgba(tokens.ink, 0.09);
-        }
-        self = self.with_accent(Some(tokens.accent));
-        self.fav = self.accent;
+    /// 兼容旧主题预设入口：GPUI 已停用预设覆盖（旧数据保留但不生效）。
+    pub fn with_preset(self, _id: &str) -> Self {
         self
     }
 
-    /// 控件面上的强调选中底：`mix(control, accent, .15)`。
+    /// 控件面上的强调选中底：深色 `mix(control, accent, .18)`；浅色 `mix(card, accent, .08)`。
     pub fn accent_on_control(&self) -> Color {
-        mix(self.control, self.accent, 0.15)
+        if self.dark {
+            mix(self.control, self.accent, 0.18)
+        } else {
+            mix(self.card(), self.accent, 0.08)
+        }
     }
 
-    /// 搜索命中块：亮色更淡、暗色更亮。
+    /// 搜索命中块：深色 accent 35%，浅色 77/255。
     pub fn highlight(&self) -> Color {
         Color {
-            a: if self.dark { 0.40 } else { 77.0 / 255.0 },
+            a: if self.dark { 0.35 } else { 77.0 / 255.0 },
             ..self.accent
         }
     }
@@ -759,79 +918,91 @@ impl Palette {
         }
     }
 
-    /// 系统「提高对比度」：强化描边/控件边界与弱化文字对比（色相、背景与强调色不动，
-    /// 不改变任何几何）。由 `app::view` 按 `Cx::system_increased_contrast` 叠加。
+    /// 系统「提高对比度」：与 GPUI `high_contrast_palette` 逐值一致。
     pub fn with_increased_contrast(mut self) -> Self {
         if self.dark {
-            self.muted = rgb(0xc7c7cf);
-            self.faint = rgb(0x9e9ea8);
-            self.stroke = rgba(0xffffff, 0.28);
-            self.stroke_strong = rgba(0xffffff, 0.48);
+            self.background = rgb(0x000000);
+            self.flyout = rgb(0x000000);
+            self.ink = rgb(0xffffff);
+            self.muted = rgb(0xe8e8e8);
+            self.faint = rgb(0xcfcfcf);
+            self.layer = rgb(0x0a0a0a);
+            self.layer_strong = rgb(0x141414);
+            self.stroke = rgba(0xffffff, 0.55);
+            self.stroke_strong = rgba(0xffffff, 0.85);
+            self.control_edge = rgba(0xffffff, 0.55);
             self.control = rgba(0xffffff, 0.14);
             self.control_hover = rgba(0xffffff, 0.22);
-            self.control_checked = rgba(0xffffff, 0.28);
-            self.hover = rgba(0xffffff, 0.12);
-            self.hover_strong = rgba(0xffffff, 0.20);
-            self.press = rgba(0xffffff, 0.26);
+            self.control_checked = rgba(0xffffff, 0.30);
+            self.hover = rgba(0xffffff, 0.18);
+            self.hover_strong = rgba(0xffffff, 0.26);
+            self.press = rgba(0xffffff, 0.10);
+            self.scrim = rgba(0x000000, 0.75);
+            self.scroll_thumb = rgba(0xffffff, 0.55);
+            self.scroll_thumb_hover = rgba(0xffffff, 0.80);
+            self.tip = rgb(0x000000);
         } else {
-            self.muted = rgb(0x3f3f46);
-            self.faint = rgb(0x6b6b73);
-            self.stroke = rgba(0x111114, 0.26);
-            self.stroke_strong = rgba(0x111114, 0.46);
-            self.control = rgba(0xffffff, 0.92);
-            self.control_hover = rgb(0xffffff);
-            self.control_checked = rgb(0xffffff);
-            self.hover = rgba(0x111114, 0.10);
-            self.hover_strong = rgba(0x111114, 0.16);
-            self.press = rgba(0x111114, 0.20);
+            self.background = rgb(0xffffff);
+            self.flyout = rgb(0xffffff);
+            self.ink = rgb(0x000000);
+            self.muted = rgb(0x1a1a1a);
+            self.faint = rgb(0x333333);
+            self.layer = rgb(0xf5f5f5);
+            self.layer_strong = rgb(0xececec);
+            self.stroke = rgba(0x000000, 0.55);
+            self.stroke_strong = rgba(0x000000, 0.85);
+            self.control_edge = rgba(0x000000, 0.55);
+            self.control = rgb(0xf2f2f2);
+            self.control_hover = rgb(0xe6e6e6);
+            self.control_checked = rgb(0xdcdcdc);
+            self.hover = rgba(0x000000, 0.08);
+            self.hover_strong = rgba(0x000000, 0.14);
+            self.press = rgba(0x000000, 0.12);
+            self.scrim = rgba(0x000000, 0.45);
+            self.scroll_thumb = rgba(0x000000, 0.55);
+            self.scroll_thumb_hover = rgba(0x000000, 0.75);
+            self.tip = rgb(0xf2f2f2);
         }
-        self.control_edge = remainder(self.stroke, self.stroke_strong);
         self
     }
 
-    /// 优先级六档（1 灰 / 2 蓝 / 3 橙 / 4 红 / 5 深红 / 0 无）。
+    /// 优先级六档（1..=5 与 0 无 → 与 GPUI `skin.rs` `priority` 同值）。
     pub fn priority(&self, level: i32) -> Color {
-        match level {
-            1 => rgb(0x9c9ca3),
-            2 => rgb(0x63636a),
-            3 => rgb(0x111114),
-            4 => rgb(0xd9480f),
-            5 => rgb(0x8f2e08),
-            _ => {
-                if self.dark {
-                    rgb(0x4a4a52)
-                } else {
-                    rgb(0xd1d5db)
-                }
-            }
-        }
-    }
-
-    /// 图表五色（暗/亮两套）。
-    pub fn chart(&self, i: usize) -> Color {
-        let hex = if self.dark {
-            [0xf5f5f7, 0xa1a1aa, 0x6e6e78, 0x34c48f, 0xff6b3d][i % 5]
-        } else {
-            [0x111114, 0x63636a, 0x9c9ca3, 0x1a9e6f, 0xd9480f][i % 5]
+        let index = match level {
+            1..=5 => level as usize,
+            _ => 0,
         };
-        rgb(hex)
+        self.priority_colors[index]
     }
 
-    /// 四象限识别色（R51 对齐 Tauri `QUADRANT_COLOR` 语义：①红橙 ②琥珀 ③强调
-    /// ④绿；取 Apple 色板可读值，不引入旧蓝/饱和强调色）。
+    /// 图表五色（与 GPUI `chart` 同值）。
+    pub fn chart(&self, i: usize) -> Color {
+        self.chart_colors[i % 5]
+    }
+
+    /// 四象限识别色（与 GPUI `matrix.rs` `quadrant_accent` 同口径：①红 ②琥珀 ③强调 ④绿）。
     pub fn quadrant(&self, slot: usize) -> Color {
         match slot % 4 {
             0 => self.danger,
-            1 => {
-                if self.dark {
-                    rgb(0xf2b84b)
-                } else {
-                    rgb(0xc4851a)
-                }
-            }
+            1 => self.warn,
             2 => self.accent,
             _ => self.ok,
         }
+    }
+
+    /// 任务状态三色（GPUI `status_color`）。
+    pub fn status_color(&self, index: usize) -> Color {
+        self.status_colors[index.min(2)]
+    }
+
+    /// 看板状态三色（GPUI `kanban_status_color`）。
+    pub fn kanban_status_color(&self, index: usize) -> Color {
+        self.kanban_status_colors[index.min(2)]
+    }
+
+    /// 快捷视图八色（GPUI `quick_view_color`）。
+    pub fn quick_view_color(&self, index: usize) -> Color {
+        self.quick_view_colors[index.min(7)]
     }
 }
 
@@ -839,18 +1010,10 @@ impl Palette {
 
 pub use crate::theme_presets::{DEFAULT_THEME_PRESET_ID, THEME_PRESETS, ThemePreset, theme_preset};
 
-/// 预设卡片预览双色：`[accent, background]`；`default` 取当前亮暗下的墨色基线。
-pub fn preset_preview(id: &str, fallback_dark: bool) -> [Color; 2] {
-    match theme_preset(id) {
-        Some(preset) if !preset.is_default() => {
-            let p = Palette::of(preset.dark).with_preset(preset.id);
-            [p.accent, p.background]
-        }
-        _ => {
-            let p = Palette::of(fallback_dark);
-            [p.accent, p.background]
-        }
-    }
+/// 预设卡片预览双色：GPUI 已停用预设覆盖，恒返回默认亮暗基线。
+pub fn preset_preview(_id: &str, fallback_dark: bool) -> [Color; 2] {
+    let p = Palette::of(fallback_dark);
+    [p.accent, p.background]
 }
 
 // ── Rune Kit 适配 ────────────────────────────────────────────────────────────
@@ -993,13 +1156,14 @@ pub fn build_kit_for_palette(p: &Palette, menu: bool) -> rune_kit::Kit {
         icon: p.danger,
     };
     k.radius = rune_kit::Radius {
-        xs: 6.0,
-        sm: 6.0,
-        md: 14.0,
-        lg: 26.0,
-        xl: 26.0,
+        xs: 4.0,
+        sm: 4.0,
+        md: 8.0,
+        lg: 8.0,
+        xl: 12.0,
     };
-    // 字号/字重档：Kit 控件（输入框/菜单/按钮）与页面文案同步缩放（R51 审计修复）。
+    // 字号/字重档：Kit 控件（输入框/菜单/按钮）与页面文案同步缩放（R51 审计修复）;
+    // 几何（控件高/行高/圆角）不随字号缩放（GPUI 同口径）。
     let scale = font_scale();
     let weight = body_weight();
     k.ty.ui = scaled(k.ty.ui, scale, weight);
@@ -1014,28 +1178,27 @@ pub fn build_kit_for_palette(p: &Palette, menu: bool) -> rune_kit::Kit {
     k.ty.text_xsmall = scaled(k.ty.text_xsmall, scale, weight);
     k.ty.text_xsmall_medium = scaled(k.ty.text_xsmall_medium, scale, weight);
     k.ty.mono = scaled(k.ty.mono, scale, weight);
-    let field_height = (32.0 * scale).clamp(32.0, 44.0);
-    let row_height = (30.0 * scale).clamp(30.0, 44.0);
-    // 输入框按 Apple 控件面：32 高、px10、12 圆角（kit 默认 28/px8/r8，
-    // 与设置页外层框叠加会成双重框；R13 收口为单一 32 高字段面）。
+    let field_height = 32.0;
+    let row_height = 30.0;
+    // Arke 输入框：32 高、px10、8 圆角、1px 描边 + control_edge。
     k.metrics.field = Some(rune_kit::FieldMetrics {
         height: field_height,
         large_height: field_height,
         padding_x: 10.0,
-        radius: 12.0,
-        focus_width: 1.0,
-        focus_offset: -1.0,
+        radius: 8.0,
+        focus_width: 2.0,
+        focus_offset: -2.0,
     });
-    // 应用内菜单行：Apple 菜单行 30 高、14 圆角（库默认 28 / sm）。
+    // Arke 菜单行：30 高、8 圆角（勾在行首图标槽）。
     k.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
         height: row_height,
-        radius: if menu { 12.0 } else { 14.0 },
-        // 选中行只转强调色 + 行首勾（不铺底色），与 Argus 菜单/选择行一致。
+        radius: 8.0,
+        // 选中行只转强调色 + 行首勾（不铺底色），与 GPUI 菜单/选择行一致。
         selected_fill: None,
     });
     if menu {
-        k.radius.md = crate::ui::tokens::RADIUS_CARD;
-        k.ty.ui_compact = style(rune::TextStyle::new(15.0, 400.0).lh(20.0));
+        k.radius.md = crate::ui::tokens::RADIUS_MENU;
+        k.ty.ui_compact = style(rune::TextStyle::new(14.0, 400.0).lh(22.4));
     }
     // 勾选位置：Argus `.menu-item` 的勾在行首 16px 图标槽（menus.rs:
     // `glyph = if checked { CheckIcon } else { icon }`），库默认画在行尾。
@@ -1109,35 +1272,37 @@ mod tests {
         assert_ne!(contrast.stroke, normal.stroke);
         assert_ne!(contrast.muted, normal.muted);
         assert_ne!(contrast.control_edge, normal.control_edge);
-        assert_eq!(contrast.background, normal.background);
+        // GPUI `apply_high_contrast` 同口径：浅色纯白底、深色纯黑底。
+        assert_eq!(contrast.background, rgb(0xffffff));
+        assert_eq!(contrast.ink, rgb(0x000000));
+        assert_ne!(contrast.background, normal.background);
         assert_eq!(contrast.accent, normal.accent);
         let dark_contrast = Palette::of(true).with_increased_contrast();
         assert_ne!(dark_contrast.stroke, Palette::of(true).stroke);
+        assert_eq!(dark_contrast.background, rgb(0x000000));
     }
 
-    /// 自定义强调色覆盖 accent/selection/on_accent，且解析容错。
+    /// 旧自定义强调色入口保留但不再生效（GPUI `legacy_appearance_overrides_are_ignored_by_palette` 同口径）。
     #[test]
-    fn custom_accent_overrides_palette() {
+    fn custom_accent_override_is_ignored_by_palette() {
         assert_eq!(parse_hex_u32("#3b82f6"), Some(0x3b82f6));
         assert_eq!(parse_hex_u32("3b82f6"), Some(0x3b82f6));
         assert_eq!(parse_hex_u32("#fff"), None);
+        let base = Palette::of(true);
         let p = Palette::of(true).with_accent(Some(0x3b82f6));
-        assert_eq!(p.accent, rgb(0x3b82f6));
-        assert_eq!(p.selection, rgb(0x3b82f6));
-        // 亮色强调色配深字，深色强调色配白字。
+        assert_eq!(p.accent, base.accent);
+        assert_eq!(p.selection, base.selection);
+        assert_eq!(p.on_accent, base.on_accent);
         assert_eq!(
-            Palette::of(true).with_accent(Some(0xf5d90a)).on_accent,
-            rgb(0x111114)
-        );
-        assert_eq!(
-            Palette::of(true).with_accent(Some(0x1d4ed8)).on_accent,
-            rgb(0xffffff)
+            Palette::of(false).with_accent(Some(0xf5d90a)).accent,
+            Palette::of(false).accent
         );
     }
 
-    /// 主题预设：默认 + Tauri 同 id 5 套；预设 token/强调色生效、自定义强调色后置覆盖。
+    /// 主题预设保留在数据层但不再覆盖色板（GPUI
+    /// `theme_presets_are_kept_for_legacy_data_but_do_not_override_palette` 同口径）。
     #[test]
-    fn theme_presets_override_tokens_and_keep_custom_accent_precedence() {
+    fn theme_presets_do_not_override_palette() {
         let ids: Vec<&str> = THEME_PRESETS.iter().map(|p| p.id).collect();
         assert_eq!(
             ids,
@@ -1150,31 +1315,30 @@ mod tests {
                 "daylight"
             ]
         );
-        let base = Palette::of(true);
-        assert_eq!(
-            Palette::of(true).with_preset("default").background,
-            base.background
-        );
-        let obsidian = Palette::of(true).with_preset("obsidian");
-        assert_eq!(obsidian.background, rgb(0x0d1018));
-        assert_eq!(obsidian.accent, rgb(0x3b82f6));
-        assert_eq!(obsidian.selection, rgb(0x3b82f6));
-        assert_ne!(obsidian.background, base.background);
-        let custom = Palette::of(true)
-            .with_preset("obsidian")
-            .with_accent(Some(0xf5d90a));
-        assert_eq!(custom.accent, rgb(0xf5d90a));
-        assert_eq!(custom.background, rgb(0x0d1018));
+        let base_light = Palette::of(false);
+        let base_dark = Palette::of(true);
+        for preset in THEME_PRESETS {
+            let light = Palette::of(false).with_preset(preset.id);
+            let dark = Palette::of(true).with_preset(preset.id);
+            assert_eq!(
+                light.background, base_light.background,
+                "{} 不得覆盖浅色",
+                preset.id
+            );
+            assert_eq!(
+                dark.background, base_dark.background,
+                "{} 不得覆盖深色",
+                preset.id
+            );
+            assert_eq!(light.accent, base_light.accent);
+            assert_eq!(dark.accent, base_dark.accent);
+        }
+        let k = build_kit_with_preset(true, None, "obsidian");
+        assert_eq!(k.c.page, Palette::of(true).background);
         assert_eq!(
             Palette::of(false).with_preset("unknown").background,
-            Palette::of(false).background
+            base_light.background
         );
-        let day = Palette::of(false).with_preset("daylight");
-        assert_eq!(day.background, rgb(0xf8f7f4));
-        assert_eq!(day.accent, rgb(0x2563eb));
-        let k = build_kit_with_preset(true, None, "obsidian");
-        assert_eq!(k.c.page, rgb(0x0d1018));
-        assert_eq!(preset_preview("obsidian", false)[0], rgb(0x3b82f6));
     }
 
     /// 菜单勾选与 Argus 同口径：行首 16px 图标槽（库默认行尾）。
@@ -1185,30 +1349,30 @@ mod tests {
         assert_eq!(menu.check_placement, rune_kit::MenuCheckPlacement::Leading);
     }
 
-    /// Kit 主题圆角走 Apple 同心体系：菜单 14、卡片/面板 26、字段与菜单行 12/14
-    ///（旧 Argus 4/8/10 会在输入框/菜单与自定义 12/14/26 控件间断层）。
+    /// Kit 主题圆角走 Arke 档（与 GPUI `ShapeTokens` 同值）：控件/卡片 8、浮层 12、小控件 4。
     #[test]
-    fn kit_radii_follow_apple_concentric_scale() {
+    fn kit_radii_follow_arke_scale() {
         let k = build_kit(false, None);
-        assert_eq!(k.radius.md, 14.0);
-        assert_eq!(k.radius.lg, 26.0);
-        assert_eq!(k.radius.xl, 26.0);
-        assert_eq!(k.metrics.field.expect("field").radius, 12.0);
-        assert_eq!(k.metrics.popup_row.expect("popup row").radius, 14.0);
+        assert_eq!(k.radius.sm, 4.0);
+        assert_eq!(k.radius.md, 8.0);
+        assert_eq!(k.radius.lg, 8.0);
+        assert_eq!(k.radius.xl, 12.0);
+        assert_eq!(k.metrics.field.expect("field").radius, 8.0);
+        assert_eq!(k.metrics.popup_row.expect("popup row").radius, 8.0);
     }
 
-    /// 菜单专用 kit 对齐 GPUI `ui/menu.rs`：卡 26 圆角、行 30 高 12 圆角、15 号字；
-    /// 不影响通用 kit（其它控件仍 14 圆角 / 13 号字）。
+    /// 菜单专用 kit 对齐 GPUI `ui/menu.rs`：浮层 12 圆角、行 30 高 8 圆角、14 号字；
+    /// 不影响通用 kit（其它控件仍 8 圆角）。
     #[test]
     fn menu_kit_matches_gpui_menu_geometry() {
         let base = build_kit(false, None);
         let menu = build_menu_kit(false, None);
-        assert_eq!(base.radius.md, 14.0);
-        assert_eq!(menu.radius.md, 26.0);
+        assert_eq!(base.radius.md, 8.0);
+        assert_eq!(menu.radius.md, 12.0);
         let row = menu.metrics.popup_row.expect("popup row");
         assert_eq!(row.height, 30.0);
-        assert_eq!(row.radius, 12.0);
-        let expected_font = style(rune::TextStyle::new(15.0, 400.0).lh(20.0));
+        assert_eq!(row.radius, 8.0);
+        let expected_font = style(rune::TextStyle::new(14.0, 400.0).lh(22.4));
         assert_eq!(menu.ty.ui_compact.size, expected_font.size);
         assert_eq!(menu.ty.ui_compact.line_height, expected_font.line_height);
         assert_eq!(
@@ -1287,11 +1451,11 @@ mod tests {
                 style.line_height,
                 style.size
             );
-            assert!(style.size >= 12.0, "CJK 字号低于 12: {}", style.size);
+            assert!(style.size >= 11.0, "字号低于 11: {}", style.size);
         }
     }
 
-    /// 暗色卡片按 sRGB 混合应接近 Apple surface #1c1d22，而不是线性插值算出的
+    /// 暗色卡片按 sRGB 混合应等于 Linear 面板 #161618，而不是线性插值算出的
     /// 灰块 #4d4d4e（低比例白色在暗底上的线性叠加会把亮度拉到 ~30%）。
     #[test]
     fn dark_card_uses_srgb_blend_not_washed_grey() {
@@ -1301,8 +1465,8 @@ mod tests {
         let g = srgb_encode(card.g) * 255.0;
         let b = srgb_encode(card.b) * 255.0;
         assert!(
-            (r - 32.0).abs() < 4.0 && (g - 33.0).abs() < 4.0 && (b - 36.0).abs() < 4.0,
-            "dark card sRGB ≈ ({r:.1}, {g:.1}, {b:.1})，应接近 #1c1d22/#202124"
+            (r - 22.0).abs() < 1.0 && (g - 22.0).abs() < 1.0 && (b - 24.0).abs() < 1.0,
+            "dark card sRGB ≈ ({r:.1}, {g:.1}, {b:.1})，应等于 Linear layer #161618"
         );
         assert!(r < 45.0, "dark card 不应退化成灰块: {r:.1}");
     }

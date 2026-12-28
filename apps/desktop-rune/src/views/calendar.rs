@@ -2210,9 +2210,9 @@ mod tests {
 
     #[test]
     fn month_chip_capacity_fits_rows_with_more_indicator() {
-        // 默认档：84 格高下 2 条 + 「+N 条」共 3 行，恰好不越界。
+        // Arke 字阶（12/19.2 + 11/17.6 头）默认档：84 格高下 1 条 + 「+N 条」共 2 行。
         let default = month_chip_capacity(84.0, 1.0);
-        assert_eq!(default, 2);
+        assert_eq!(default, 1);
         // 大字号档格高随字号放大，仍至少能放 1 条并预留「+N 条」行。
         let scaled = month_cell_height(1.6);
         let large = month_chip_capacity(scaled, 1.6);

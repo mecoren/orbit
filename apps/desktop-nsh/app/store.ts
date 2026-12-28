@@ -144,6 +144,7 @@ export type SettingsSectionKey =
   | "conflicts"
   | "notifications"
   | "diagnostics"
+  | "testData"
   | "about";
 export type ViewKey =
   | "myday"
@@ -4038,16 +4039,8 @@ export const activeCustomTheme = computed<CustomTheme | null>(() => {
   return customThemes().find((row) => row.id === id) ?? null;
 });
 
-/** ThemeScope tokens：预设/自定义主题表面 token + 用户强调色覆盖。 */
-export const themeTokens = computed<Record<string, string> | undefined>(() => {
-  const custom = activeCustomTheme();
-  const base =
-    custom != null ? customThemeTokens(custom) : (presetTokens(themePresetId()) ?? {});
-  const tokens: Record<string, string> = { ...base };
-  const accent = accentColor();
-  if (accent != null) Object.assign(tokens, accentTokens(accent));
-  return Object.keys(tokens).length > 0 ? tokens : undefined;
-});
+/** ThemeScope tokens：GPUI 已停用预设/自定义主题/强调色覆盖（旧数据保留但不生效）。 */
+export const themeTokens = computed<Record<string, string> | undefined>(() => undefined);
 
 function persistCustomThemes(list: CustomTheme[]) {
   customThemes.set(list);

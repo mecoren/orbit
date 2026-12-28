@@ -9,8 +9,9 @@
  *     → GPUI 侧栏 `Page` 标签 / Rune `Page` 枚举（NSH 为壳内视图枚举，尚未纳入顶层路由校验）。
  *
  * 新增设置分类或顶层路由时必须更新 MAP；只增不改时另一侧缺失即拦停。
- * 说明：GPUI 的「测试数据」是诊断分区内的 DEV 卡片，不单列分区；「同步与备份」
- * 在 GPUI 拆成「同步」「备份」两页，均为有意拆分，MAP 中写明。
+ * 说明：GPUI/Rune 的「测试数据」为独立 DEV 分区（生产构建显示不可用说明），
+ * 对应 Tauri 的 `test-data` 分类；NSH 仍收在诊断分区内（MAP 写明等价关系）。
+ * 「同步与备份」在 GPUI/Rune 拆成「同步」「备份」两页，均为有意拆分。
  */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -47,7 +48,7 @@ const PAGE_MAP = new Map([
   ["/about", "About"],
 ]);
 
-/** Tauri 设置分类 key → Rune 设置分区标签（与 GPUI 同口径，13 分区）。 */
+/** Tauri 设置分类 key → Rune 设置分区标签（与 GPUI 同口径，14 分区）。 */
 const RUNE_SETTINGS_MAP = new Map([
   ["general", ["数据"]],
   ["security", ["安全"]],
@@ -61,7 +62,7 @@ const RUNE_SETTINGS_MAP = new Map([
   ["notifications", ["通知"]],
   ["diagnostics", ["诊断"]],
   ["updater", ["关于"]],
-  ["test-data", ["诊断"]],
+  ["test-data", ["测试数据"]],
 ]);
 
 function parseTauriSettings(source) {

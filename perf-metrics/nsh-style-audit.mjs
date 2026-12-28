@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * NSH 桌面壳 Apple-inspired 设计令牌/组件审计（零依赖，CI 可跑）。
+ * NSH 桌面壳 Arke / GPUI 对齐设计审计（零依赖，CI 可跑）。
  *
- * 为什么需要它：NSH 组件只用 nsh / nsh/base 自建原语（kit.tsx）与主题 token
- * （themes/orbit.json + themepresets.ts）；像素回归与真机 UIA/DPI 属宿主边界，
- * 但「误引第三方 UI 库 / 清单窗口几何漂移 / 主题预设缺失 / 虚拟化退场」都能静态拦住。
+ * 口径（docs/72）：GPUI 为唯一视觉真值——NSH 的色板/圆角/字阶/壳层几何必须与
+ * `apps/desktop-gpui` 逐项一致；旧 Apple-inspired 色板/同心圆角/胶囊按钮/
+ * 主题预设与自定义主题 UI 一律退场（旧数据保留但不生效）。
+ * NSH 组件只用 nsh / nsh/base 自建原语（kit.tsx）与主题 token
+ * （themes/orbit.json）；像素回归与真机 UIA/DPI 属宿主边界，
+ * 但「误引第三方 UI 库 / 清单窗口几何漂移 / 主题预设数据缺失 / 虚拟化退场」都能静态拦住。
  *
  * 用法：node perf-metrics/nsh-style-audit.mjs
  * 退出码：0 = 全部通过；1 = 有违规。
@@ -46,15 +49,28 @@ ok("单实例与更新清单已配置", manifest.singleInstance === true && Bool
 const theme = readJson("themes/orbit.json");
 const vars = theme.cssVars?.theme ?? {};
 ok(
-  "设计 token：控件 32 / 卡片 26 / 触控 44 / 遮罩 0.32",
+  "设计 token：控件 32 / 卡片 8 / 触控 44 / 圆角 4·8·12",
   vars["control-height"] === "32px" &&
-    vars["card-radius"] === "26px" &&
+    vars["card-radius"] === "8px" &&
     vars["touch-target"] === "44px" &&
-    String(Object.values(vars).concat(Object.values(theme.cssVars?.light ?? {}))).includes("0.32"),
+    vars["radius-xs"] === "4px" &&
+    vars["radius-md"] === "8px" &&
+    vars["radius-xl"] === "12px" &&
+    vars["button-radius"] === "8px" &&
+    vars["text-field-radius"] === "8px" &&
+    vars["checkbox-radius"] === "4px" &&
+    vars["dialog-radius"] === "12px" &&
+    vars["menu-radius"] === "12px" &&
+    vars["menu-item-radius"] === "8px" &&
+    vars["snackbar-radius"] === "12px" &&
+    vars["text-footnote2"] === "11px" &&
+    vars["text-body1"] === "14px" &&
+    vars["text-title1"] === "24px",
   JSON.stringify({
     control: vars["control-height"],
     card: vars["card-radius"],
     touch: vars["touch-target"],
+    radius: vars["radius-md"],
   }),
 );
 const presets = read("app/themepresets.ts");
@@ -96,7 +112,10 @@ ok("零 nsh-miuix 依赖", !manifestText.includes("nsh-miuix"));
 const kit = read("app/kit.tsx");
 const ui = read("app/ui.tsx");
 ok("组件原语层 kit.tsx 导出统一入口", /export function (Button|Card|IconButton|Input|Switch|Badge)/.test(kit));
-ok("窗口钮 46×48 满标题栏高", ui.includes("w-[46px] h-[48px]"));
+ok(
+  "窗口钮 32×32 圆角 8，垂直居中于 48 标题栏（Arke caption）",
+  ui.includes("w-[32px] h-[32px]") && ui.includes("rounded-[8px]"),
+);
 ok("字号五档走 setFontScale（只缩文字不缩几何）", kit.includes("setFontScale("));
 
 // ── 4. 列表虚拟化 / 设置分区 ──────────────────────────────────────────────
@@ -238,8 +257,8 @@ ok(
 // ── 6. R56：几何对齐/时间轴跨零点/启动探针/系统凭据库（可复跑静态守卫） ─────
 const settingsAdvanced = read("app/settings_advanced.tsx");
 ok(
-  "设置分区标题 18px（SettingsTitle 对齐 GPUI/Rune SECTION_TITLE_SIZE）",
-  /export function SettingsTitle\([\s\S]*?text-\[18px\] font-semibold/.test(kit) &&
+  "设置分区标题 15px semibold（Arke 卡内标题档）",
+  /export function SettingsTitle\([\s\S]*?text-\[15px\] font-semibold/.test(kit) &&
     settings.includes("<SettingsTitle") &&
     settingsAdvanced.includes("<SettingsTitle") &&
     !settings.includes("<SmallTitle"),
@@ -247,7 +266,7 @@ ok(
 ok(
   "侧栏导航区可滚动且底部动作固定（900×600 最小窗不裁掉设置入口）",
   /<ScrollArea class="flex-1 min-h-0 w-full" testID="sidebar-scroll">[\s\S]*?<Each of=\{NAV_ITEMS\}/.test(ui) &&
-    /<\/ScrollArea>[\s\S]*?<NavRow\s+label="设置"/.test(ui),
+    /<\/ScrollArea>[\s\S]*?accessibilityLabel="设置"/.test(ui),
 );
 const timeblock = read("app/timeblock.ts");
 ok(
@@ -623,8 +642,8 @@ ok(
     ui.includes("closeProjectContextMenu") &&
     appEntry.includes("const modalOpen = () =>") &&
     settings.includes("setSidebarCollapsed(e.checked)") &&
-    theme.cssVars?.light?.["muted-foreground"] === "#64646c" &&
-    theme.cssVars?.dark?.["muted-foreground"] === "#a1a1aa" &&
+    theme.cssVars?.light?.["muted-foreground"] === "#646a73" &&
+    theme.cssVars?.dark?.["muted-foreground"] === "#a0a0a8" &&
     moreViews.includes("w-[116px]") &&
     moreViews.includes("tooltip={<Text"),
 );

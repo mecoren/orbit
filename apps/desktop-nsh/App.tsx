@@ -63,13 +63,11 @@ import {
   weeklyReviewOpen,
 } from "./app/store";
 import {
-  BottomNav,
   closeProjectContextMenu,
   focusTitlebarSearch,
   railVisible,
   ProjectContextMenuOverlay,
   Sidebar,
-  StatusBar,
   QuickAddBar,
   TaskContextMenuOverlay,
   TaskList,
@@ -93,7 +91,7 @@ function Content() {
   return (
     <View class="flex-1 min-h-0 flex-row">
       <If when={!narrowDetail()}>
-      <View class="flex-1 min-h-0 flex-col">
+      <View class="flex-1 min-w-0 min-h-0 flex-col mr-[4px] mb-[4px] rounded-[8px] border border-border bg-card overflow-hidden">
         <If
           when={
             view() !== "settings" &&
@@ -329,7 +327,7 @@ function App() {
   });
   return (
     <ThemeScope
-      class={`relative w-full h-full flex-1 min-h-0 flex-col bg-background/60 dark:bg-background/85 ${
+      class={`relative w-full h-full flex-1 min-h-0 flex-col bg-background ${
         FONT_WEIGHT_CLASSES[fontWeightLevel()]
       }`}
       appearance={forcedAppearance()}
@@ -359,13 +357,10 @@ function App() {
             <Scaffold
               showNavigationRail={railVisible()}
               navigationRail={<Sidebar />}
-              bottomBar={<BottomNav />}
-              showBottomBar={!railVisible()}
             >
               <Content />
             </Scaffold>
           </View>
-          <StatusBar />
           <ProjectContextMenuOverlay />
         </View>
       </If>

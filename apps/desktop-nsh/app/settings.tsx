@@ -150,6 +150,7 @@ import {
   startCsvImport,
   statsYear,
   syncBusy,
+  createLabel,
   syncConfig,
   syncCrypto,
   syncProgress,
@@ -190,6 +191,7 @@ import {
   ReviewSection,
   SecuritySection,
   SyncRecoverySection,
+  TestDataSection,
 } from "./settings_advanced";
 
 const INTERVAL_OPTIONS = [0, 15, 30, 60, 120, 360];
@@ -214,32 +216,6 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
 // ══════════════ 外观 ══════════════
 
 function AppearanceSection() {
-  const customOpen = signal(false);
-  const editingCustomId = signal<string | null>(null);
-  const customName = signal("");
-  const customAccent = signal("#0ea5e9");
-  const customMode = signal<"light" | "dark">("dark");
-  const presetSelected = (id: string) =>
-    customThemeId() == null && themePresetId() === id;
-  const openCustomCreate = () => {
-    editingCustomId.set(null);
-    customName.set("");
-    customAccent.set("#0ea5e9");
-    customMode.set("dark");
-    customOpen.set(true);
-  };
-  const openCustomEdit = (theme: {
-    id: string;
-    name: string;
-    accent: string;
-    mode: "light" | "dark";
-  }) => {
-    editingCustomId.set(theme.id);
-    customName.set(theme.name);
-    customAccent.set(theme.accent);
-    customMode.set(theme.mode);
-    customOpen.set(true);
-  };
   return (
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="外观" />
@@ -249,13 +225,7 @@ function AppearanceSection() {
             variant="contour"
             value={appearanceMode()}
             accessibilityLabel="主题"
-            onChange={(e) => {
-              setAppearance(e.value as "system" | "light" | "dark");
-              // 切回跟随系统/浅/深时退出预设与自定义主题（预设/自定义自带基底模式），保留强调色。
-              if (customThemeId() != null || themePresetId() !== "default") {
-                clearThemePreset();
-              }
-            }}
+            onChange={(e) => setAppearance(e.value as "system" | "light" | "dark")}
           >
             <Tab value="system">跟随系统</Tab>
             <Tab value="light">浅色</Tab>
@@ -304,176 +274,7 @@ function AppearanceSection() {
             )}
           </Each>
         </DropdownMenu>
-        <View class="p-[12px] flex-col gap-[10px]">
-          <View class="flex-row items-center justify-between gap-[8px]">
-            <UiText textType="body2">强调色</UiText>
-            <View class="flex-row items-center gap-[8px]">
-              <View
-                class="w-[18px] h-[18px] rounded-full border border-border"
-                style={{ backgroundColor: accentColor() ?? "transparent" }}
-              />
-              <UiText textType="footnote1" tone="muted">
-                {accentColor() ?? "跟随主题"}
-              </UiText>
-              <Button
-                size="sm"
-                disabled={accentColor() == null}
-                onPress={() => setAccentColor(null)}
-              >
-                重置
-              </Button>
-            </View>
-          </View>
-          <ColorPalette
-            value={accentColor() ?? undefined}
-            showPreview
-            showHex
-            accessibilityLabel="强调色"
-            onChange={(e) => setAccentColor(e.value.slice(0, 7))}
-          />
-        </View>
-        {/* 主题预设（对齐 Tauri 5 套预设 + 默认 Apple token） */}
-        <View class="p-[12px] border-t border-border flex-col gap-[8px]">
-          <View class="flex-row items-center justify-between gap-[8px]">
-            <UiText textType="body2">主题预设</UiText>
-            <UiText textType="footnote1" tone="muted">
-              {activeCustomTheme() != null
-                ? `自定义 · ${activeCustomTheme()!.name}`
-                : (THEME_PRESETS.find((row) => row.id === themePresetId())?.label ?? "默认")}
-            </UiText>
-          </View>
-          <View class="flex-row flex-wrap gap-[8px]">
-            <View
-              role="button"
-              accessibilityLabel="主题预设 默认"
-              accessibilityState={{ selected: presetSelected("default") }}
-              class={
-                presetSelected("default")
-                  ? "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-primary bg-accent"
-                  : "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-border hover:bg-muted active:bg-muted"
-              }
-              onPress={() => setThemePreset("default")}
-            >
-              <View class="w-[12px] h-[12px] rounded-full border border-border bg-[#f3f4f6]" />
-              <Text class="text-[12px] text-foreground">默认</Text>
-            </View>
-            <Each of={THEME_PRESETS} key={(preset) => preset.id}>
-              {(preset) => (
-                <View
-                  role="button"
-                  accessibilityLabel={`主题预设 ${preset().label}`}
-                  accessibilityState={{ selected: presetSelected(preset().id) }}
-                  class={
-                    presetSelected(preset().id)
-                      ? "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-primary bg-accent"
-                      : "h-[32px] px-[10px] flex-row items-center gap-[6px] rounded-full border border-border hover:bg-muted active:bg-muted"
-                  }
-                  onPress={() => setThemePreset(preset().id)}
-                >
-                  <View class="w-[12px] h-[12px] rounded-full" style={{ backgroundColor: preset().accent }} />
-                  <Text class="text-[12px] text-foreground">{preset().label}</Text>
-                </View>
-              )}
-            </Each>
-          </View>
-        </View>
-        {/* 自定义主题：名称 + 基底模式 + 强调色，可保存/应用/删除 */}
-        <View class="p-[12px] border-t border-border flex-col gap-[8px]">
-          <View class="flex-row items-center justify-between gap-[8px]">
-            <UiText textType="body2">自定义主题</UiText>
-            <Button size="sm" accessibilityLabel="添加自定义主题" onPress={openCustomCreate}>
-              添加
-            </Button>
-          </View>
-          <If when={customThemes().length === 0}>
-            <UiText textType="footnote1" tone="muted">
-              还没有自定义主题；可保存常用配色组合并一键切换。
-            </UiText>
-          </If>
-          <Each of={customThemes()} key={(theme) => theme.id}>
-            {(theme) => (
-              <View class="h-[36px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] border border-border">
-                <View
-                  class="w-[14px] h-[14px] rounded-full shrink-0"
-                  style={{ backgroundColor: theme().accent }}
-                />
-                <Text class="flex-1 min-w-0 text-[13px] text-foreground line-clamp-1">
-                  {theme().name}
-                </Text>
-                <Text class="text-[12px] text-muted-foreground">
-                  {theme().mode === "light" ? "浅色" : "深色"}
-                </Text>
-                <Button
-                  size="xs"
-                  accessibilityLabel={`编辑自定义主题 ${theme().name}`}
-                  onPress={() => openCustomEdit(theme())}
-                >
-                  编辑
-                </Button>
-                <Button
-                  size="xs"
-                  accessibilityLabel={`应用自定义主题 ${theme().name}`}
-                  onPress={() => applyCustomTheme(theme().id)}
-                >
-                  应用
-                </Button>
-                <IconButton
-                  icon="Delete"
-                  size="xs"
-                  accessibilityLabel={`删除自定义主题 ${theme().name}`}
-                  onPress={() => deleteCustomTheme(theme().id)}
-                />
-              </View>
-            )}
-          </Each>
-        </View>
       </Card>
-      <Dialog
-        open={customOpen()}
-        title={editingCustomId() != null ? "编辑自定义主题" : "添加自定义主题"}
-        cancelText="取消"
-        confirmText="保存"
-        onOpenChange={(e) => customOpen.set(e.open)}
-        onConfirm={() => {
-          if (!customName().trim()) return;
-          if (editingCustomId() != null) {
-            updateCustomTheme(editingCustomId()!, customName(), customAccent(), customMode());
-          } else {
-            addCustomTheme(customName(), customAccent(), customMode());
-          }
-          customOpen.set(false);
-        }}
-      >
-        <TextField
-          label="名称"
-          accessibilityLabel="自定义主题名称"
-          value={customName()}
-          onChange={(e) => customName.set(e.value)}
-        />
-        <View class="flex-col gap-[6px]">
-          <UiText textType="body2" tone="secondary">
-            基底模式
-          </UiText>
-          <TabRow
-            variant="contour"
-            value={customMode()}
-            accessibilityLabel="自定义主题模式"
-            onChange={(e) => customMode.set(e.value as "light" | "dark")}
-          >
-            <Tab value="light">浅色</Tab>
-            <Tab value="dark">深色</Tab>
-          </TabRow>
-        </View>
-        <ColorPalette
-          value={customAccent()}
-          rows={4}
-          hueColumns={8}
-          showPreview
-          showHex
-          accessibilityLabel="自定义主题强调色"
-          onChange={(e) => customAccent.set(e.value.slice(0, 7))}
-        />
-      </Dialog>
     </View>
   );
 }
@@ -2012,6 +1813,9 @@ function LabelSection() {
   const title = signal("");
   const color = signal(PROJECT_COLORS[0]);
   const confirmDelete = signal<Label | null>(null);
+  const newTitle = signal("");
+  const newColor = signal(PROJECT_COLORS[0]);
+  const newBusy = signal(false);
 
   const openEdit = (label: Label) => {
     editLabel.set(label);
@@ -2024,10 +1828,39 @@ function LabelSection() {
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="标签管理" />
       <Card>
+        {/* GPUI `label_manager`：新建（名称 + 色板 + 添加）与列表同卡。 */}
+        <View class="p-[12px] flex-col gap-[8px]">
+          <TextField
+            label="新建标签"
+            accessibilityLabel="新标签名称"
+            value={newTitle()}
+            onChange={(e) => newTitle.set(e.value)}
+          />
+          <View class="flex-row items-center gap-[8px]">
+            <View class="flex-1 min-w-0">
+              <ColorField color={newColor()} onPick={(hex) => newColor.set(hex)} />
+            </View>
+            <Button
+              size="sm"
+              accessibilityLabel="新建标签"
+              busy={newBusy()}
+              onPress={async () => {
+                const text = newTitle().trim();
+                if (!text || newBusy()) return;
+                newBusy.set(true);
+                const created = await createLabel(text, newColor());
+                newBusy.set(false);
+                if (created != null) newTitle.set("");
+              }}
+            >
+              新建标签
+            </Button>
+          </View>
+        </View>
         <If when={labels().length === 0}>
-          <View class="p-[12px]">
+          <View class="p-[12px] border-t border-border">
             <UiText textType="body2" tone="muted">
-              还没有标签，可在侧栏「标签」旁点 + 新建。
+              还没有标签，在上方输入名称后点「新建标签」。
             </UiText>
           </View>
         </If>
@@ -2539,6 +2372,7 @@ const SETTINGS_SECTIONS: {
   { key: "conflicts", label: "冲突记录", icon: "GitCompare" },
   { key: "notifications", label: "通知", icon: "Bell" },
   { key: "diagnostics", label: "诊断", icon: "Stethoscope" },
+  { key: "testData", label: "测试数据", icon: "FlaskConical" },
   { key: "about", label: "关于", icon: "Info" },
 ];
 
@@ -2556,10 +2390,7 @@ export function SettingsView() {
   });
   return (
     <View class="flex-1 min-h-0 flex-row">
-      <View testID="settings-nav" class="w-[184px] h-full shrink-0 flex-col border-r border-border bg-background p-[8px]">
-        <View class="px-[12px] pt-[8px] pb-[12px] shrink-0">
-          <Text class="text-[15px] font-semibold text-foreground">设置</Text>
-        </View>
+      <View testID="settings-nav" class="w-[208px] h-full shrink-0 flex-col border-r border-border p-[8px] gap-[2px]">
         <ScrollArea class="flex-1 min-h-0" testID="settings-nav-scroll">
           <View class="flex-col gap-[2px]">
             <Each of={SETTINGS_SECTIONS} key={(section) => section.key}>
@@ -2567,8 +2398,8 @@ export function SettingsView() {
                 <View
                   class={
                     settingsSection() === section().key
-                      ? "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] bg-accent"
-                      : "h-[36px] w-full shrink-0 flex-row items-center gap-[10px] px-[10px] rounded-[14px] hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-primary/50"
+                      ? "h-[32px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] rounded-[8px] bg-[var(--nav-selection)]"
+                      : "h-[32px] w-full shrink-0 flex-row items-center gap-[8px] px-[12px] rounded-[8px] hover:bg-muted active:bg-accent focus-visible:ring-2 focus-visible:ring-primary/50"
                   }
                   testID={`settings-nav-${section().key}`}
                   role="button"
@@ -2576,14 +2407,14 @@ export function SettingsView() {
                   accessibilityState={{ selected: settingsSection() === section().key }}
                   onPress={() => settingsSection.set(section().key)}
                 >
-                  <View class="w-[18px] shrink-0 items-center justify-center">
+                  <View class="w-[16px] shrink-0 items-center justify-center">
                     <Icon name={section().icon} size="sm" />
                   </View>
                   <Text
                     class={
                       settingsSection() === section().key
-                        ? "flex-1 min-w-0 text-[15px] font-medium text-primary"
-                        : "flex-1 min-w-0 text-[15px] text-foreground"
+                        ? "flex-1 min-w-0 text-[14px] font-medium text-foreground"
+                        : "flex-1 min-w-0 text-[14px] text-muted-foreground"
                     }
                   >
                     {section().label}
@@ -2593,13 +2424,10 @@ export function SettingsView() {
             </Each>
           </View>
         </ScrollArea>
-        <View class="shrink-0 px-[12px] py-[8px]">
-          <Text class="text-[12px] text-muted-foreground">改动自动保存 · 本地优先</Text>
-        </View>
       </View>
       <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
-        <View class="w-full flex-col items-center py-[20px]">
-          <View testID="settings-content" class="w-full max-w-[720px] px-[20px] flex-col gap-[16px]">
+        <View class="w-full flex-col items-center">
+          <View testID="settings-content" class="w-full max-w-[1000px] px-[24px] py-[24px] flex-col gap-[16px]">
             <If when={settingsSection() === "appearance"}>
               <AppearanceSection />
             </If>
@@ -2640,6 +2468,9 @@ export function SettingsView() {
             </If>
             <If when={settingsSection() === "diagnostics"}>
               <DiagnosticsSection />
+            </If>
+            <If when={settingsSection() === "testData"}>
+              <TestDataSection />
             </If>
             <If when={settingsSection() === "about"}>
               <AboutSection />

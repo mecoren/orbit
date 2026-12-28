@@ -198,6 +198,13 @@ impl BoardGroup {
 /// 全局排序档（别名到 logic::SortKey：手动/截止/开始/优先级/标题/创建）。
 pub type TableSort = crate::logic::SortKey;
 
+/// 表格五列默认宽（GPUI `Column::default_width`：项目 96 / 标签 104 / 开始 96 / 截止 96 / 时长 58）。
+pub const TABLE_DEFAULT_WIDTHS: [f32; 5] = [96.0, 104.0, 96.0, 96.0, 58.0];
+/// 表格五列最小宽（GPUI `Column::min_width`：项目/时长 48，其余 60）。
+pub const TABLE_COL_MIN_WIDTHS: [f32; 5] = [48.0, 60.0, 60.0, 60.0, 48.0];
+/// 表格列宽上限（GPUI `Column::max_width` 400）。
+pub const TABLE_COL_MAX_WIDTH: f32 = 400.0;
+
 /// 日历视图档。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalendarMode {
@@ -1363,9 +1370,9 @@ pub struct State {
     pub priority_filter: Option<i32>,
     pub label_filter: Option<i64>,
     /// 表格列宽：截止 / 优先级 / 项目 / 标签 / 开始 / 时长。
-    pub table_widths: [f32; 6],
+    pub table_widths: [f32; 5],
     /// 表格列显隐：截止 / 优先级 / 项目 / 标签 / 开始 / 时长（true = 隐藏）。
-    pub table_hidden: [bool; 6],
+    pub table_hidden: [bool; 5],
     pub table_resizing: Option<(u8, f32)>,
     pub settings_section: u8,
     /// 关于页四页签：0 应用信息 / 1 更新日志 / 2 开源许可 / 3 开源组件。
@@ -1515,7 +1522,7 @@ impl Default for State {
             multi_anchor: None,
             archived_open: false,
             window_pinned: false,
-            sidebar_width: 184.0,
+            sidebar_width: crate::ui::tokens::NAV_WIDTH,
             resize_origin: None,
             detail_width: crate::ui::tokens::DETAILS_WIDTH,
             detail_resize_origin: None,
@@ -1828,8 +1835,8 @@ impl Default for State {
             status_filter: 0,
             priority_filter: None,
             label_filter: None,
-            table_widths: [78.0, 92.0, 96.0, 104.0, 78.0, 58.0],
-            table_hidden: [false; 6],
+            table_widths: crate::state::TABLE_DEFAULT_WIDTHS,
+            table_hidden: [false; 5],
             table_resizing: None,
             settings_section: 0,
             about_tab: 0,
@@ -1910,7 +1917,7 @@ impl State {
             .with_accent(self.active_accent_hex())
     }
 
-    /// 侧栏实际占宽：折叠成 rail 时为 48，否则为可拖拽宽度。
+    /// 侧栏实际占宽：折叠成 rail 时为 52，否则为可拖拽宽度。
     /// 标题栏搜索居中与各视图可用宽都必须用这个值，而非底层 `sidebar_width`。
     pub fn sidebar_effective_width(&self) -> f32 {
         if self.sidebar_collapsed {
@@ -1920,15 +1927,14 @@ impl State {
         }
     }
 
-    /// 窄窗详情覆盖：可用内容宽减去详情栏后不足 600pt 时，详情改为右侧覆盖卡，
-    /// 不再挤压列表触发横向滚动（宽窗仍并排）。
+    /// 窄窗详情覆盖：与 GPUI `details_overlay_mode` 同口径（内容宽不足 620 时覆盖）。
     pub fn detail_overlay_active(&self) -> bool {
         self.detail_open
-            && (self.viewport_w
-                - self.sidebar_effective_width()
-                - 2.0 * crate::ui::tokens::SPACE_LG
-                - (self.detail_width + crate::ui::tokens::SPACE_TEN))
-                < 600.0
+            && crate::theme::details_overlay_mode(
+                self.viewport_w,
+                self.sidebar_effective_width(),
+                self.detail_width,
+            )
     }
 
     /// 当前生效的自定义主题（None = 预设亮/暗）。
@@ -4435,7 +4441,7 @@ impl State {
 
     pub fn apply_sidebar_resize(&mut self, dx: f32) {
         if let Some((0, origin)) = self.resize_origin {
-            self.sidebar_width = (origin + dx).clamp(150.0, 320.0);
+            self.sidebar_width = crate::theme::clamp_nav_width(origin + dx);
         }
     }
 
@@ -4462,9 +4468,10 @@ impl State {
 
     pub fn apply_detail_resize(&mut self, dx: f32) {
         if let Some(origin) = self.detail_resize_origin {
-            // Argus：详情面板不超过窗口 45%（下限 280，绝对上限 560）。
-            let cap = (self.viewport_w * 0.45).clamp(280.0, 560.0);
-            self.detail_width = (origin - dx).clamp(280.0, cap);
+            // GPUI：详情面板不超过窗口 45%（280–640）。
+            let cap = (self.viewport_w * crate::ui::tokens::DETAILS_WINDOW_SHARE).max(280.0);
+            self.detail_width =
+                crate::theme::clamp_details_width((origin - dx).min(cap), self.viewport_w);
         }
     }
 
@@ -8266,7 +8273,7 @@ impl State {
 
     pub fn open_settings(&mut self, section: u8) {
         self.page = Page::Settings;
-        self.settings_section = section.min(12);
+        self.settings_section = section.min(13);
         self.settings_message = None;
         self.settings_query = TextEdit::new("");
         self.settings_search_cache.borrow_mut().take();
@@ -12143,7 +12150,7 @@ impl State {
         }
     }
 
-    /// 表格列显隐（截止/优先级/项目/时长至少保留一列）。
+    /// 表格列显隐（项目/标签/开始/截止/时长至少保留一列；GPUI `Column::ALL` 同序）。
     pub fn toggle_table_column(&mut self, column: usize) {
         if column >= self.table_hidden.len() {
             return;
@@ -12155,12 +12162,70 @@ impl State {
         self.table_hidden[column] = !self.table_hidden[column];
     }
 
+    /// 表格排序菜单（GPUI `table-sort-select` 同口径）：六档排序 + 方向切换。
+    pub fn open_table_sort_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new();
+        for key in TableSort::ALL {
+            menu = menu.item(
+                rune::PopupItem::new(format!("table-sort:{}", key.label()), key.label())
+                    .checked(self.table_sort == key),
+            );
+        }
+        menu = menu
+            .separator()
+            .item(rune::PopupItem::new("table-sort:dir-asc", "升序").checked(!self.table_sort_desc))
+            .item(
+                rune::PopupItem::new("table-sort:dir-desc", "降序").checked(self.table_sort_desc),
+            );
+        tx.popup_menu(menu, "table-sort-select", |s: &mut State, picked, _| {
+            let Some(id) = picked else { return };
+            let value = id.strip_prefix("table-sort:").unwrap_or(id);
+            match value {
+                "dir-asc" => s.table_sort_desc = false,
+                "dir-desc" => s.table_sort_desc = true,
+                label => {
+                    if let Some(key) = TableSort::ALL.into_iter().find(|key| key.label() == label) {
+                        if s.table_sort == key {
+                            s.table_sort_desc = !s.table_sort_desc;
+                        } else {
+                            s.table_sort = key;
+                            s.table_sort_desc = key == TableSort::Priority;
+                        }
+                    }
+                }
+            }
+            s.rebuild_rows();
+            save_prefs(s);
+        });
+    }
+
+    /// 表格列显隐菜单（GPUI `table-columns` 同口径）：五列勾选。
+    pub fn open_table_columns_menu(&mut self, tx: &mut rune::Tx) {
+        const LABELS: [&str; 5] = ["项目", "标签", "开始", "截止", "时长"];
+        let mut menu = rune::PopupMenu::new();
+        for (index, label) in LABELS.iter().enumerate() {
+            menu = menu.item(
+                rune::PopupItem::new(format!("table-col:{index}"), *label)
+                    .checked(!self.table_hidden[index]),
+            );
+        }
+        tx.popup_menu(menu, "table-columns", |s: &mut State, picked, _| {
+            if let Some(index) = picked
+                .and_then(|id| id.strip_prefix("table-col:"))
+                .and_then(|value| value.parse::<usize>().ok())
+            {
+                s.toggle_table_column(index);
+                save_prefs(s);
+            }
+        });
+    }
+
     pub fn begin_table_resize(&mut self, column: u8) {
         let width = self
             .table_widths
             .get(column as usize)
             .copied()
-            .unwrap_or(80.0);
+            .unwrap_or(96.0);
         self.table_resizing = Some((column, width));
     }
 
@@ -12169,7 +12234,11 @@ impl State {
             && active == column
             && let Some(width) = self.table_widths.get_mut(column as usize)
         {
-            *width = (origin + dx).clamp(48.0, 280.0);
+            let min = TABLE_COL_MIN_WIDTHS
+                .get(column as usize)
+                .copied()
+                .unwrap_or(60.0);
+            *width = (origin + dx).clamp(min, TABLE_COL_MAX_WIDTH);
         }
     }
 
@@ -14309,7 +14378,7 @@ impl State {
             "export_backup" => self.export_backup(false),
             "settings_shortcuts" => self.open_settings(7),
             "settings_diagnostics" => self.open_settings(11),
-            "settings_about" => self.open_settings(12),
+            "settings_about" => self.open_settings(13),
             _ => {}
         }
         self.palette_open = false;
@@ -14933,11 +15002,13 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.ungrouped_after = prefs.sidebar_ungrouped_after;
     s.sidebar_collapsed =
         logic::resolve_sidebar_collapsed(s.sidebar_manual_collapsed, s.viewport_w);
-    s.sidebar_width = prefs.sidebar_width.unwrap_or(184.0).clamp(150.0, 320.0);
-    s.detail_width = prefs
-        .detail_width
-        .unwrap_or(crate::ui::tokens::DETAILS_WIDTH)
-        .clamp(280.0, 560.0);
+    s.sidebar_width =
+        crate::theme::clamp_nav_width(prefs.sidebar_width.unwrap_or(crate::ui::tokens::NAV_WIDTH));
+    s.detail_width = crate::theme::resolve_details_width(
+        prefs.detail_width.unwrap_or(0.0),
+        s.viewport_w,
+        s.sidebar_effective_width(),
+    );
     s.calendar_week_start = prefs.calendar_week_start.unwrap_or(0);
     s.calendar_show_weeks = prefs.calendar_show_weeks.unwrap_or(false);
     s.calendar_lunar = prefs.calendar_lunar.unwrap_or(true);
@@ -14993,14 +15064,14 @@ pub fn setup(s: &mut State, waker: Waker) {
         s.collapsed_projects = projects.iter().copied().collect();
     }
     if let Some(widths) = prefs.table_widths.as_ref()
-        && widths.len() == 6
+        && widths.len() == 5
     {
-        for (slot, width) in s.table_widths.iter_mut().zip(widths.iter()) {
-            *slot = width.clamp(48.0, 280.0);
+        for (index, (slot, width)) in s.table_widths.iter_mut().zip(widths.iter()).enumerate() {
+            *slot = width.clamp(TABLE_COL_MIN_WIDTHS[index], TABLE_COL_MAX_WIDTH);
         }
     }
     if let Some(hidden) = prefs.table_hidden.as_ref()
-        && hidden.len() == 6
+        && hidden.len() == 5
         && hidden.iter().any(|hidden| !hidden)
     {
         for (slot, hide) in s.table_hidden.iter_mut().zip(hidden.iter()) {

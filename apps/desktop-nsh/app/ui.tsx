@@ -233,12 +233,12 @@ export function focusTitlebarSearch() {
   }
 }
 
-/** 标题栏搜索宽：280–480 随视口 34% 伸缩（GPUI chrome 同口径）。 */
+/** 标题栏搜索宽：280–480 随视口 30% 伸缩（GPUI chrome 同口径）。 */
 function titlebarSearchWidth(): number {
-  return Math.round(Math.max(280, Math.min(480, windowSize().width * 0.34)));
+  return Math.round(Math.max(280, Math.min(480, windowSize().width * 0.30)));
 }
 
-/** 窗口控制按钮：46×48 满标题栏高，hover 贴满上下边；图标居中与相邻动作/搜索钮同一中线（关闭钮悬停 ember #d9480f 白图标）。 */
+/** 窗口控制按钮（Arke caption）：32×32 圆角 8、间距 2；图标 16 muted，关闭 hover 主题 danger 底 + on_danger。 */
 function WindowButton(props: {
   control: "minimize" | "maximize" | "close";
   icon: () => string;
@@ -248,25 +248,28 @@ function WindowButton(props: {
   const danger = props.control === "close";
   const background = () => {
     if (!hover()) return "transparent";
-    return danger ? token("destructive") : token("muted");
+    return danger ? token("destructive") : token("tile");
   };
-  const iconColor = () => (hover() && danger ? token("destructive-foreground") : token("foreground"));
+  const iconColor = () => {
+    if (hover() && danger) return token("destructive-foreground");
+    return token("muted-foreground");
+  };
   return (
     <View
       desktop={{ windowControl: props.control }}
-      class="w-[46px] h-[48px] shrink-0 items-center justify-center"
+      class="w-[32px] h-[32px] shrink-0 items-center justify-center rounded-[8px]"
       style={{ backgroundColor: background() }}
       role="button"
       accessibilityLabel={props.label()}
       onMouseEnter={() => hover.set(true)}
       onMouseLeave={() => hover.set(false)}
     >
-      <Icon name={props.icon()} size="sm" color={iconColor()} />
+      <Icon name={props.icon()} size="md" color={iconColor()} />
     </View>
   );
 }
 
-/** 顶部 48 高自绘标题栏（系统标题栏隐藏、窗口钮自绘 46×48 满高）；品牌块 184 + 居中搜索。 */
+/** 顶部 48 高自绘标题栏（GPUI chrome：品牌 248 + 居中搜索 + 动作钮 + 窗控 32×32 圆角）。 */
 /** 标题栏云同步状态钮（对齐 Tauri SyncStatusButton：状态派生 + 悬浮详情 + 点击立即同步/前往设置）。 */
 function SyncStatusButton() {
   const status = () =>
@@ -355,62 +358,49 @@ function SyncStatusButton() {
 }
 
 export function Titlebar() {
-  const info = appInfo();
   const searchWidth = () => titlebarSearchWidth();
   const searchLeft = () => Math.round((windowSize().width - searchWidth()) / 2);
   const maximized = () => windowState()?.mode === "maximized";
   return (
-    <TitleBar testID="titlebar" class="relative h-[48px] w-full flex-row items-center gap-[8px] px-[12px] bg-transparent">
-      <View class="w-[184px] shrink-0 flex-row items-center gap-[8px]">
-        <View class="w-[24px] h-[24px] rounded-[10px] bg-primary items-center justify-center">
+    <TitleBar testID="titlebar" class="relative h-[48px] w-full flex-row items-center bg-transparent">
+      <View class="w-[248px] shrink-0 flex-row items-center gap-[10px] pl-[16px]">
+        <View class="w-[24px] h-[24px] rounded-[8px] bg-primary items-center justify-center">
           <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
         </View>
-        <Text class="text-[15px] font-semibold text-foreground">Orbit</Text>
-        <Text class="text-[12px] text-muted-foreground">{info.version ?? ""}</Text>
+        <Text class="text-[14px] text-foreground">循迹</Text>
       </View>
-      <SyncStatusButton />
-      <IconButton
-        icon="Palette"
-        size="sm"
-        glass={false}
-        accessibilityLabel={`切换主题（当前${
-          appearanceMode() === "system" ? "跟随系统" : appearanceMode() === "light" ? "浅色" : "深色"
-        }）`}
-        onPress={() => {
-          const next =
-            appearanceMode() === "system"
-              ? "light"
-              : appearanceMode() === "light"
-                ? "dark"
-                : "system";
-          setAppearance(next);
-          if (customThemeId() != null || themePresetId() !== "default") clearThemePreset();
-        }}
-      />
       <View class="flex-1" />
-      <If when={windowSize().width >= 840}>
-        <View
-          testID="titlebar-search"
-          class="absolute"
-          style={{
-            left: searchLeft(),
-            top: 8,
-            width: searchWidth(),
+      <View class="flex-row items-center gap-[2px] pr-[4px]">
+        <SyncStatusButton />
+        <IconButton
+          icon="Palette"
+          size="sm"
+          glass={false}
+          accessibilityLabel={`切换主题（当前${
+            appearanceMode() === "system" ? "跟随系统" : appearanceMode() === "light" ? "浅色" : "深色"
+          }）`}
+          onPress={() => {
+            const next =
+              appearanceMode() === "system"
+                ? "light"
+                : appearanceMode() === "light"
+                  ? "dark"
+                  : "system";
+            setAppearance(next);
           }}
-        >
-          <SearchBar
-            value={searchQuery()}
-            placeholder="搜索任务（Ctrl+F）"
-            accessibilityLabel="全局搜索"
-            inputRef={(ref) => {
-              titlebarSearchInput = ref;
-            }}
-            onChange={(e) => searchQuery.set(e.value)}
-            onSearch={(e) => searchQuery.set(e.value)}
+        />
+        <If when={railExpanded()}>
+          <IconButton
+            icon={sidebarCollapsed() ? "SidebarExpand" : "SidebarCollapse"}
+            size="sm"
+            glass={false}
+            accessibilityLabel={sidebarCollapsed() ? "展开侧栏" : "折叠侧栏"}
+            onPress={() => setSidebarCollapsed(!sidebarCollapsed())}
           />
-        </View>
-      </If>
-      <View testID="window-controls" class="absolute right-0 top-0 h-[48px] flex-row">
+        </If>
+      </View>
+      <View class="h-[20px] w-[1px] mx-[6px] bg-border" />
+      <View testID="window-controls" class="h-[48px] flex-row items-center gap-[2px] pr-[8px]">
         <WindowButton
           control="minimize"
           icon={() => "Minus"}
@@ -427,6 +417,28 @@ export function Titlebar() {
           label={() => "关闭"}
         />
       </View>
+      <If when={windowSize().width >= 840}>
+        <View
+          testID="titlebar-search"
+          class="absolute"
+          style={{
+            left: searchLeft(),
+            top: 8,
+            width: searchWidth(),
+          }}
+        >
+          <SearchBar
+            value={searchQuery()}
+            placeholder="搜索任务名称、项目或标签"
+            accessibilityLabel="全局搜索"
+            inputRef={(ref) => {
+              titlebarSearchInput = ref;
+            }}
+            onChange={(e) => searchQuery.set(e.value)}
+            onSearch={(e) => searchQuery.set(e.value)}
+          />
+        </View>
+      </If>
     </TitleBar>
   );
 }
@@ -601,8 +613,8 @@ function SidebarSection(props: {
     <View
       class={
         rootOver()
-          ? "h-[28px] flex-row items-center justify-between px-[8px] pt-[6px] rounded-[10px] bg-accent"
-          : "h-[28px] flex-row items-center justify-between px-[8px] pt-[6px]"
+          ? "h-[32px] flex-row items-center justify-between px-[8px] rounded-[8px] bg-accent"
+          : "h-[32px] flex-row items-center justify-between px-[8px]"
       }
       testID={`sidebar-section-${props.title}`}
       canDrop={
@@ -637,7 +649,7 @@ function SidebarSection(props: {
           : undefined
       }
     >
-      <Text class="text-[12px] font-semibold text-muted-foreground">{props.title}</Text>
+      <Text class="text-[14px] font-semibold text-muted-foreground">{props.title}</Text>
       <If when={props.action != null}>
         <IconButton
           icon="Add"
@@ -655,7 +667,8 @@ function SidebarSection(props: {
  * ≥840 显示侧栏（≥1200 展开 184，840–1199 折叠 48），<840 隐藏侧栏改底部 `NavigationBar`。
  */
 export function railVisible(): boolean {
-  return windowSize().width >= 840;
+  // GPUI 口径：侧栏常驻（窄窗仍显示折叠 rail，不再隐藏侧栏也没有底部导航）。
+  return true;
 }
 
 /** ≥1200 才允许展开侧栏（`EXPAND_RAIL_WIDTH`）；以下宽度强制折叠 48。 */
@@ -663,7 +676,8 @@ export function railExpanded(): boolean {
   return windowSize().width >= 1200;
 }
 
-/** 单个导航目标：Apple 风格 36 高圆角 14；选中 = 墨色胶囊 + on_accent，图标落入 tile 小格。 */
+/** 单个导航目标（GPUI `shell::nav_row`）：32 高、mx 8、px 8、gap 8、圆角 8；
+ * 选中 = 中性纸面填充 + 1px hairline，图标 16，标签 14，计数 11。 */
 function NavRow(props: {
   label: string;
   icon: string;
@@ -677,8 +691,8 @@ function NavRow(props: {
       <View
         class={
           props.selected
-            ? "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] bg-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-            : "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[12px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            ? "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[8px] bg-[var(--surface-container-high)] border border-border transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            : "w-[36px] h-[36px] shrink-0 items-center justify-center rounded-[8px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
         }
         accessibilityLabel={props.label}
         accessibilityState={{ selected: props.selected }}
@@ -687,7 +701,7 @@ function NavRow(props: {
         <Icon
           name={props.icon as never}
           size="sm"
-          color={props.selected ? token("primary-foreground") : token("ink")}
+          color={props.selected ? token("primary") : token("muted-foreground")}
         />
       </View>
     );
@@ -696,28 +710,23 @@ function NavRow(props: {
     <View
       class={
         props.selected
-          ? "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] bg-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-          : "h-[36px] w-full shrink-0 flex-row items-center gap-[6px] px-[8px] rounded-[14px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          ? "h-[32px] mx-[8px] shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[8px] border border-border bg-[var(--surface-container-high)] transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "h-[32px] mx-[8px] shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[8px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
     >
-      <View
-        class="w-[26px] h-[26px] shrink-0 rounded-[8px] items-center justify-center"
-        style={{ backgroundColor: props.selected ? "transparent" : token("tile") }}
-      >
-        <Icon
-          name={props.icon as never}
-          size="sm"
-          color={props.selected ? token("primary-foreground") : token("ink")}
-        />
-      </View>
+      <Icon
+        name={props.icon as never}
+        size="sm"
+        color={props.selected ? token("on-surface") : token("muted-foreground")}
+      />
       <Text
         class={
           props.selected
-            ? "flex-1 min-w-0 text-[15px] font-medium text-primary-foreground line-clamp-1"
-            : "flex-1 min-w-0 text-[15px] text-foreground line-clamp-1"
+            ? "flex-1 min-w-0 text-[14px] font-medium text-foreground line-clamp-1"
+            : "flex-1 min-w-0 text-[14px] text-foreground line-clamp-1"
         }
       >
         {props.label}
@@ -726,7 +735,7 @@ function NavRow(props: {
         <Text
           class={
             props.selected
-              ? "shrink-0 text-[11px] text-primary-foreground"
+              ? "shrink-0 text-[11px] text-primary"
               : "shrink-0 text-[11px] text-muted-foreground"
           }
         >
@@ -859,45 +868,16 @@ export function Sidebar() {
     <View
       class={
         collapsed()
-          ? "w-[48px] h-full shrink-0 flex-col px-[4px] py-[8px]"
-          : "w-[184px] h-full shrink-0 flex-col p-[8px]"
+          ? "w-[52px] h-full shrink-0 flex-col px-[4px] py-[4px]"
+          : "w-[248px] h-full shrink-0 flex-col"
       }
     >
-      <View class="flex-1 min-h-0 w-full flex-col rounded-[26px] border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
+      <View class="flex-1 min-h-0 w-full flex-col">
       <View
         class={
           collapsed()
-            ? "h-[40px] shrink-0 flex-row items-center justify-center px-[4px]"
-            : "h-[40px] shrink-0 flex-row items-center gap-[8px] px-[10px]"
-        }
-      >
-        <View class="w-[26px] h-[26px] shrink-0 rounded-[9px] bg-primary items-center justify-center">
-          <Text class="text-[13px] font-bold text-primary-foreground">O</Text>
-        </View>
-        <If when={!collapsed()}>
-          <Text class="flex-1 text-[15px] font-semibold text-foreground">Orbit</Text>
-          <IconButton
-            icon="SidebarCollapse"
-            size="xs"
-            accessibilityLabel="折叠侧栏"
-            onPress={() => setSidebarCollapsed(true)}
-          />
-        </If>
-        <If when={collapsed() && railExpanded()}>
-          <IconButton
-            icon="SidebarExpand"
-            size="xs"
-            accessibilityLabel="展开侧栏"
-            onPress={() => setSidebarCollapsed(false)}
-          />
-        </If>
-      </View>
-
-      <View
-        class={
-          collapsed()
-            ? "flex-1 min-h-0 w-full flex-col items-center gap-[2px] pt-[2px]"
-            : "flex-1 min-h-0 w-full flex-col gap-[2px] px-[6px] pt-[2px]"
+            ? "flex-1 min-h-0 w-full flex-col items-center gap-[2px] pt-[6px]"
+            : "flex-1 min-h-0 w-full flex-col gap-[2px] pt-[6px] pb-[4px]"
         }
       >
         <ScrollArea class="flex-1 min-h-0 w-full" testID="sidebar-scroll">
@@ -988,22 +968,6 @@ export function Sidebar() {
                 </If>
               </If>
 
-              <SidebarSection
-                title="标签"
-                actionLabel="新建标签"
-                action={() => newLabelOpen.set(true)}
-              />
-              <Each of={labels()} key={(label) => label.id}>
-                {(label) => (
-                  <DataRow
-                    label={label().title}
-                    dotColor={label().hex_color}
-                    selected={view() === "label" && activeLabelId() === label().id}
-                    onPress={() => selectView("label", null, label().id)}
-                  />
-                )}
-              </Each>
-
               <If when={savedFilters().length > 0}>
                 <SidebarSection title="筛选器" />
                 <Each of={savedFilters()} key={(filter) => filter.id}>
@@ -1017,44 +981,40 @@ export function Sidebar() {
         <View
           class={
             collapsed()
-              ? "w-full shrink-0 flex-col items-center gap-[2px] pb-[4px]"
-              : "w-full shrink-0 flex-col gap-[2px] pb-[4px]"
+              ? "w-full shrink-0 flex-col items-center gap-[2px] px-[4px] pt-[4px] pb-[4px]"
+              : "w-full shrink-0 flex-row items-center gap-[2px] px-[8px] pt-[4px] pb-[4px]"
           }
         >
-          <View
-            class={
-              collapsed()
-                ? "my-[2px] h-[1px] w-[24px] bg-border"
-                : "mx-[8px] my-[2px] h-[1px] bg-border"
-            }
+          <IconButton
+            icon="Settings"
+            size="sm"
+            glass={false}
+            accessibilityLabel="设置"
+            onPress={() => selectView("settings")}
           />
-          <NavRow
-            label="项目回顾"
-            icon="Review"
-            selected={view() === "review"}
-            collapsed={collapsed()}
-            onPress={() => selectView("review")}
+          <IconButton
+            icon="Info"
+            size="sm"
+            glass={false}
+            accessibilityLabel="关于"
+            onPress={() => openSettings("about")}
           />
-          <NavRow
-            label="统计"
+          <IconButton
             icon="DigitalStatistics"
-            selected={view() === "stats"}
-            collapsed={collapsed()}
+            size="sm"
+            glass={false}
+            accessibilityLabel="统计"
             onPress={() => selectView("stats")}
           />
-          <NavRow
-            label="回收站"
+          <If when={!collapsed()}>
+            <View class="flex-1" />
+          </If>
+          <IconButton
             icon="Delete"
-            selected={view() === "trash"}
-            collapsed={collapsed()}
+            size="sm"
+            glass={false}
+            accessibilityLabel="回收站"
             onPress={() => selectView("trash")}
-          />
-          <NavRow
-            label="设置"
-            icon="Settings"
-            selected={view() === "settings"}
-            collapsed={collapsed()}
-            onPress={() => selectView("settings")}
           />
         </View>
       </View>
@@ -1093,9 +1053,9 @@ export function ViewHeader() {
   const currentProject = () => projects().find((project) => project.id === activeProjectId()) ?? null;
   const compactHeight = () => shortLayout(windowSize().height);
   return (
-    <View class="w-full flex-col shrink-0 border-b border-border">
-      <View class="h-[32px] w-full flex-row items-center gap-[6px] px-[12px]">
-        <Text class="flex-1 min-w-0 text-[17px] font-semibold text-foreground">
+    <View class="w-full flex-col shrink-0">
+      <View class="h-[44px] w-full flex-row items-center gap-[8px] px-[16px]">
+        <Text class="flex-1 min-w-0 text-[15px] font-semibold text-foreground">
           {viewTitle()}
         </Text>
         <View class="flex-row items-center gap-[2px]">
@@ -1624,6 +1584,7 @@ function TaskRowCell(props: { row: () => ListRow }) {
 /** 全局快速添加条（Tauri QuickAddBar 同口径）：所有任务视图底部常驻；
  *  NLP 解析预览 + 内联日期/提醒/优先级/项目控件（NLP 显式命中 > 手动选择 > 视图默认）。 */
 export function QuickAddBar() {
+  let quickAddInput: { blur?: () => void } | null = null;
   const quickTitle = signal("");
   const quickDue = signal<number | null>(null);
   const quickRemind = signal<number | null>(null);
@@ -1671,6 +1632,8 @@ export function QuickAddBar() {
       projectId: project === "default" ? undefined : project,
       remindAt,
     });
+    // GPUI/Rune 同口径：提交即失焦，键盘导航（j/k/Enter）立刻回到 notEditing 上下文。
+    quickAddInput?.blur?.();
   };
   const reminderGroups = () => {
     const dueMs = quickDue() ?? viewDefaultDueMs(view());
@@ -1694,6 +1657,9 @@ export function QuickAddBar() {
             placeholder="添加任务，回车创建"
             accessibilityLabel="快速添加"
             testID="quick-add-input"
+            inputRef={(node) => {
+              quickAddInput = node as { blur?: () => void } | null;
+            }}
             value={quickTitle()}
             onChange={(e) => quickTitle.set(e.value)}
             onSubmit={(e) => void submitQuick(e.value)}

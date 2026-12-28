@@ -41,22 +41,22 @@ function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter((part) => part != null && part !== "").join(" ");
 }
 
-/** 语义字阶（Apple 规范：大标题 32/粗、分区头 22/半粗、卡片题 17、正文 15、注 13/12）。 */
+/** 语义字阶（GPUI/Arke：正文 14、元信息 11/12、分区与标题 15、Hero 20、页标题 24）。 */
 const TEXT_TYPES: Record<string, string> = {
-  main: "text-[16px]",
-  paragraph: "text-[15px] leading-[22px]",
-  body1: "text-[15px]",
-  body2: "text-[13px]",
-  button: "text-[15px] font-medium",
+  main: "text-[15px]",
+  paragraph: "text-[14px] leading-[22px]",
+  body1: "text-[14px]",
+  body2: "text-[12px]",
+  button: "text-[14px] font-medium",
   footnote1: "text-[12px]",
-  footnote2: "text-[12px]",
-  headline1: "text-[22px] font-semibold",
+  footnote2: "text-[11px]",
+  headline1: "text-[20px] font-semibold",
   headline2: "text-[20px] font-semibold",
   subtitle: "text-[15px]",
-  title1: "text-[32px] font-bold",
-  title2: "text-[22px] font-semibold",
-  title3: "text-[17px] font-semibold",
-  title4: "text-[17px] font-semibold",
+  title1: "text-[24px] font-semibold",
+  title2: "text-[20px] font-semibold",
+  title3: "text-[15px] font-semibold",
+  title4: "text-[15px] font-semibold",
 };
 
 /** 文本：替代旧组件的语义字阶；颜色只取主题 token。 */
@@ -125,28 +125,28 @@ export function Icon(props: {
 }
 
 const BUTTON_SIZE: Record<string, string> = {
-  xs: "h-[24px] px-[10px] text-[12px]",
-  sm: "h-[28px] px-[12px] text-[13px]",
-  md: "h-[32px] px-[16px] text-[15px]",
-  lg: "h-[36px] px-[20px] text-[15px]",
+  xs: "h-[24px] px-[8px] text-[12px]",
+  sm: "h-[26px] px-[12px] text-[14px]",
+  md: "h-[32px] px-[16px] text-[14px]",
+  lg: "h-[36px] px-[20px] text-[14px]",
 };
 
 const BUTTON_VARIANT: Record<string, string> = {
-  // 规范主操作 = 墨色玻璃胶囊（ink @ 0.86，白字；nsh 主题 primary 即 ink）。
+  // 主操作 = 主蓝实心 8 圆角钮（GPUI `ButtonKind::Primary`）。
   primary:
-    "bg-[var(--ink-glass)] text-[var(--on-ink-glass)] hover:opacity-90 active:opacity-75 disabled:opacity-50",
-  // 次要操作 = 普通玻璃胶囊（tile 底 + hairline 描边）。
+    "bg-primary text-primary-foreground hover:opacity-90 active:opacity-80 disabled:opacity-50",
+  // 次要操作 = 控件面 1px 细线 + ink 字。
   default:
-    "bg-muted text-foreground border border-border hover:bg-accent active:bg-primary/15 disabled:opacity-50",
+    "bg-[var(--button-default)] text-foreground border border-border hover:bg-muted active:bg-[var(--preference-active)] disabled:opacity-50",
   secondary:
-    "bg-muted text-foreground border border-border hover:bg-accent active:bg-primary/15 disabled:opacity-50",
-  // 破坏性：浅灰实心底 + ember 字（不铺饱和红底）。
+    "bg-[var(--button-default)] text-foreground border border-border hover:bg-muted active:bg-[var(--preference-active)] disabled:opacity-50",
+  // 破坏性：控件面红字（不铺红底）。
   destructive:
-    "bg-muted text-destructive border border-border hover:bg-destructive/10 active:bg-destructive/15 disabled:opacity-50",
+    "bg-[var(--button-destructive)] text-destructive border border-border hover:bg-muted active:bg-[var(--preference-active)] disabled:opacity-50",
   ghost: "bg-transparent text-foreground hover:bg-muted active:bg-accent disabled:opacity-50",
 };
 
-/** 按钮：胶囊圆角，墨色主操作；行为（焦点/键盘/disabled）由 nsh/base Button 承担。 */
+/** 按钮（GPUI `widgets::button`）：32 高、px 16、圆角 8、14px MEDIUM；行为由 nsh/base Button 承担。 */
 export function Button(props: {
   variant?: "primary" | "default" | "secondary" | "destructive" | "ghost";
   size?: "xs" | "sm" | "md" | "lg";
@@ -166,7 +166,7 @@ export function Button(props: {
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={cn(
-        "flex-row items-center justify-center gap-[8px] rounded-full font-medium transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+        "flex-row items-center justify-center gap-[8px] rounded-[8px] font-medium transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
         BUTTON_SIZE[props.size ?? "md"],
         BUTTON_VARIANT[props.variant ?? "default"],
         props.selected && "ring-2 ring-primary/60",
@@ -210,9 +210,9 @@ export function IconButton(props: {
       accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       class={cn(
-        // 规范：图标动作 = 圆形玻璃钮（44pt 移动 / 32–36 桌面），ink 符号。
-        "items-center justify-center rounded-full border border-border bg-card hover:bg-muted active:bg-accent disabled:opacity-40 transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
-        props.selected && "bg-primary border-primary",
+        // GPUI `widgets::icon_button`：透明底 + 圆角 8，hover 出浅灰面并转 ink。
+        "items-center justify-center rounded-[8px] bg-transparent hover:bg-muted active:bg-accent disabled:opacity-40 transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+        props.selected && "bg-accent",
         ICON_BUTTON_BOX[props.size ?? "md"],
         props.class,
       )}
@@ -220,7 +220,7 @@ export function IconButton(props: {
       <Icon
         name={props.icon}
         size={ICON_BUTTON_GLYPH[props.size ?? "md"]}
-        color={props.selected ? token("primary-foreground") : token("ink")}
+        color={props.selected ? token("primary") : token("muted-foreground")}
       />
     </BaseButton>
   );
@@ -245,6 +245,7 @@ export function TextField(props: {
   testID?: string;
   accessibilityLabel?: string;
   class?: string;
+  inputRef?: (ref: unknown) => void;
   onChange?: (e: { value: string }) => void;
   onSubmit?: (e: { value: string }) => void;
 }) {
@@ -255,6 +256,7 @@ export function TextField(props: {
       </If>
       <View class="relative w-full">
         <Input
+          ref={props.inputRef as never}
           value={props.value}
           masked={props.masked}
           readonly={props.readonly || props.disabled}
@@ -267,10 +269,10 @@ export function TextField(props: {
           onChange={(e) => props.onChange?.({ value: e.value })}
           onSubmit={(e) => props.onSubmit?.({ value: e.text })}
           class={cn(
-            "w-full border bg-input px-[14px] text-[15px] text-foreground",
+            "w-full border bg-input px-[10px] text-[14px] text-foreground",
             props.multiline
-              ? "rounded-[14px] min-h-[92px] py-[8px]"
-              : cn("rounded-full", props.size === "sm" ? "h-[28px]" : "h-[32px]"),
+              ? "rounded-[8px] min-h-[92px] py-[8px]"
+              : cn("rounded-[8px]", props.size === "sm" ? "h-[26px]" : "h-[32px]"),
             props.error ? "border-destructive focus:border-destructive" : "border-border focus:border-primary",
             props.disabled && "opacity-50",
           )}
@@ -282,12 +284,12 @@ export function TextField(props: {
           <View
             class={
               props.multiline
-                ? "absolute left-[14px] top-0 items-start pt-[8px]"
-                : "absolute left-[14px] top-0 bottom-0 justify-center"
+                ? "absolute left-[10px] top-0 items-start pt-[8px]"
+                : "absolute left-[10px] top-0 bottom-0 justify-center"
             }
             style={{ pointerEvents: "none" }}
           >
-            <Text class="text-[15px] text-muted-foreground">{props.placeholder}</Text>
+            <Text class="text-[14px] text-muted-foreground">{props.placeholder}</Text>
           </View>
         </If>
       </View>
@@ -308,28 +310,34 @@ export function SearchBar(props: {
   onChange?: (e: { value: string }) => void;
   onSearch?: (e: { value: string }) => void;
 }) {
+  const filled = (props.value ?? "") !== "";
   return (
-    <View class="h-[32px] w-full flex-row items-center gap-[8px] rounded-full border border-border bg-input px-[12px] focus-within:border-primary">
-      <Icon name="Search" size="sm" />
+    <View
+      class={cn(
+        "h-[32px] w-full flex-row items-center gap-[8px] rounded-[8px] border px-[10px] focus-within:border-primary",
+        filled ? "border-primary bg-accent" : "border-border bg-input",
+      )}
+    >
+      <Icon name="Search" size="sm" color={filled ? token("primary") : token("muted-foreground")} />
       <View class="relative flex-1 min-w-0">
         <Input
           ref={props.inputRef as never}
           value={props.value}
           accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
           submitBehavior="submit"
-          class="w-full h-[30px] bg-transparent text-[15px] text-foreground"
+          class="w-full h-[30px] bg-transparent text-[14px] text-foreground"
           onChange={(e) => {
             props.onInput?.(e.value);
             props.onChange?.({ value: e.value });
           }}
           onSubmit={(e) => props.onSearch?.({ value: e.text })}
         />
-        <If when={(props.value ?? "") === "" && props.placeholder != null}>
+        <If when={!filled && props.placeholder != null}>
           <View
             class="absolute left-0 top-0 bottom-0 justify-center"
             style={{ pointerEvents: "none" }}
           >
-            <Text class="text-[15px] text-muted-foreground">{props.placeholder}</Text>
+            <Text class="text-[14px] text-muted-foreground">{props.placeholder}</Text>
           </View>
         </If>
       </View>
@@ -367,7 +375,7 @@ export function Checkbox(props: {
       onChange={(e) => props.onChange?.(e)}
       class={cn("flex-row items-center gap-[8px]", props.class)}
       indicatorClass={cn(
-        "w-[18px] h-[18px] rounded-[6px] border items-center justify-center",
+        "w-[18px] h-[18px] rounded-[4px] border-2 items-center justify-center",
         props.checked === true ? "bg-primary border-primary" : "bg-card border-border",
       )}
       indicator={
@@ -398,8 +406,8 @@ export function Toggle(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onChange={(e) => props.onChange?.(e)}
-      trackClass="w-[36px] h-[20px] rounded-full bg-muted border border-border checked:bg-primary checked:border-primary hover:border-primary/50 transition-colors duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none"
-      thumbClass="w-[16px] h-[16px] rounded-full bg-card shadow-sm translate-x-[1px] checked:translate-x-[17px] transition-transform duration-150 motion-reduce:transition-none"
+      trackClass="w-[40px] h-[20px] rounded-full bg-muted border border-border checked:bg-primary checked:border-primary hover:border-primary/50 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none"
+      thumbClass="w-[12px] h-[12px] rounded-full bg-card shadow-sm translate-x-[4px] checked:translate-x-[24px] transition-transform duration-150 motion-reduce:transition-none"
     />
   );
 }
@@ -415,9 +423,9 @@ export function PreferenceSwitch(props: {
   return (
     <View class="h-[68px] w-full flex-row items-center gap-[10px] px-[16px]">
       <View class="flex-1 min-w-0 flex-col">
-        <Text class="text-[15px] text-foreground">{props.title}</Text>
+        <Text class="text-[14px] text-foreground">{props.title}</Text>
         <If when={props.summary != null}>
-          <Text class="text-[13px] text-muted-foreground">{props.summary}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.summary}</Text>
         </If>
       </View>
       <Toggle
@@ -430,7 +438,7 @@ export function PreferenceSwitch(props: {
   );
 }
 
-/** 角标：10px 胶囊，主题色语义。 */
+/** 角标（GPUI `widgets::pill`）：20 高、圆角 4、px 6、11px MEDIUM。 */
 export function Badge(props: {
   text?: string;
   variant?: "default" | "primary" | "secondary" | "destructive";
@@ -445,23 +453,23 @@ export function Badge(props: {
   return (
     <View
       class={cn(
-        "h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px]",
+        "h-[20px] min-w-[20px] items-center justify-center rounded-[4px] px-[6px]",
         variants[props.variant ?? "default"],
         props.class,
       )}
     >
-      <Text class="text-[12px] font-medium">{props.text ?? ""}</Text>
+      <Text class="text-[11px] font-medium">{props.text ?? ""}</Text>
     </View>
   );
 }
 
-/** 内容卡（Apple Level 1）：26pt 连续圆角、近不透明白、hairline、极轻阴影；`padded` 给内部 14 留白。 */
+/** 内容卡（GPUI `widgets::card`）：8 圆角、白底/面板、1px 细线、无投影；`padded` 给内部 16 留白。 */
 export function Card(props: { padded?: boolean; class?: string; children?: Children }) {
   return (
     <View
       class={cn(
-        "w-full flex-col rounded-[26px] border border-border bg-card shadow-[0_8px_18px_rgba(17,17,20,0.05)]",
-        props.padded && "p-[14px]",
+        "w-full flex-col rounded-[8px] border border-border bg-card",
+        props.padded && "p-[16px]",
         props.class,
       )}
     >
@@ -470,19 +478,19 @@ export function Card(props: { padded?: boolean; class?: string; children?: Child
   );
 }
 
-/** 分区小标题：13px 中粗、次级文字（详情/统计/搜索分组内的紧凑标题）。 */
+/** 分区小标题：12px MEDIUM、muted。 */
 export function SmallTitle(props: { text?: string; class?: string; children?: Children }) {
   return (
-    <Text class={cn("px-[4px] text-[13px] font-medium text-muted-foreground", props.class)}>
+    <Text class={cn("px-[4px] text-[12px] font-medium text-muted-foreground", props.class)}>
       {props.text ?? props.children}
     </Text>
   );
 }
 
-/** 设置分区卡标题：与 GPUI `ui/settings.rs::SECTION_TITLE_SIZE` / Rune `TEXT_18_SEMIBOLD` 同档（18px/600/foreground）。 */
+/** 设置分区卡标题（GPUI Arke 标题档）：15px/600/foreground。 */
 export function SettingsTitle(props: { text?: string; class?: string; children?: Children }) {
   return (
-    <Text class={cn("px-[4px] text-[18px] font-semibold text-foreground", props.class)}>
+    <Text class={cn("px-[4px] text-[15px] font-semibold text-foreground", props.class)}>
       {props.text ?? props.children}
     </Text>
   );

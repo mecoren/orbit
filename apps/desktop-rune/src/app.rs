@@ -1,8 +1,8 @@
-//! 根视图：标题栏 48 + 侧栏 184 + 页面区 + 状态栏 31。
+//! 根视图：标题栏 48 + 侧栏 248/52 + 纸面 + 详情 348（无状态栏/顶部页签）。
 //!
-//! 几何照 `apps/desktop-gpui/src/app.rs`（Argus 基线）：1280×832 下
-//! `48 + 内容 753 + 31 = 832`；Todo 页另有 6+32+6 的动作行，内容 709。
-//! 数据由 `state::setup/poll` 驱动；本文件只做装配与事件转发。
+//! 几何照 `apps/desktop-gpui/src/app.rs`（Arke 基线，GPUI 为唯一真值）：
+//! 1280×832 下 `48 + 内容 784 = 832`；纸面右/下留 `paper_gap` 4、圆角 8；
+//! 待办页自带 44 高页面工具行。数据由 `state::setup/poll` 驱动；本文件只做装配与事件转发。
 
 use rune::{Color, Cx, El, col, el, icon, row, text};
 use rune_kit::TextInput;
@@ -70,8 +70,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(p.background)
         .child(titlebar(s, cx, &p, dark, insets, search_width))
-        .child(body)
-        .child(status_bar(s, &p, dark));
+        .child(body);
     if s.palette_open {
         root = root.child(palette_overlay(s, &p, dark));
     } else if s.search_open {
@@ -1781,16 +1780,16 @@ fn titlebar(
     search_width: f32,
 ) -> El {
     let (viewport_w, _) = cx.window_size();
-    // 搜索框按窗口居中（Argus layout.rs 同口径），再夹在 brand 与右侧动作区之间；
-    // 旧实现只在 brand/actions 的剩余空间里居中，1280 宽时左偏约 69px。
+    // 搜索框按窗口居中（GPUI chrome.rs：30% 视口宽、clamp 280–480）。
     let actions_reserved = 4.0 * CONTROL_HEIGHT
         + 3.0 * 2.0
-        + insets.trailing.max(SPACE_XS)
-        + 4.0 * CAPTION_BUTTON_WIDTH;
+        + insets.trailing.max(CAPTION_EDGE_PADDING)
+        + 4.0 * CAPTION_BUTTON_WIDTH
+        + 3.0 * CAPTION_BUTTON_GAP;
     let center_avail =
         (viewport_w - s.sidebar_effective_width() - actions_reserved).max(search_width + SPACE_LG);
     let search_left = ((viewport_w - search_width) / 2.0 - s.sidebar_effective_width())
-        .clamp(SPACE_LG, (center_avail - search_width).max(SPACE_LG));
+        .clamp(SPACE_MD, (center_avail - search_width).max(SPACE_MD));
     let sync_configured = s
         .settings_data
         .as_ref()
@@ -1830,41 +1829,23 @@ fn titlebar(
                         .pr(SPACE_SM)
                         .gap(SPACE_MD)
                         .center_y()
-                        .radius(RADIUS_PILL)
-                        // Argus 搜索框：聚焦不改整圈（无 ring），只加底部主题底线；
-                        // 空态用 control_edge 底边，填充未聚焦 accent 55% 描边。
+                        .radius(RADIUS)
+                        // GPUI 搜索框：白底/control 面 + 1px 细线；聚焦或已填充描边转强调色。
                         .border(
                             1.0,
-                            if focused {
-                                p.stroke
-                            } else if filled {
-                                Color {
-                                    a: 0.55,
-                                    ..p.accent
-                                }
+                            if focused || filled {
+                                p.accent
                             } else {
-                                p.control_edge
+                                p.stroke
                             },
                         )
-                        .fill(if focused {
-                            p.layer_strong
-                        } else if filled {
-                            theme::mix(p.control, p.accent, 0.09)
-                        } else {
-                            p.control
-                        })
-                        // Argus：聚焦/已填充时不挂 hover（旧实现会再叠 .55 层，把
-                        // 填充态的 9% accent 底洗白）。
+                        .fill(if filled { p.accent_soft() } else { p.control })
                         .hover_fill(if focused || filled {
-                            if focused {
-                                p.layer_strong
-                            } else {
-                                theme::mix(p.control, p.accent, 0.09)
-                            }
+                            if filled { p.accent_soft() } else { p.control }
                         } else {
                             p.control_hover
                         })
-                        .child(icon(&icons::SEARCH, ICON_MD).color(if focused || filled {
+                        .child(icon(&icons::SEARCH, ICON_MD).color(if filled {
                             p.accent
                         } else {
                             p.muted
@@ -1904,26 +1885,7 @@ fn titlebar(
                         } else if focused {
                             el()
                         } else {
-                            widgets::kbd_hint(p, "Ctrl K")
-                        })
-                        // 底部 accent 底线（Argus accent_edge：聚焦 2px、填充未聚焦 1px，
-                        // 左右内缩 3px）。
-                        .child(if focused {
-                            el().absolute(0.0, CONTROL_HEIGHT - 2.0)
-                                .w_full()
-                                .h(2.0)
-                                .px(3.0)
-                                .a11y_hidden()
-                                .child(el().w_full().h(2.0).radius(1.0).fill(p.accent))
-                        } else if filled {
-                            el().absolute(0.0, CONTROL_HEIGHT - 1.0)
-                                .w_full()
-                                .h(1.0)
-                                .px(3.0)
-                                .a11y_hidden()
-                                .child(el().w_full().h(1.0).fill(p.accent))
-                        } else {
-                            el()
+                            widgets::kbd_hint(p, "Ctrl+F")
                         })
                 }),
         )
@@ -1932,7 +1894,9 @@ fn titlebar(
                 .key("titlebar-actions")
                 .no_window_drag()
                 .gap(2.0)
-                .pr(insets.trailing.max(SPACE_XS) + 4.0 * CAPTION_BUTTON_WIDTH)
+                .pr(insets.trailing.max(CAPTION_EDGE_PADDING)
+                    + 4.0 * CAPTION_BUTTON_WIDTH
+                    + 3.0 * CAPTION_BUTTON_GAP)
                 .center_y()
                 .child(if s.sync_running {
                     sync_status_pill(s, p)
@@ -1998,11 +1962,7 @@ fn titlebar(
         )
 }
 
-/// 窗控组：贴右上角满高 48（hover 贴满标题栏，图标与动作钮同一中线；Argus caption
-/// 走 deferred，始终在遮罩之上）。
-///
-/// 从 titlebar 抽出为根级覆盖层：任一 modal/抽屉的全屏 scrim 都在它之下，
-/// 弹层打开时关闭/最小化/最大化/置顶仍可点（2026-12-15 原语审计 P0）。
+/// 窗控组（Arke caption）：32×32 圆角钮、间距 2、贴右 8、垂直居中于 48 标题栏。
 fn caption_group(
     s: &State,
     cx: &mut Cx<State>,
@@ -2010,14 +1970,17 @@ fn caption_group(
     insets: rune::ChromeInsets,
     viewport_w: f32,
 ) -> El {
+    let group_w = 4.0 * CAPTION_BUTTON_WIDTH + 3.0 * CAPTION_BUTTON_GAP;
     row()
         .key("caption-group")
         .no_window_drag()
+        .gap(CAPTION_BUTTON_GAP)
         .absolute(
-            viewport_w - 4.0 * CAPTION_BUTTON_WIDTH - insets.trailing,
+            viewport_w - group_w - insets.trailing.max(CAPTION_EDGE_PADDING),
             0.0,
         )
-        .h(CAPTION_BUTTON_HEIGHT)
+        .h(TITLE_BAR_HEIGHT)
+        .center_y()
         .child(
             el().key("window-pin")
                 .role("button")
@@ -2033,19 +1996,19 @@ fn caption_group(
                 })
                 .focusable(false)
                 .size(CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT)
+                .radius(RADIUS)
                 .center()
                 .fill(NONE)
-                .hover_fill(p.control_hover)
+                .hover_fill(p.hover_strong)
                 .press_fill(p.press)
                 .no_window_drag()
+                .hover_group()
                 .on_hover_change(widgets::icon_hover_play("window-pin".to_string()))
                 .on_press(|s: &mut State, _: &mut rune::Tx| s.toggle_window_pinned())
                 .child({
-                    let glyph = icon(&icons::PIN, 14.0).color(if s.window_pinned {
-                        p.accent
-                    } else {
-                        p.ink
-                    });
+                    let rest = if s.window_pinned { p.accent } else { p.muted };
+                    let hover = if s.window_pinned { p.accent } else { p.ink };
+                    let glyph = icon(&icons::PIN, ICON_MD).color(rest).group_color(hover);
                     match s.icon_pose("window-pin") {
                         Some(pose) => glyph.transform_matrix(pose.matrix()),
                         None => glyph,
@@ -2099,15 +2062,8 @@ fn sidebar_resize_handle(_s: &State, p: &Palette) -> El {
         )
 }
 
-/// Windows 标准关闭钮红（Argus/GPUI caption 固定值，不随主题 danger 变）。
-///
-/// 必须走 `theme::rgb` 做 sRGB→线性换算：直接把 196/43/28 写进线性通道会在
-/// 输出端显示成偏亮的 #E5725E（2026-12-15 Argus 原语审计）。
-fn caption_close_red() -> Color {
-    theme::rgb(0xd9480f)
-}
-
-/// 自绘窗控按钮：46×48 满标题栏高（图标居中）、无圆角；关闭钮 hover 红底白字（Argus caption 同口径）。
+/// 自绘窗控按钮（Arke caption）：32×32 圆角 8、图标 16；非关闭档 hover 强洗底，
+/// 关闭档 hover 走主题 danger 底 + on_danger 图标（不照搬 Windows 固定红）。
 fn caption_button(
     p: &Palette,
     key: &'static str,
@@ -2123,23 +2079,22 @@ fn caption_button(
         .help(name)
         .focusable(false)
         .size(CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT)
+        .radius(RADIUS)
         .center()
         .fill(NONE)
         .no_window_drag()
+        .hover_group()
         .on_press(on_press);
     if close {
-        let red = caption_close_red();
-        // 常驻 ink（暗色白/亮色黑）；悬停红底时组色转 on_danger（白/深棕）。
         button = button
-            .hover_group()
-            .hover_fill(red)
-            .press_fill(theme::mix(red, p.background, 0.1))
-            .child(icon(ic, 14.0).color(p.ink).group_color(Color::WHITE));
+            .hover_fill(p.danger)
+            .press_fill(Color { a: 0.9, ..p.danger })
+            .child(icon(ic, ICON_MD).color(p.muted).group_color(p.on_danger));
     } else {
         button = button
-            .hover_fill(p.control_hover)
+            .hover_fill(p.hover_strong)
             .press_fill(p.press)
-            .child(icon(ic, 14.0).color(p.ink));
+            .child(icon(ic, ICON_MD).color(p.muted));
     }
     button
 }
@@ -2177,7 +2132,7 @@ fn brand(s: &State, p: &Palette) -> El {
     };
     let mut brand = brand.child(mark);
     if !collapsed {
-        brand = brand.child(text("循迹").font(theme::style(theme::TEXT_14)).color(p.ink));
+        brand = brand.child(text("循迹").font(theme::style(theme::TEXT_UI)).color(p.ink));
     }
     brand
 }
@@ -2521,92 +2476,76 @@ fn sidebar(s: &State, p: &Palette) -> El {
         filters = filters.child(filter_row);
     }
 
-    // Apple 风格浮起侧栏：air 底内嵌 26pt 圆角玻璃卡（hairline + 轻阴影），
-    // 不再是整高平铺 + 右描边的旧壳层；内部导航选中态走墨色胶囊。
+    // 侧栏直接铺在窗口底上（GPUI Arke 口径）：无外层卡片/外边距，
+    // 导航行自带左右 8 内缩、高 32；选中态中性纸面 + hairline。
     col()
         .key("sidebar")
         .w(s.sidebar_width)
         .h_full()
-        .fill(p.background)
-        .padding(SPACE_MD)
         .on_layout(|s: &mut State, rect: [f32; 4]| {
             if s.sidebar_root_rect.get() != rect {
                 s.sidebar_root_rect.set(rect);
             }
         })
         .child(
-            widgets::card(p)
-                .key("sidebar-card")
+            col()
+                .key("sidebar-scroll")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(
-                    col()
-                        .key("sidebar-scroll")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(rune::ScrollSpec::default())
-                        .child(views)
-                        .child(projects)
-                        .child(filters)
-                        .scroll_with_bar(p),
-                )
-                .child(
-                    col()
-                        .key("sidebar-footer")
-                        .w_full()
-                        .pt(SPACE_XS)
-                        .pb(SPACE_XS)
-                        .gap(2.0)
-                        .child(
-                            row()
-                                .w_full()
-                                .px(SPACE_MD)
-                                .py(SPACE_XS)
-                                .child(el().w_full().h(1.0).fill(p.stroke).a11y_hidden()),
-                        )
-                        .child(widgets::nav_row_motion(
-                            p,
-                            "footer-stats",
-                            &icons::BAR_CHART_3,
-                            "统计",
-                            None,
-                            s.page == Page::Stats,
-                            s.icon_pose("footer-stats"),
-                            |s: &mut State| s.page = Page::Stats,
-                        ))
-                        .child(widgets::nav_row_motion(
-                            p,
-                            "footer-trash",
-                            &icons::TRASH_2,
-                            "回收站",
-                            None,
-                            s.page == Page::Trash,
-                            s.icon_pose("footer-trash"),
-                            |s: &mut State| s.open_trash(),
-                        ))
-                        .child(widgets::nav_row_motion(
-                            p,
-                            "footer-settings",
-                            &icons::SETTINGS,
-                            "设置",
-                            None,
-                            s.page == Page::Settings,
-                            s.icon_pose("footer-settings"),
-                            |s: &mut State| s.page = Page::Settings,
-                        ))
-                        .child(widgets::nav_row_motion(
-                            p,
-                            "footer-about",
-                            &icons::INFO,
-                            "关于",
-                            None,
-                            s.page == Page::About,
-                            s.icon_pose("footer-about"),
-                            |s: &mut State| s.page = Page::About,
-                        )),
-                ),
+                .scroll(rune::ScrollSpec::default())
+                .child(views)
+                .child(projects)
+                .child(filters)
+                .scroll_with_bar(p),
+        )
+        .child(
+            row()
+                .key("sidebar-footer")
+                .w_full()
+                .shrink()
+                .gap(2.0)
+                .px(NAV_INSET)
+                .pt(SPACE_XS)
+                .pb(theme::paper_gap())
+                .center_y()
+                .child(widgets::foot_icon_button(
+                    s,
+                    p,
+                    "footer-settings",
+                    &icons::SETTINGS,
+                    "设置",
+                    s.page == Page::Settings,
+                    |s: &mut State| s.page = Page::Settings,
+                ))
+                .child(widgets::foot_icon_button(
+                    s,
+                    p,
+                    "footer-about",
+                    &icons::INFO,
+                    "关于",
+                    s.page == Page::About,
+                    |s: &mut State| s.page = Page::About,
+                ))
+                .child(widgets::foot_icon_button(
+                    s,
+                    p,
+                    "footer-stats",
+                    &icons::BAR_CHART_3,
+                    "统计",
+                    s.page == Page::Stats,
+                    |s: &mut State| s.page = Page::Stats,
+                ))
+                .child(el().grow(1.0))
+                .child(widgets::foot_icon_button(
+                    s,
+                    p,
+                    "footer-trash",
+                    &icons::TRASH_2,
+                    "回收站",
+                    s.page == Page::Trash,
+                    |s: &mut State| s.open_trash(),
+                )),
         )
 }
 
@@ -3170,15 +3109,15 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .label(title.clone())
                     .help(title)
                     .focusable(true)
-                    .size(32.0, 32.0)
+                    .size(36.0, 36.0)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.accent } else { NONE })
-                    .hover_fill(if active { p.accent } else { p.hover })
+                    .fill(if active { p.accent_soft() } else { NONE })
+                    .hover_fill(if active { p.accent_soft() } else { p.hover })
                     .press_fill(p.press)
                     .on_press(move |s: &mut State| s.set_project(Some(id)))
                     .child(icon(&icons::FOLDER, ICON_MD).color(if active {
-                        p.on_accent
+                        p.accent
                     } else {
                         color
                     })),
@@ -3197,29 +3136,29 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                     .label(title.clone())
                     .help(title)
                     .focusable(true)
-                    .size(32.0, 32.0)
+                    .size(36.0, 36.0)
                     .center()
                     .radius(RADIUS)
-                    .fill(if active { p.accent } else { NONE })
-                    .hover_fill(if active { p.accent } else { p.hover })
+                    .fill(if active { p.accent_soft() } else { NONE })
+                    .hover_fill(if active { p.accent_soft() } else { p.hover })
                     .press_fill(p.press)
                     .on_press(move |s: &mut State| s.apply_saved_filter(id))
                     .child(icon(&icons::FILTER, ICON_MD).color(if active {
-                        p.on_accent
+                        p.accent
                     } else {
                         p.muted
                     })),
             );
         }
     }
+    // GPUI 折叠轨：w 52、外内边距 4、项目/筛选 36×36 圆角 8、选中 accent_soft + accent。
     col()
         .key("sidebar-rail")
         .w(NAV_RAIL_WIDTH)
         .h_full()
-        .fill(p.background)
         .padding(SPACE_XS)
         .child(
-            widgets::card(p)
+            col()
                 .key("sidebar-rail-card")
                 .w_full()
                 .grow(1.0)
@@ -3246,6 +3185,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
                         .w_full()
                         .grow(1.0)
                         .min_h(0.0)
+                        .items_center()
                         .scroll(rune::ScrollSpec::default())
                         .child(middle)
                         .scroll_with_bar(p),
@@ -3298,30 +3238,52 @@ fn quick_icon(q: QuickView) -> &'static rune::Icon {
 // ── 页面区 ───────────────────────────────────────────────────────────────────
 
 fn page_area(s: &State, p: &Palette, dark: bool) -> El {
-    // 页面入场：24px 上滑、250ms；退出即时（Argus 口径）。
+    // 页面入场：12px 上滑、180ms（GPUI `PAGE_ENTER_SHIFT` / `motion::SLOW`）。
     // 只有 Page 切换才重播入场；快捷视图/项目/筛选切换原地更新（GPUI 同口径）。
     let page_key = format!("page-{:?}", s.page);
     let mut page_el = el().key(page_key).w_full().h_full();
     if !s.reduced_motion.get() {
         page_el = page_el
-            .transition(rune::Transition::offset(0.0, 24.0))
+            .transition(rune::Transition::offset(0.0, 12.0))
             .transition_motion(
-                rune::Curve::tween(0.25, rune::Easing::cubic(0.33, 1.0, 0.68, 1.0)),
+                rune::Curve::tween(0.18, rune::Easing::cubic(0.33, 1.0, 0.68, 1.0)),
                 rune::Anim::INSTANT,
             );
     }
-    col()
-        .key("page-area")
+    // 纸面（GPUI `paper`）：右/下留 `paper_gap`、圆角 `paper_radius`、1px stroke、
+    // `layer` 底 + 轻投影；内容直接铺满纸面，底部不再挂状态栏。
+    let paper = col()
+        .key("page-paper")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .mr(theme::paper_gap())
+        .mb(theme::paper_gap())
+        .radius(theme::paper_radius())
+        .border(1.0, p.stroke)
+        .fill(p.layer)
+        .shadow(
+            0.0,
+            4.0,
+            Color {
+                a: if p.dark { 0.18 } else { 0.06 },
+                ..crate::theme::rgb(0x000000)
+            },
+        )
+        .clip_rounded(theme::paper_radius())
         .child(page_el.child(match s.page {
             Page::Todo => todo_page(s, p, dark),
             Page::Stats => views::stats::render(s, p),
             Page::Trash => views::trash::render(s, p),
             Page::Settings => views::settings::render(s, p, dark),
             Page::About => views::settings::about_page(s, p),
-        }))
+        }));
+    row()
+        .key("page-area")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(paper)
 }
 
 fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
@@ -3329,10 +3291,13 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         .key("todo-content")
         .grow(1.0)
         .min_h(0.0)
-        .px(SPACE_LG)
         .pt(SPACE_LG)
         .pb(SPACE_LG)
         .gap(SPACE_TEN);
+    // GPUI 表格直接铺满纸面（纸面内无额外水平留白）；其余视图保留 12 内距。
+    if s.view_mode != ViewMode::Table {
+        content = content.px(SPACE_LG);
+    }
     content = content.child(match s.view_mode {
         ViewMode::List => views::list::render(s, p, dark),
         ViewMode::Board => views::board::render(s, p),
@@ -3523,13 +3488,13 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         );
     }
 
+    // GPUI `page_bar`：44 高、坐纸面上、pl list_inset / pr 12、无底部分隔线。
     let mut bar = row()
         .key("page-actions")
         .w_full()
         .h(PAGE_ACTION_HEIGHT)
-        .mt(PAGE_ACTION_GAP)
-        .mb(PAGE_ACTION_GAP)
-        .px(SPACE_LG)
+        .pl(theme::list_inset())
+        .pr(SPACE_LG)
         .center_y()
         .justify_between();
     // 待办页：「全部任务」标题组并入「新建」所在工具行左侧（卡头不再单占一行）。
@@ -3855,136 +3820,6 @@ fn unlock_page(s: &State, p: &Palette, dark: bool) -> El {
                 |s: &mut State, _| s.unlock(),
             ))),
     )
-}
-
-// ── 状态栏 ───────────────────────────────────────────────────────────────────
-
-fn status_bar(s: &State, p: &Palette, dark: bool) -> El {
-    let snap = s.snapshot.as_ref();
-    let figure = |label: &'static str, value: i64| widgets::status_figure(p, label, value);
-    // 900 最小窗 / 大字号档下隐藏右侧装饰文案（本地优先、主题名），给撤销块让出宽度。
-    let compact = s.viewport_w < 1100.0 || theme::font_scale() > 1.05;
-    let mut right = row()
-        .key("status-right")
-        .gap(if compact { SPACE_MD } else { SPACE_XXL })
-        .center_y()
-        .min_w(0.0);
-    if let Some((_, title)) = &s.last_deleted {
-        right = right.child(
-            row()
-                .key("status-undo")
-                .gap(SPACE_SM)
-                .center_y()
-                .min_w(0.0)
-                .child(icon(&icons::CIRCLE_CHECK, ICON_XS).color(p.accent))
-                .child(
-                    text(format!("已删除「{}」", title))
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.muted)
-                        .max_w(if compact { 140.0 } else { 220.0 })
-                        .truncate(),
-                )
-                .child(
-                    el().key("undo-delete")
-                        .role("button")
-                        .label("撤销")
-                        .help("撤销上一次删除")
-                        .focusable(true)
-                        .h(22.0)
-                        .px(SPACE_MD)
-                        .center()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State| s.undo_delete())
-                        .child(
-                            text("撤销")
-                                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                                .color(p.accent),
-                        ),
-                ),
-        );
-    }
-    if !compact {
-        right = right
-            .child(
-                text("本地优先 · 无遥测")
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.faint),
-            )
-            .child(
-                text(if dark { "深色" } else { "浅色" })
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.faint),
-            );
-    }
-    right = right.child(
-        widgets::status_badge(
-            p,
-            Some(if s.encrypted {
-                &icons::SHIELD
-            } else {
-                &icons::LOCK
-            }),
-            if s.encrypted {
-                "SQLCipher 加密"
-            } else {
-                "SQLite 明文"
-            },
-            s.encrypted,
-        )
-        .help(if s.encrypted {
-            "SQLCipher 加密数据库"
-        } else {
-            "SQLite 明文数据库"
-        }),
-    );
-    row()
-        .key("statusbar")
-        .w_full()
-        // 状态栏随字号档增高：固定 31px 在大字号档会把 12px 文字裁掉
-        // （与 GPUI `theme::status_height` 同口径；默认档仍精确 31）。
-        .h(STATUS_BAR_HEIGHT + (12.0 * theme::font_scale() - 12.0).max(0.0) * 1.4)
-        .px(SPACE_XL)
-        .pt(SPACE_SM)
-        .pb(SPACE_MD)
-        .gap(SPACE_XXL)
-        .center_y()
-        .justify_between()
-        .fill(p.background)
-        .child(
-            row()
-                .key("status-left")
-                .gap(SPACE_XXL)
-                .center_y()
-                .min_w(0.0)
-                .child(
-                    el().key("status-version")
-                        .role("button")
-                        .label(format!("版本 {}", env!("CARGO_PKG_VERSION")))
-                        .help(format!("版本 {} · 查看更新日志", env!("CARGO_PKG_VERSION")))
-                        .focusable(true)
-                        .h(20.0)
-                        .my(-2.0)
-                        .px(SPACE_MD)
-                        .center()
-                        .radius(RADIUS_PILL)
-                        .border(1.0, p.stroke)
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State| s.page = Page::About)
-                        .child(
-                            text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .font(theme::style(theme::TEXT_SMALL))
-                                .color(p.muted),
-                        ),
-                )
-                .child(figure("任务", snap.map(|x| x.all).unwrap_or(0)))
-                .child(figure("未完成", snap.map(|x| x.undone).unwrap_or(0)))
-                .child(figure("已完成", snap.map(|x| x.done).unwrap_or(0)))
-                .child(figure("今日", snap.map(|x| x.today).unwrap_or(0))),
-        )
-        .child(right)
 }
 
 fn parse_hex(raw: &str, fallback: Color) -> Color {

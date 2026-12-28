@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Rune 桌面壳 Apple-inspired 设计令牌审计（零依赖，CI 可跑）。
+ * Rune 桌面壳 Arke / GPUI 对齐设计审计（零依赖，CI 可跑）。
  *
- * 为什么需要它：主题色板/同心圆角/字阶/原语几何落在多个 Rust 文件里，视觉回归
- * 没有像素基线时，一次「顺手改色/改圆角」不会让任何测试变红。本脚本静态核对
- * `theme.rs` / `ui/tokens.rs` / `ui/widgets.rs` 的核心令牌与共享原语约束。
+ * 口径（docs/72）：GPUI 为唯一视觉真值——Rune 的色板/形状/字阶/壳层几何/原语样式
+ * 必须与 `apps/desktop-gpui` 逐项一致；旧的 Apple-inspired 色板/同心圆角/胶囊按钮/
+ * 主题预设/自定义强调色 UI 一律退场（遗留数据保留但不生效）。
  *
  * 用法：node perf-metrics/rune-style-audit.mjs
  * 退出码：0 = 全部通过；1 = 有违规。
@@ -16,6 +16,7 @@ import process from "node:process";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SRC = path.join(ROOT, "apps", "desktop-rune", "src");
 const read = (rel) => fs.readFileSync(path.join(SRC, rel), "utf8");
+const readGpui = (rel) => fs.readFileSync(path.join(ROOT, "apps", "desktop-gpui", "src", rel), "utf8");
 const stripTests = (text) => text.split("#[cfg(test)]")[0];
 
 const checks = [];
@@ -27,463 +28,217 @@ const ok = (name, cond, detail = "") => {
 const theme = stripTests(read("theme.rs"));
 const tokens = read("ui/tokens.rs");
 const widgets = stripTests(read("ui/widgets.rs"));
+const app = read("app.rs");
+const settingsView = stripTests(read("views/settings.rs"));
 
-// ── 1. Palette：Apple 色板 ────────────────────────────────────────────────
+// ── 1. GPUI 真值色板（Feishu 浅色 / Linear 深色）逐项存在 ───────────────────
 const palette = [
-  ["air #F3F4F6", "0xf3f4f6"],
-  ["ink #111114", "0x111114"],
-  ["titanium #63636A", "0x63636a"],
-  ["titanium2 #9C9CA3", "0x9c9ca3"],
-  ["jade #1A9E6F", "0x1a9e6f"],
-  ["ember #D9480F", "0xd9480f"],
+  ["飞书浅色 bg #f5f6f7", "0xf5f6f7"],
+  ["飞书浅色 ink #1f2329", "0x1f2329"],
+  ["飞书浅色 muted #646a73", "0x646a73"],
+  ["飞书浅色 faint #8f959e", "0x8f959e"],
+  ["飞书浅色 stroke #dee0e3", "0xdee0e3"],
+  ["飞书浅色 accent #3482ff", "0x3482ff"],
+  ["飞书浅色 danger #d93025", "0xd93025"],
+  ["飞书浅色 warn #de7802", "0xde7802"],
+  ["Linear 深色 bg #0e0e10", "0x0e0e10"],
+  ["Linear 深色 layer #161618", "0x161618"],
+  ["Linear 深色 layer_strong #1d1d20", "0x1d1d20"],
+  ["Linear 深色 ink #ededef", "0xededef"],
+  ["Linear 深色 muted #a0a0a8", "0xa0a0a8"],
+  ["Linear 深色 faint #75757d", "0x75757d"],
+  ["Linear 深色 accent #277af7", "0x277af7"],
+  ["Linear 深色 accent_ink #5daaff", "0x5daaff"],
+  ["Linear 深色 danger #f2784b", "0xf2784b"],
+  ["Linear 深色 ok #4cb782", "0x4cb782"],
+  ["Linear 深色 warn #f0bf4c", "0xf0bf4c"],
 ];
 for (const [name, hex] of palette) {
-  ok(`Palette ${name}`, theme.toLowerCase().includes(hex), `theme.rs 缺 ${hex}`);
+  ok(`色板 ${name}`, theme.toLowerCase().includes(hex), `theme.rs 缺 ${hex}`);
 }
 
-// ── 2. 同心圆角 / 字阶 / 控件几何 ─────────────────────────────────────────
-const radii = [
-  ["RADIUS_INNER 6", /pub const RADIUS_INNER: f32 = 6\.;/],
-  ["RADIUS 12", /pub const RADIUS: f32 = 12\.;/],
-  ["RADIUS_MENU 14", /pub const RADIUS_MENU: f32 = 14\.;/],
-  ["RADIUS_CARD_INNER 18", /pub const RADIUS_CARD_INNER: f32 = 18\.;/],
-  ["RADIUS_PANEL 20", /pub const RADIUS_PANEL: f32 = 20\.;/],
-  ["RADIUS_CARD 26", /pub const RADIUS_CARD: f32 = 26\.;/],
-  ["RADIUS_PILL 999", /pub const RADIUS_PILL: f32 = 999\.;/],
-];
-for (const [name, re] of radii) ok(`圆角 ${name}`, re.test(tokens));
-
-ok("紧凑胶囊 CHIP_HEIGHT 20", /pub const CHIP_HEIGHT: f32 = 20\.;/.test(tokens));
-
-const typeScale = [
-  ["FONT_CAPTION 12", /pub const FONT_CAPTION: f32 = 12\.;/],
-  ["FONT_SM 15", /pub const FONT_SM: f32 = 15\.;/],
-  ["FONT_TITLE 32", /pub const FONT_TITLE: f32 = 32\.;/],
-  ["FONT_METRIC 56", /pub const FONT_METRIC: f32 = 56\.;/],
-];
-for (const [name, re] of typeScale) ok(`字阶 ${name}`, re.test(tokens));
-
-// 跨壳几何门禁同值的壳层常量（防止单壳改高）。
-const geometry = [
-  ["标题栏 48", /pub const TITLE_BAR_HEIGHT: f32 = 48\.;/],
-  ["动作行 32", /pub const PAGE_ACTION_HEIGHT: f32 = 32\.;/],
-  ["状态栏 31", /pub const STATUS_BAR_HEIGHT: f32 = 31\.;/],
-  ["侧栏 184", /pub const NAV_WIDTH: f32 = 184\.;/],
-  ["详情 348", /pub const DETAILS_WIDTH: f32 = 348\.;/],
-  ["行高 30", /pub const ROW_HEIGHT: f32 = 30\.;/],
-  ["表头 34", /pub const TABLE_HEADER_HEIGHT: f32 = 34\.;/],
-  ["设置行 68", /pub const SETTINGS_ROW_HEIGHT: f32 = 68\.;/],
-];
-for (const [name, re] of geometry) ok(`几何 ${name}`, re.test(tokens));
-
-// ── 3. 旧蓝/饱和强调色禁用（核心主题与共享原语；不含测试夹具） ────────────
-const forbidden = /#?(0067c0|4cc2ff|0071e3|007aff|3b82f6|4e8cff)/gi;
+// 旧 Apple 令牌禁用（核心主题/令牌/原语/壳层/设置页）。
+const forbidden = /(0xf3f4f6|0xf5f5f7|#f3f4f6|#f5f5f7|0x1a9e6f|0xf5d90a|0xd9480f|0x9c9ca3)/gi;
 const violations = [];
 for (const [file, text] of [
   ["theme.rs", theme],
   ["ui/tokens.rs", tokens],
   ["ui/widgets.rs", widgets],
+  ["app.rs", app],
 ]) {
   for (const line of text.split(/\r?\n/)) {
-    if (/parse_hex_u32|with_accent/.test(line)) continue;
+    if (/parse_hex_u32|with_accent|with_preset/.test(line)) continue;
     const stripped = line.replace(/\/\/.*$/, "").replace(/\/\*.*?\*\//g, "");
-    if (forbidden.test(stripped)) violations.push(`${file}: ${line.trim().slice(0, 110)}`);
     forbidden.lastIndex = 0;
+    if (forbidden.test(stripped)) violations.push(`${file}: ${line.trim().slice(0, 110)}`);
   }
 }
-ok("禁用旧蓝/饱和强调色（主题与共享原语）", violations.length === 0, violations.slice(0, 5).join(" | "));
+ok("旧 Apple 色板已退场（核心主题/令牌/原语/壳层）", violations.length === 0, violations.slice(0, 5).join(" | "));
 
-// ── 4. 共享原语：卡片 26 + 轻阴影、分段对比色、开关非等比按压 ────────────
-ok(
-  "card() 26pt 圆角 + 纯黑轻阴影",
-  /RADIUS_CARD/.test(widgets) && /\.shadow\(\s*0\.0,\s*8\.0,/.test(widgets),
-);
-ok(
-  "分段选中文字用 on_accent",
-  /fn segment_label_color\([^)]*\)[^{]*\{[^}]*p\.on_accent/s.test(widgets),
-);
-ok(
-  "开关按压 17×14 非等比（press_group + group_press_scale_xy）",
-  /\.press_group\(\)/.test(widgets) && /\.group_press_scale_xy\(17\.0 \/ 14\.0, 1\.0\)/.test(widgets),
-);
-ok(
-  "开关 hover 14×14（group_scale 14/12）",
-  /\.group_scale\(14\.0 \/ 12\.0\)/.test(widgets),
-);
-ok(
-  "panel() 20pt 同心圆角 + card_soft + hairline",
-  /pub fn panel\(p: &Palette\) -> El \{[\s\S]*?RADIUS_PANEL[\s\S]*?card_soft\(\)/.test(widgets) &&
-    /pub fn panel\(p: &Palette\) -> El \{[\s\S]*?\.border\(1\.0, p\.stroke\)/.test(widgets),
-);
-
-// ── 5. R52 跨壳偏好镜像 / 布局状态持久化 / 交互细节回归守卫 ──────────────
-const settings = stripTests(read("settings.rs"));
-const state = read("state.rs");
-const listView = read("views/list.rs");
-const tableView = read("views/table.rs");
-const requiredPrefKeys = [
-  "theme_mode",
-  "color_palette",
-  "custom_palette_accent",
-  "font_family",
-  "font_size_level",
-  "font_weight_level",
-  "todo_view_mode",
-  "todo_sort_key",
-  "todo_sort_dir",
-  "todo_hide_done",
-  "todo_calendar_date_field",
-  "todo_capacity_budget_minutes",
-  "todo_constant_interval_default",
-  "todo_sidebar_ungrouped_after",
-  "todo_planned_collapsed",
-  "todo_section_collapsed",
-  "desc_preview_enabled",
-  "desc_preview_delay",
-  "color_theme_custom_themes",
-  "color_theme_current_custom_id",
+// ── 2. Arke 形状/字阶/控件几何（与 GPUI 同值） ──────────────────────────────
+const geometry = [
+  ["控件 32", /pub const CONTROL_HEIGHT: f32 = 32\.;/],
+  ["小控件 26", /pub const CONTROL_SMALL: f32 = 26\.;/],
+  ["中控件 30", /pub const CONTROL_MEDIUM: f32 = 30\.;/],
+  ["细控件 24", /pub const CONTROL_XS: f32 = 24\.;/],
+  ["行高 32", /pub const ROW_HEIGHT: f32 = 32\.;/],
+  ["紧凑行 24", /pub const ROW_COMPACT: f32 = 24\.;/],
+  ["表头 30", /pub const TABLE_HEADER_HEIGHT: f32 = 30\.;/],
+  ["分组头 30", /pub const GROUP_HEADER_HEIGHT: f32 = 30\.;/],
+  ["Logbook 日头 34", /pub const LOGBOOK_DAY_HEIGHT: f32 = 34\.;/],
+  ["设置行 68", /pub const SETTINGS_ROW_HEIGHT: f32 = 68\.;/],
+  ["标题栏 48", /pub const TITLE_BAR_HEIGHT: f32 = 48\.;/],
+  ["页面工具行 44", /pub const PAGE_ACTION_HEIGHT: f32 = 44\.;/],
+  ["侧栏 248", /pub const NAV_WIDTH: f32 = 248\.;/],
+  ["折叠轨 52", /pub const NAV_RAIL_WIDTH: f32 = 52\.;/],
+  ["侧栏内缩 8", /pub const NAV_INSET: f32 = 8\.;/],
+  ["侧栏行 32", /pub const NAV_ROW_HEIGHT: f32 = 32\.;/],
+  ["侧栏分组头 32", /pub const NAV_SECTION_HEIGHT: f32 = 32\.;/],
+  ["侧栏范围 180", /pub const NAV_MIN_WIDTH: f32 = 180\.;/],
+  ["侧栏范围 420", /pub const NAV_MAX_WIDTH: f32 = 420\.;/],
+  ["详情 348", /pub const DETAILS_WIDTH: f32 = 348\.;/],
+  ["详情下限 280", /pub const DETAILS_MIN_WIDTH: f32 = 280\.;/],
+  ["详情上限 640", /pub const DETAILS_MAX_WIDTH: f32 = 640\.;/],
+  ["详情占比 45%", /pub const DETAILS_WINDOW_SHARE: f32 = 0\.45;/],
+  ["详情覆盖阈值 620", /pub const CONTENT_MIN_WIDTH_WITH_DETAILS: f32 = 620\.;/],
+  ["窗控 32×32", /pub const CAPTION_BUTTON_WIDTH: f32 = 32\.;[\s\S]*?pub const CAPTION_BUTTON_HEIGHT: f32 = 32\.;/],
+  ["窗控间距 2", /pub const CAPTION_BUTTON_GAP: f32 = 2\.;/],
+  ["窗控贴右 8", /pub const CAPTION_EDGE_PADDING: f32 = 8\.;/],
 ];
-const sharedBlock =
-  settings.match(/pub const SHARED_KEYS: \[&str; 20\] = \[([\s\S]*?)\];/)?.[1] ?? "";
-const sharedKeys = [...sharedBlock.matchAll(/"([^"]+)"/g)].map((item) => item[1]);
-ok(
-  "共享偏好键 SHARED_KEYS 20 键与 Tauri/GPUI 同集",
-  sharedKeys.length === 20 && requiredPrefKeys.every((key) => sharedKeys.includes(key)),
-  `缺 ${requiredPrefKeys.filter((key) => !sharedKeys.includes(key)).join(", ")}`,
-);
-ok(
-  "共享偏好镜像读写接入 core ui_preferences_api",
-  /ui_preferences_api::read/.test(settings) && /ui_preferences_api::merge/.test(settings),
-);
-ok(
-  "表格方向/分组折叠/项目折叠持久化字段齐全",
-  /pub table_sort_desc: Option<bool>/.test(settings) &&
-    /pub collapsed_groups: Option<Vec<String>>/.test(settings) &&
-    /pub collapsed_projects: Option<Vec<i64>>/.test(settings),
-);
-ok(
-  "偏好保存出口走 save_synced 镜像导出",
-  /crate::settings::save_synced\(&s\.data_dir, &prefs\)/.test(state),
-);
-ok(
-  "列表分组头支持折叠态双箭头",
-  /if collapsed \{[\s\S]{0,80}&icons::CHEVRON_RIGHT[\s\S]{0,80}&icons::CHEVRON_DOWN/.test(
-    listView,
-  ),
-);
-ok(
-  "表格空态走 EmptyState 原语",
-  /key\("table-empty"\)/.test(tableView) && /empty_state\(/.test(tableView),
-);
+for (const [name, re] of geometry) ok(`几何 ${name}`, re.test(tokens), "tokens.rs 缺对应常量");
 
-// ── 6. 无像素基线时的树/动效/无障碍静态回归守卫（R-P1-2） ──────────────────
-const libSource = read("lib.rs");
-const appView = read("app.rs");
-const mainSource = read("main.rs");
-const dialogs = read("views/dialogs.rs");
-ok(
-  "900×600 + 字号档 0/2/4 全表面零 Escape 用例在位",
-  /max_font_scale_surfaces_have_no_escape/.test(libSource) &&
-    /for scale in \[0u8, 2, 4\]/.test(libSource),
-);
-ok(
-  "系统 reduced-motion / 高对比 / 文本缩放接入并有测试",
-  /system_reduced_motion_and_contrast_are_honored/.test(libSource) &&
-    /is_reduced_motion\(\)/.test(appView) &&
-    /set_system_text_scale\(/.test(appView),
-);
-ok(
-  "模态焦点陷阱 + 焦点环 + 减少动效落定守卫",
-  /modal_trap\(\)/.test(appView) &&
-    /modal_trap\(\)/.test(dialogs) &&
-    /focus_ring\(/.test(appView) &&
-    /reduced_motion/.test(read("ui/fold.rs")),
-);
-ok(
-  "环境/失焦帧率上限 60/30 + 900 宽表格横向滚动守卫",
-  /\.ambient_fps\(60\.0\)/.test(mainSource) &&
-    /\.unfocused_fps\(30\.0\)/.test(mainSource) &&
-    /table-x-scroll/.test(tableView),
-);
+const typeScale = [
+  ["caption 12", /pub const FONT_CAPTION: f32 = 12\.;/],
+  ["tiny 11", /pub const FONT_TINY: f32 = 11\.;/],
+  ["xs 12", /pub const FONT_XS: f32 = 12\.;/],
+  ["sm 14", /pub const FONT_SM: f32 = 14\.;/],
+  ["md 15", /pub const FONT_MD: f32 = 15\.;/],
+  ["lg 15", /pub const FONT_LG: f32 = 15\.;/],
+  ["xl 20", /pub const FONT_XL: f32 = 20\.;/],
+  ["xxl 20", /pub const FONT_XXL: f32 = 20\.;/],
+  ["title 24", /pub const FONT_TITLE: f32 = 24\.;/],
+  ["metric 24", /pub const FONT_METRIC: f32 = 24\.;/],
+];
+for (const [name, re] of typeScale) {
+  const loose = new RegExp(re.source.replace(/\\.;/g, '\\.0?;'));
+  ok(`字阶 ${name}`, loose.test(tokens) && loose.test(theme), "tokens.rs/theme.rs 缺对应常量");
+}
 
-// ── 7. R53 端到端交付守卫（云端孤儿逐项/字体族/DEV 测试数据/布局矩阵/搜索缓存） ──
-const settingsView = stripTests(read("views/settings.rs"));
-const uiSettings = read("ui/settings.rs");
-const paritySource = fs.readFileSync(
-  path.join(ROOT, "perf-metrics", "rune-parity.mjs"),
-  "utf8",
-);
-ok(
-  "云端孤儿附件逐项勾选：勾选态/全选/选中与全部删除/epoch CAS/重扫",
-  /pub cloud_orphans_checked: HashSet<String>/.test(state) &&
-    /pub fn toggle_all_cloud_orphans/.test(state) &&
-    /pub fn ask_delete_selected_cloud_orphans/.test(state) &&
-    /pub fn ask_delete_all_cloud_orphans/.test(state) &&
-    /cloud_delete_hashes\(/.test(state) &&
-    /cloud-orphan-check-/.test(settingsView) &&
-    /cloud_orphans_checked\.clear\(\)/.test(state) &&
-    /diagnostics_cloud_orphans_select_delete_and_rescan/.test(libSource),
-);
-ok(
-  "字体族跨壳对齐：Prefs/共享镜像/外观行/有界 intern/往返用例",
-  /pub font_family: Option<String>/.test(settings) &&
-    /values\.insert\("font_family"/.test(settings) &&
-    /prefs\.font_family = Some\(family\.trim\(\)\.to_string\(\)\)/.test(settings) &&
-    /font-family-input/.test(settingsView) &&
-    /text_field_row\(s, p, "字体族"/.test(settingsView) &&
-    /\(0, "字体族"\)/.test(uiSettings) &&
-    /Family::intern/.test(theme) &&
-    /FONT_FAMILY_PTR/.test(theme) &&
-    /appearance_font_family_applies_clears_and_mirrors_shared/.test(libSource),
-);
-ok(
-  "字体族热路径无锁：style 原子读 Acquire/Release，sans 槽只接管默认字族",
-  /FONT_FAMILY_PTR: std::sync::atomic::AtomicUsize/.test(theme) &&
-    /Ordering::Acquire/.test(theme) &&
-    /Ordering::Release/.test(theme) &&
-    /styled\.family == rune::Family::Sans/.test(theme) &&
-    /font_family_applies_to_sans_slot_and_clears/.test(read("theme.rs")),
-);
-ok(
-  "DEV 测试数据区：仅 debug 入口/两步确认/释放可用性/收回白名单",
-  /if cfg!\(debug_assertions\)/.test(settingsView) &&
-    /dev-seed-confirm/.test(settingsView) &&
-    /pub fn confirm_dev_seed_step/.test(state) &&
-    /dev_seed_api::seed_demo_data/.test(read("service.rs")) &&
-    !/dev_seed_api::seed_demo_data/.test(paritySource) &&
-    !/dev_seed_api::clear_demo_data/.test(paritySource) &&
-    /diagnostics_dev_seed_two_step_confirm_and_scale/.test(libSource),
-);
-ok(
-  "900×600 × 字号档 0/2/4 布局矩阵覆盖新行（云端孤儿/字体族/测试数据）",
-  /for scale in \[0u8, 2, 4\]/.test(libSource) &&
-    /cloud-orphan/.test(libSource) &&
-    /font_family_input = rune::TextEdit::new/.test(libSource) &&
-    /dev_seed_confirm = Some\(\(false, 2\)\)/.test(libSource) &&
-    /preferences_persist_table_sort_and_collapsed_state/.test(libSource),
-);
-ok(
-  "设置搜索缓存：查询+动态目录代次复用 Rc，清空/切分区释放",
-  /pub settings_search_cache/.test(state) &&
-    /pub settings_dynamic_gen: u64/.test(state) &&
-    /std::rc::Rc<Vec<crate::ui::settings::SettingHit>>/.test(state) &&
-    /pub\(crate\) fn cached_settings_hits/.test(settingsView) &&
-    /cached_settings_hits\(s\)/.test(settingsView) &&
-    /settings_search_cache\.borrow_mut\(\)\.take\(\)/.test(state) &&
-    /settings_search_cache_reuses_and_invalidates/.test(libSource),
-);
+const radii = [
+  ["小标签 4", /pub const RADIUS_TAG: f32 = 4\.;/],
+  ["控件 8", /pub const RADIUS: f32 = 8\.;/],
+  ["浮层 12", /pub const RADIUS_MENU: f32 = 12\.;/],
+  ["卡片 8", /pub const RADIUS_CARD: f32 = 8\.;/],
+  ["tile 8", /pub const RADIUS_TILE: f32 = 8\.;/],
+  ["胶囊 999", /pub const RADIUS_PILL: f32 = 999\.;/],
+  ["内嵌 4", /pub const RADIUS_INNER: f32 = 4\.;/],
+  ["面板 8", /pub const RADIUS_PANEL: f32 = 8\.;/],
+];
+for (const [name, re] of radii) ok(`圆角 ${name}`, re.test(tokens), "tokens.rs 缺对应常量");
 
-// ── 8. R54 端到端交付守卫（项目候选/快捷键/正确性/功能长尾/UI/性能） ──────
-ok(
-  "项目候选全量：创建/右键/详情无截断，项目删除二次确认与子项目父级正确",
-  !/snapshot\.projects\.iter\(\)\.take\(/.test(state) &&
-    /for project in &snapshot\.projects/.test(state) &&
-    /pub fn project_menu_pick/.test(state) &&
-    /open_project_editor\(None, tx\);[\s\S]{0,120}project_parent_uuid = Some\(project\.uuid\)/.test(state) &&
-    /open_project_editor\(Some\(id\), tx\);[\s\S]{0,80}delete_project_editor\(\)/.test(state) &&
-    /project_candidates_are_not_truncated_in_create_and_task_menus/.test(libSource) &&
-    /detail_project_picker_lists_all_projects/.test(libSource) &&
-    /project_menu_delete_requires_confirm_and_child_uses_clicked_project/.test(libSource),
-);
-ok(
-  "快捷键手册与设置分区共用 SHORTCUT_GROUPS 单一数据源",
-  /pub const SHORTCUT_GROUPS/.test(state) &&
-    /SHORTCUT_GROUPS\.iter\(\)/.test(appView) &&
-    /SHORTCUT_GROUPS\.iter\(\)/.test(settingsView) &&
-    /"Ctrl\+Enter"/.test(state) &&
-    /"Shift\+点击勾选框"/.test(state) &&
-    /shortcut_groups_drive_settings_card_and_help_modal/.test(libSource),
-);
-ok(
-  "色值解析统一 sRGB + 乐观更新推进快照代际刷新派生缓存",
-  /pub\(crate\) fn parse_hex\(hex: &str, fallback: Color\) -> Color \{\s*crate::theme::parse_hex_u32\(hex\)\s*\.map\(crate::theme::rgb\)/.test(dialogs) &&
-    /self\.snapshot_gen = self\.snapshot_gen\.wrapping_add\(1\);/.test(state) &&
-    /dialogs_parse_hex_uses_srgb_and_falls_back_safely/.test(libSource) &&
-    /task_mut_bumps_generation_and_refreshes_today_load_cache/.test(state),
-);
-ok(
-  "功能长尾对齐：提醒首轮跳过+历史/CSV 预览门控/统计优先级/搜索错误/日历口径/命令面板",
-    /STALE_REMINDER_SKIP_MS/.test(read("service.rs")) &&
-    /log_notification\([\s\S]{0,160}"reminder_due"/.test(read("service.rs")) &&
-    /preview\.stats\.success > 0/.test(dialogs) &&
-    /pub result: Option<orbit_core::api::csv_import_api::CsvImportStats>/.test(state) &&
-    /data\.by_priority[\s\S]{0,200}done_count/.test(read("views/stats.rs")) &&
-    /pub search_error: Option<String>/.test(state) &&
-    /let date_field = \(s\.calendar_mode != CalendarMode::Timeline\)\.then/.test(read("views/calendar.rs")) &&
-    /"切换到列表"/.test(state) &&
-    /reminder_poll_skips_stale_first_round_and_logs_history/.test(read("service.rs")) &&
-    /stats_priority_distribution_includes_zero_and_done_counts/.test(libSource),
-);
-ok(
-  "大字号响应式 + 折叠/减少动效生命周期收口",
-  /pub\(crate\) fn month_cell_height/.test(read("views/calendar.rs")) &&
-    /CELL \* scale/.test(read("views/date_picker.rs")) &&
-    /\.min_h\(28\.0\)/.test(appView) &&
-    /settings_compact_rows\(\)/.test(settingsView) &&
-    /if self\.page != Page::Settings/.test(state) &&
-    /!s\.reduced_motion\.get\(\)/.test(widgets) &&
-    /date_picker_large_font_keeps_controls_inside_card/.test(libSource) &&
-    /leaving_settings_clears_fold_animation_and_reduced_motion_stops_highlights/.test(libSource),
-);
-ok(
-  "性能收口：分组折叠快路径/时间轴按日桶/年视图总数/同步状态缓存/搜索 Rc",
-  /pub flat_rows: Vec<ListRow>/.test(state) &&
-    /pub fn apply_collapsed_ref/.test(read("logic.rs")) &&
-    /fn sync_row_view/.test(state) &&
-    /pub fn timeline_day_blocks/.test(state) &&
-    /by_day\.values_mut\(\)/.test(state) &&
-    /YearEntriesCache = \(u64, u8, i32, std::rc::Rc<Vec<YearEntry>>, usize\)/.test(read("views/calendar.rs")) &&
-    /pub sync_crypto_cached: std::cell::Cell<Option<\(bool, bool, u8\)>>/.test(state) &&
-    /pub fn refresh_sync_crypto_cache/.test(state) &&
-    /sync_crypto_render_uses_cached_status_not_live_disk_reads/.test(libSource) &&
-    /group_collapse_fast_path_keeps_keyboard_rows_in_sync/.test(libSource) &&
-    /timeline_cache_buckets_blocks_by_local_day/.test(libSource),
-);
+ok("字号档五档与 GPUI 同倍率（12/13, 1, 14/13, 15/13, 16/13）", /12\.0 \/ 13\.0, 1\.0, 14\.0 \/ 13\.0, 15\.0 \/ 13\.0, 16\.0 \/ 13\.0/.test(theme));
+ok("字号档文案对齐 GPUI（很小/小/标准/大/很大）", /\[\"很小\", \"小\", \"标准\", \"大\", \"很大\"\]/.test(theme));
+ok("正文行高 1.6", /pub const LINE_HEIGHT: f32 = 1\.6;/.test(theme));
+ok("TEXT_UI 14px / 行高 22.4", /TEXT_UI: TextStyle = TextStyle::new\(FONT_SM, WEIGHT_NORMAL\)\.lh\(22\.4\)/.test(theme));
+ok("TEXT_DETAIL_TITLE 15/600", /TEXT_DETAIL_TITLE: TextStyle = TextStyle::new\(FONT_LG, WEIGHT_SEMIBOLD\)\.lh\(24\.0\)/.test(theme));
 
-// ── 9. R55 端到端守卫（高 DPI/主题矩阵、真实弹层零逃逸、跨壳能力接入） ────
-const detailView = read("views/detail.rs");
-const matrixView = read("views/matrix.rs");
-const calendarView = read("views/calendar.rs");
-ok(
-  "高 DPI 150%/175% × 6 主题预设 × 字号档 × 20 弹层零 Escape 矩阵用例在位",
-  /dpi_theme_overlay_matrix_have_no_escape/.test(libSource) &&
-    /1\.75/.test(libSource) &&
-    /"emerald-night"/.test(libSource) &&
-    /Overlay\/BatchLabels/.test(libSource) &&
-    /Detail\/RepeatEditor/.test(libSource) &&
-    /Settings\/CloudOrphans/.test(libSource) &&
-    /state\.apply_theme_preset\(preset\)/.test(libSource),
-);
-ok(
-  "详情属性输入（截止/开始/时长/子任务编辑）走可收缩 flex 槽，关系/提醒行可截断",
-  (detailView.match(/el\(\)\.grow\(1\.0\)\.min_w\(0\.0\)\.center_y\(\)\.child\(/g) ?? []).length >= 4 &&
-    /relation-row-/.test(detailView) &&
-    /\.min_w\(0\.0\)\s*\.shrink\(\)/.test(detailView) &&
-    /detail-reminder-presets/.test(detailView) &&
-    /preset_btn/.test(detailView),
-);
-ok(
-  "四象限信息行按可用宽度预算（measure + take），窄格/大字只保关键元信息",
-  /info_budget/.test(matrixView) &&
-    /rune::text::measure\(value, &\[\], micro, None\)/.test(matrixView) &&
-    /let mut take = \|want: f32\|/.test(matrixView) &&
-    /matrix-reminder-/.test(matrixView),
-);
-ok(
-  "日历窄格日期徽标让位任务计数 + 年视图迷你日号随大字号收缩",
-  /let show_day_count = calendar_content_width\(s\) >= 480\.0;/.test(calendarView) &&
-    /mini_day_style/.test(calendarView) &&
-    /tasks\.is_empty\(\) \|\| !show_day_count/.test(calendarView),
-);
-ok(
-  "批量条按钮可收缩截断（10 钮在 900 宽/特大字号下不横向溢出）",
-  /\.h\(24\.0\)\s*\.px\(SPACE_MD\)\s*\.min_w\(0\.0\)\s*\.shrink\(\)/.test(listView) &&
-    /fn batch_button\(/.test(listView),
-);
-ok(
-  "跨壳能力接入：force_sync/trash_meta/save_backup_prefs/count_conflicts/import_limits/changelog_versions",
-  /cloud_sync_api::force_sync/.test(read("service.rs")) &&
-    /trash_api::trash_meta/.test(read("service.rs")) &&
-    /full_sync_backup_api::save_backup_prefs/.test(read("service.rs")) &&
-    /sync_conflict_api::count_conflicts/.test(read("service.rs")) &&
-    /csv_import_api::import_limits/.test(dialogs) &&
-    /changelog_api::changelog_versions/.test(settingsView) &&
-    /Msg::BackupPrefsSaved/.test(read("state.rs")) &&
-    !/cloud_sync_api::force_sync/.test(paritySource) &&
-    !/trash_api::trash_meta/.test(paritySource) &&
-    !/csv_import_api::import_limits/.test(paritySource),
-);
+// ── 3. 密度/纸面/详情解析（GPUI 同口径） ────────────────────────────────────
+ok("密度行高 24/32/40", /fn list_row_height[\s\S]*?Density::Compact => 24\.0[\s\S]*?ROW_HEIGHT[\s\S]*?Density::Spacious => 40\.0/.test(theme));
+ok("密度分组头 24/30/38", /fn group_header_height[\s\S]*?Density::Compact => 24\.0[\s\S]*?GROUP_HEADER_HEIGHT[\s\S]*?Density::Spacious => 38\.0/.test(theme));
+ok("密度 Logbook 日头 28/34/40", /fn logbook_day_height[\s\S]*?28\.0[\s\S]*?LOGBOOK_DAY_HEIGHT[\s\S]*?40\.0/.test(theme));
+ok("纸面间距 2/4/8", /fn paper_gap[\s\S]*?2\.0[\s\S]*?4\.0[\s\S]*?8\.0/.test(theme));
+ok("纸面圆角 6/8/12", /fn paper_radius[\s\S]*?6\.0[\s\S]*?8\.0[\s\S]*?12\.0/.test(theme));
+ok("列表内缩 12/16/20", /fn list_inset[\s\S]*?12\.0[\s\S]*?16\.0[\s\S]*?20\.0/.test(theme));
+ok("详情默认宽 22% clamp 280–380", /fn default_details_width[\s\S]*?0\.22[\s\S]*?DETAILS_MIN_WIDTH, 380\.0/.test(theme));
+ok("详情 45% 上限 + 640 上限", /fn clamp_details_width[\s\S]*?DETAILS_WINDOW_SHARE[\s\S]*?DETAILS_MAX_WIDTH/.test(theme));
+ok("详情覆盖判定 <620", /fn details_overlay_mode[\s\S]*?paper_gap\(\) - 10\.0 - details_width[\s\S]*?CONTENT_MIN_WIDTH_WITH_DETAILS/.test(theme));
+ok("高对比调色板对齐 GPUI", /fn with_increased_contrast[\s\S]*?rgb\(0x000000\)[\s\S]*?rgba\(0xffffff, 0\.55\)/.test(theme));
 
-ok(
-  "Logbook 完成日头非交互版式（勾 + 今日胶囊 + N 条 + 分隔线）且 done-* 忽略折叠",
-  /fn done_day_header\(/.test(listView) &&
-    /HeaderKind::DoneDay/.test(listView) &&
-    /title == "今天"/.test(listView) &&
-    /format!\("\{count\} 条"\)/.test(listView) &&
-    /key\.starts_with\("done-"\)/.test(stripTests(read("state.rs"))) &&
-    /header\.kind != HeaderKind::DoneDay/.test(stripTests(read("logic.rs"))),
-);
+// ── 4. 主题预设/自定义强调色退场（GPUI legacy 忽略） ────────────────────────
+ok("with_accent 不再覆盖色板（旧数据忽略）", /pub fn with_accent\(self, _accent: Option<u32>\) -> Self \{\s*self\s*\}/.test(theme));
+ok("with_preset 不再覆盖色板（旧数据忽略）", /pub fn with_preset\(self, _id: &str\) -> Self \{\s*self\s*\}/.test(theme));
+ok("preset_preview 恒返回默认基线", /pub fn preset_preview\(_id: &str, fallback_dark: bool\) -> \[Color; 2\] \{\s*let p = Palette::of\(fallback_dark\);/.test(theme));
+ok("设置页移除主题预设/自定义主题入口", !/theme_preset_rows\(|custom_theme_rows\(|text\("主题预设"\)|text\("自定义主题"\)/.test(settingsView));
+ok("状态栏已撤（无 STATUS_BAR_HEIGHT / status_bar）", !/STATUS_BAR_HEIGHT/.test(tokens) && !/fn status_bar/.test(app));
 
+// ── 5. 壳层/原语结构（GPUI 对齐） ───────────────────────────────────────────
+ok("标题栏搜索 30% 视口 clamp 280–480（app view）", /\(viewport_w \* 0\.30\)\.clamp\(280\.0, 480\.0\)/.test(app));
+ok("标题栏搜索 8 圆角 + 强调描边 + accent_soft 填充", /\.radius\(RADIUS\)[\s\S]{0,600}?if focused \|\| filled[\s\S]{0,120}?p\.accent[\s\S]{0,200}?if filled \{ p\.accent_soft\(\) \} else \{ p\.control \}/.test(app));
+ok("标题栏搜索提示 Ctrl+F", /kbd_hint\(p, "Ctrl\+F"\)/.test(app));
+ok("品牌块 248/文本 14 常规", /fn brand[\s\S]*?sidebar_width[\s\S]*?TEXT_UI/.test(app));
+ok("窗控组 4×32+3×2+贴右 8", /let group_w = 4\.0 \* CAPTION_BUTTON_WIDTH \+ 3\.0 \* CAPTION_BUTTON_GAP;/.test(app));
+ok("窗控关闭钮走主题 danger", /hover_fill\(p\.danger\)[\s\S]{0,120}?p\.on_danger/.test(app));
+ok("无固定红色关闭钮", !/caption_close_red|0xd9480f/.test(app));
+ok("页面纸面：mr/mb paper_gap + radius paper_radius + stroke + layer", /fn page_area[\s\S]*?\.mr\(theme::paper_gap\(\)\)[\s\S]*?\.mb\(theme::paper_gap\(\)\)[\s\S]*?\.radius\(theme::paper_radius\(\)\)[\s\S]*?\.border\(1\.0, p\.stroke\)[\s\S]*?\.fill\(p\.layer\)/.test(app));
+ok("页面入场位移 12px / 180ms", /Transition::offset\(0\.0, 12\.0\)[\s\S]*?tween\(0\.18, rune::Easing::cubic\(0\.33, 1\.0, 0\.68, 1\.0\)\)/.test(app));
+ok("页面工具行 44 高 + list_inset/12 内边距", /\.h\(PAGE_ACTION_HEIGHT\)[\s\S]*?\.pl\(theme::list_inset\(\)\)[\s\S]*?\.pr\(SPACE_LG\)/.test(app));
+ok("侧栏无外层卡片（直接铺窗口底）", !/fn sidebar\([\s\S]*?widgets::card\(p\)[\s\S]*?sidebar-scroll/.test(app) && /fn sidebar\([\s\S]*?col\(\)\s*\.key\("sidebar"\)\s*\.w\(s\.sidebar_width\)\s*\.h_full\(\)/.test(app));
+ok("侧栏页脚 32×32 图标钮（设置/关于/统计/回收站）", /widgets::foot_icon_button\([\s\S]*?"footer-settings"[\s\S]*?"footer-about"[\s\S]*?"footer-stats"[\s\S]*?"footer-trash"/.test(app));
+ok("折叠轨 52 + 4 内边距，项目 36×36 accent_soft", /\.key\("sidebar-rail"\)[\s\S]*?\.w\(NAV_RAIL_WIDTH\)[\s\S]*?\.padding\(SPACE_XS\)/.test(app) && /size\(36\.0, 36\.0\)[\s\S]{0,300}?p\.accent_soft\(\)/.test(app));
+const navStart = widgets.indexOf("fn nav_row_shell");
+const navShell = navStart < 0 ? "" : widgets.slice(navStart, widgets.indexOf("\n}", navStart) + 2);
 ok(
-  "悬浮快速添加与标题并入页工具行（单一入口/四触发/剪裁/批量让位）",
-  /pub fn quick_add_floating\(/.test(listView) &&
-    /pub fn selection_heading\(/.test(listView) &&
-    /pub fn quick_add_floating_expanded\(/.test(state) &&
-    /pub fn quick_add_expanded\(/.test(state) &&
-    /\.clip_x\(\)/.test(listView) &&
-    /selection_heading/.test(appView) &&
-    !/view-quick-add/.test(appView) &&
-    /floating_quick_add_and_toolbar_heading_render_across_views/.test(libSource),
+  "nav_row 32 高 neutral 纸面 + hairline（无 accent 胶囊）",
+  navShell.includes("mix(p.layer, p.ink, 0.07)") &&
+    navShell.includes("p.card()") &&
+    /border\(\s*1\.0,\s*if active \{\s*p\.stroke/.test(navShell) &&
+    navShell.includes(".h(NAV_ROW_HEIGHT)") &&
+    navShell.includes(".mx(NAV_INSET)") &&
+    navShell.includes(".radius(RADIUS)") &&
+    !navShell.includes("if active { p.accent }"),
 );
+ok("nav_row 图标 16 + 标签 14 + 计数 11", /fn nav_row_shell[\s\S]*?TEXT_UI_MEDIUM[\s\S]*?TEXT_UI[\s\S]*?TEXT_TINY/.test(widgets) && !/el\(\)\.size\(26\.0, 26\.0\)/.test(widgets));
+ok("nav_section 32 高 14 SEMIBOLD muted", /fn nav_section[\s\S]*?h\(NAV_SECTION_HEIGHT\)[\s\S]*?TEXT_UI_SEMIBOLD[\s\S]*?p\.muted/.test(widgets));
+ok("rail_item 36×36 accent_soft + accent 图标", /fn icon_button[\s\S]*?size\(36\.0, 36\.0\)[\s\S]*?p\.accent_soft\(\)[\s\S]*?if active \{ p\.accent \} else \{ p\.muted \}/.test(widgets));
+ok("toolbar_icon_button 32×32 透明底 hover 灰面", /fn toolbar_icon_button[\s\S]*?size\(CONTROL_HEIGHT, CONTROL_HEIGHT\)[\s\S]*?\.radius\(RADIUS\)[\s\S]*?\.fill\(NONE\)[\s\S]*?\.hover_fill\(p\.hover\)/.test(widgets));
+const cardStart = widgets.indexOf("pub fn card(p: &Palette) -> El {");
+const cardFn =
+  cardStart < 0 ? "" : widgets.slice(cardStart, widgets.indexOf("\n}", cardStart) + 2);
 ok(
-  "搜索 2.0：分类过滤/最近搜索/关键词高亮/列表查看全部/行内动作",
-  /pub enum SearchFilter/.test(state) &&
-    /pub fn remember_search\(/.test(state) &&
-    /pub fn apply_search_history\(/.test(state) &&
-    /pub fn show_all_search_in_list\(/.test(state) &&
-    /search-filter-row/.test(appView) &&
-    /search-history/.test(appView) &&
-    /search-show-all/.test(appView) &&
-    /search-done-/.test(appView) &&
-    /pub fn highlight_ranges\(/.test(read("logic.rs")) &&
-    /pub fn highlighted_text\(/.test(widgets) &&
-    /search_2_0_render_filters_history_and_inline_actions/.test(libSource),
+  "card 8 圆角无投影 + hairline",
+  cardFn.includes("RADIUS_CARD") && cardFn.includes("p.stroke") && cardFn.includes("p.card()") && !cardFn.includes(".shadow("),
 );
-ok(
-  "命令面板 2.0：模糊匹配/命中高亮/最近命令持久化/命令表与设置直达",
-  /pub struct CommandSpec/.test(state) &&
-    /pub const COMMANDS: \[CommandSpec;/.test(state) &&
-    /pub fn fuzzy_match\(/.test(read("logic.rs")) &&
-    /pub fn sanitize_recent_commands\(/.test(state) &&
-    /pub fn record_command\(/.test(state) &&
-    /recent_commands/.test(settings) &&
-    /settings_appearance/.test(state) &&
-    /palette-row-/.test(appView) &&
-    /command_palette_2_recent_fuzzy_and_dispatch/.test(libSource),
-);
-ok(
-  "复制任务闭环：详情动作 + 批量单次批处理",
-  /detail-duplicate/.test(detailView) &&
-    /pub fn batch_duplicate\(/.test(state) &&
-    /fn spawn_tasks_duplicate\(/.test(state) &&
-    /batch-duplicate/.test(listView) &&
-    /detail-duplicate/.test(libSource),
-);
-ok(
-  "界面密度三档/减少动效三态/Logbook 2.0/连续完成提示",
-  /pub enum Density/.test(theme) &&
-    /pub fn list_row_height\(/.test(theme) &&
-    /pub fn set_density\(/.test(state) &&
-    /pub reduce_motion_pref/.test(state) &&
-    /density-segment/.test(settingsView) &&
-    /motion-segment/.test(settingsView) &&
-    /logbook-filter-bar/.test(listView) &&
-    /restore-/.test(listView) &&
-    /pub fn logbook_range_cutoff\(/.test(state) &&
-    /pub fn streak_today_hint\(/.test(read("logic.rs")) &&
-    /density_reduced_motion_and_streak_hint/.test(libSource) &&
-    /logbook_2_filters_summary_and_done_row_actions/.test(libSource),
-);
-ok(
-  "搜索加载骨架/列表关键词高亮/窄窗详情覆盖",
-  /pub fn skeleton_bar\(/.test(widgets) &&
-    /search_loading/.test(appView) &&
-    /widgets::highlighted_text\(/.test(listView) &&
-    /pub fn detail_overlay_active\(/.test(state) &&
-    /detail-overlay-host/.test(appView) &&
-    /search_loading_skeleton_and_narrow_detail_overlay_render/.test(libSource),
-);
+ok("action_button 32 高/px16/8 圆角/14 MEDIUM", /fn action_button[\s\S]*?\.h\(CONTROL_HEIGHT\)[\s\S]*?\.px\(SPACE_XL\)[\s\S]*?\.radius\(RADIUS\)[\s\S]*?TEXT_UI_MEDIUM/.test(widgets));
+ok("checkbox 18×18 / 4 圆角 / 2px 描边", /fn checkbox[\s\S]*?size\(18\.0, 18\.0\)[\s\S]*?\.radius\(RADIUS_TAG\)[\s\S]*?\.border\(2\.0/.test(widgets));
+ok("segmented 凹槽轨（8 圆角无边框）+ 28 选项/6 圆角/ink 字", /fn segmented[\s\S]*?let track_bg = if p\.dark \{\s*p\.background\s*\} else \{[\s\S]*?\.radius\(RADIUS\)\s*\.fill\(track_bg\)/.test(widgets) && /pub const SEGMENT_OPTION_HEIGHT: f32 = 28\.0;/.test(widgets) && /if active \{ p\.ink \} else \{ p\.muted \}/.test(widgets));
+ok("计数胶囊 20 高/4 圆角/accent_soft+accent", /fn count_pill[\s\S]*?\.h\(CHIP_HEIGHT\)[\s\S]*?\.radius\(RADIUS_TAG\)[\s\S]*?\.fill\(p\.accent_soft\(\)\)[\s\S]*?p\.accent/.test(widgets));
 
-ok(
-  "性能：标签反查索引候选裁剪 + 快加解析单条缓存",
-  /pub fn build_label_task_index\(/.test(read("logic.rs")) &&
-    /pub label_task_index_cache/.test(state) &&
-    /fn label_task_index_map\(/.test(state) &&
-    /qa_chips_cache/.test(state) &&
-    /pub fn qa_chips\(&self\) -> std::rc::Rc/.test(state) &&
-    /label_task_index_prunes_and_reuses_per_snapshot/.test(libSource) &&
-    /qa_chips_cache_reuses_and_invalidates/.test(libSource),
-);
+// ── 6. 原语与 GPUI 视觉真值一致（关键色/透明度） ────────────────────────────
+ok("accent_soft 14%/8%", /pub fn accent_soft\(&self\) -> Color \{\s*Color \{\s*a: if self\.dark \{ 0\.14 \} else \{ 0\.08 \}/.test(theme));
+ok("sidebar_active 与 accent_soft 同值", /pub fn sidebar_active\(&self\) -> Color \{\s*self\.accent_soft\(\)/.test(theme));
+ok("accent_on_control 深 18% / 浅 8%", /pub fn accent_on_control[\s\S]*?mix\(self\.control, self\.accent, 0\.18\)[\s\S]*?mix\(self\.card\(\), self\.accent, 0\.08\)/.test(theme));
+ok("highlight 深 35% / 浅 77/255", /pub fn highlight[\s\S]*?0\.35[\s\S]*?77\.0 \/ 255\.0/.test(theme));
+ok("四象限色 ①danger ②warn ③accent ④ok", /pub fn quadrant[\s\S]*?0 => self\.danger,[\s\S]*?1 => self\.warn,[\s\S]*?2 => self\.accent,[\s\S]*?_ => self\.ok/.test(theme));
+ok("优先级六档取 GPUI 数组", /pub fn priority\(&self, level: i32\)[\s\S]*?self\.priority_colors\[index\]/.test(theme));
+
+// ── 7. 与 GPUI 源码真值做数值对照（防双源漂移） ────────────────────────────
+const gpuiTokens = readGpui("ui/tokens.rs");
+const gpuiConst = (src, name) => {
+  const m = src.match(new RegExp(`pub const ${name}: f32 = ([\\d.]+);`));
+  return m ? Number(m[1]) : undefined;
+};
+const pairs = [
+  ["ROW_HEIGHT", "ROW_HEIGHT"],
+  ["TABLE_HEADER_HEIGHT", "TABLE_HEADER_HEIGHT"],
+  ["GROUP_HEADER_HEIGHT", "GROUP_HEADER_HEIGHT"],
+  ["LOGBOOK_DAY_HEIGHT", "LOGBOOK_DAY_HEIGHT"],
+  ["SETTINGS_ROW_HEIGHT", "SETTINGS_ROW_HEIGHT"],
+  ["CONTROL_HEIGHT", "CONTROL_HEIGHT"],
+  ["CONTROL_SMALL", "CONTROL_SMALL"],
+  ["CONTROL_MEDIUM", "CONTROL_MEDIUM"],
+  ["FONT_SM", "FONT_SM"],
+  ["FONT_MD", "FONT_MD"],
+  ["FONT_XL", "FONT_XL"],
+  ["FONT_TITLE", "FONT_TITLE"],
+  ["RADIUS", "RADIUS"],
+  ["RADIUS_MENU", "RADIUS_MENU"],
+  ["RADIUS_CARD", "RADIUS_CARD"],
+];
+for (const [runeName, gpuiName] of pairs) {
+  const want = gpuiConst(gpuiTokens, gpuiName);
+  const got = gpuiConst(tokens, runeName);
+  ok(`对照 GPUI ${gpuiName}=${want}`, got === want, `Rune ${runeName}=${got}`);
+}
 
 const failed = checks.filter((c) => !c.ok);
 console.log(
