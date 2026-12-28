@@ -10,7 +10,7 @@ use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::logic::{self, HeaderKind, ListRow};
-use crate::state::State;
+use crate::state::{QuickView, State};
 use crate::theme::{self, Palette};
 use crate::ui::icons;
 use crate::ui::tokens::*;
@@ -48,6 +48,9 @@ pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
                     .color(p.warn),
                 ),
         );
+    }
+    if let Some(bar) = logbook_filter_bar(s, p) {
+        card = card.child(bar);
     }
     card = card.child(column_header(p)).child(if s.rows.is_empty() {
         col()
@@ -526,6 +529,139 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
     Some(bar)
 }
 
+/// Logbook 2.0 筛选条：时间范围（全部/7/30/90 天）+ 项目筛选 + 摘要（活跃天数/最近完成/
+/// 筛选自总数）；仅已完成视图显示，窄窗大字号下项目钮/摘要可收缩截断不溢出。
+fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
+    if s.quick != QuickView::Done {
+        return None;
+    }
+    let ranges = widgets::segmented(
+        p,
+        "logbook-range",
+        &crate::state::LOGBOOK_RANGE_LABELS,
+        s.logbook_range.min(3) as usize,
+        |s: &mut State, index| s.set_logbook_range(index as u8),
+    );
+    let project_title = s
+        .logbook_project
+        .and_then(|id| {
+            s.snapshot
+                .as_ref()?
+                .projects
+                .iter()
+                .find(|project| project.id == id)
+                .map(|project| project.title.clone())
+        })
+        .unwrap_or_else(|| "全部项目".to_string());
+    let project_button = row()
+        .key("logbook-project")
+        .role("button")
+        .focusable(true)
+        .label(format!("项目筛选：{project_title}"))
+        .help("按项目筛选已完成任务")
+        .h(CONTROL_SMALL)
+        .px(SPACE_MD)
+        .gap(SPACE_SM)
+        .center_y()
+        .min_w(0.0)
+        .shrink()
+        .radius(RADIUS)
+        .border(1.0, p.stroke)
+        .fill(p.control)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_logbook_project_menu(tx))
+        .child(icon(&icons::FOLDER, ICON_SM).color(p.muted))
+        .child(
+            text(project_title)
+                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                .color(p.ink)
+                .min_w(0.0)
+                .truncate(),
+        );
+    let filtered = s.logbook_range != 0 || s.logbook_project.is_some();
+    let summary = s.logbook_summary();
+    let recent = summary
+        .recent_done_at
+        .map(|ms| logic::format_local_date(logic::day_start(ms)))
+        .unwrap_or_else(|| "—".to_string());
+    let summary_text = if filtered {
+        format!(
+            "活跃 {} 天 · 最近 {} · 筛选自 {} 条",
+            summary.active_days, recent, summary.total_done
+        )
+    } else {
+        format!("活跃 {} 天 · 最近 {}", summary.active_days, recent)
+    };
+    let mut bar = row()
+        .key("logbook-filter-bar")
+        .w_full()
+        .min_w(0.0)
+        .px(SPACE_LG)
+        .py(SPACE_SM)
+        .gap(SPACE_MD)
+        .center_y()
+        .child(ranges)
+        .child(project_button);
+    if s.logbook_project.is_some() {
+        bar = bar.child(
+            el().key("logbook-project-clear")
+                .role("button")
+                .focusable(true)
+                .label("清除项目筛选")
+                .help("清除项目筛选")
+                .size(CONTROL_SMALL, CONTROL_SMALL)
+                .center()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(|s: &mut State| s.set_logbook_project(None))
+                .child(icon(&icons::X, ICON_SM).color(p.muted)),
+        );
+    }
+    if filtered {
+        bar = bar.child(
+            el().key("logbook-reset")
+                .role("button")
+                .focusable(true)
+                .label("重置 Logbook 筛选")
+                .help("重置筛选")
+                .h(CONTROL_SMALL)
+                .px(SPACE_MD)
+                .center_y()
+                .min_w(0.0)
+                .shrink()
+                .radius(RADIUS)
+                .hover(p.hover)
+                .press(p.press)
+                .on_press(|s: &mut State| s.reset_logbook_filters())
+                .child(
+                    text("重置")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.muted),
+                ),
+        );
+    }
+    bar = bar
+        .child(el().grow(1.0).min_w(SPACE_XS))
+        .child(
+            text(summary_text)
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.muted)
+                .min_w(0.0)
+                .shrink()
+                .truncate(),
+        );
+    Some(
+        col()
+            .key("logbook-filter-bar-wrap")
+            .w_full()
+            .min_w(0.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+            .child(bar),
+    )
+}
+
 /// 列头：与行同列宽（勾选 26 / 标题 flex / 截止 120 / 优先级 92 / 项目 118 /
 /// 行尾 48），高 34、px 10、底边 1px，与 GPUI `cards.rs::column_header` 同版式。
 fn column_header(p: &Palette) -> El {
@@ -714,6 +850,8 @@ fn row_version(
         now.div_euclid(5_000),
         pose_hash(s.icon_pose(&format!("myday-{id}"))),
         pose_hash(s.icon_pose(&format!("fav-{id}"))),
+        pose_hash(s.icon_pose(&format!("restore-{id}"))),
+        pose_hash(s.icon_pose(&format!("delete-{id}"))),
     )
 }
 
@@ -1153,35 +1291,67 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             ),
     );
 
-    let my_day = task.my_day_today;
-    r = r.child(
-        row()
-            .key("row-actions")
-            .w(48.0)
-            .gap(0.0)
-            .center_y()
-            .justify_end()
-            .child(row_action(
-                s,
-                p,
-                format!("myday-{id}"),
-                &icons::SUN_MEDIUM,
-                "我的一天",
-                my_day,
-                if my_day { p.warn } else { p.faint },
-                move |s: &mut State| s.toggle_my_day(id),
-            ))
-            .child(row_action(
-                s,
-                p,
-                format!("fav-{id}"),
-                &icons::STAR,
-                "收藏",
-                task.favorite,
-                if task.favorite { p.fav } else { p.faint },
-                move |s: &mut State| s.toggle_favorite(id),
-            )),
-    );
+    if s.quick == QuickView::Done {
+        // Logbook 2.0：已完成行尾改为「恢复 + 删除」（与右键菜单同源）。
+        r = r.child(
+            row()
+                .key("row-actions")
+                .w(48.0)
+                .gap(0.0)
+                .center_y()
+                .justify_end()
+                .child(row_action(
+                    s,
+                    p,
+                    format!("restore-{id}"),
+                    &icons::REFRESH_CW,
+                    "恢复待办",
+                    false,
+                    p.muted,
+                    move |s: &mut State| s.toggle_complete(id),
+                ))
+                .child(row_action(
+                    s,
+                    p,
+                    format!("delete-{id}"),
+                    &icons::TRASH_2,
+                    "删除",
+                    false,
+                    p.danger,
+                    move |s: &mut State| s.delete_task(id),
+                )),
+        );
+    } else {
+        let my_day = task.my_day_today;
+        r = r.child(
+            row()
+                .key("row-actions")
+                .w(48.0)
+                .gap(0.0)
+                .center_y()
+                .justify_end()
+                .child(row_action(
+                    s,
+                    p,
+                    format!("myday-{id}"),
+                    &icons::SUN_MEDIUM,
+                    "我的一天",
+                    my_day,
+                    if my_day { p.warn } else { p.faint },
+                    move |s: &mut State| s.toggle_my_day(id),
+                ))
+                .child(row_action(
+                    s,
+                    p,
+                    format!("fav-{id}"),
+                    &icons::STAR,
+                    "收藏",
+                    task.favorite,
+                    if task.favorite { p.fav } else { p.faint },
+                    move |s: &mut State| s.toggle_favorite(id),
+                )),
+        );
+    }
     r
 }
 

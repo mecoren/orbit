@@ -857,6 +857,15 @@ type StatsProjectCache = (u64, std::rc::Rc<std::collections::HashMap<i64, (i64, 
 /// 关联搜索索引条目：(任务 id, 小写标题, 原标题)。
 type RelationEntry = (i64, std::sync::Arc<str>, std::sync::Arc<str>);
 
+/// Logbook 完成摘要（活跃天数 / 最近完成时刻 / 当前可见数 / 快照完成总数）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogbookSummary {
+    pub active_days: usize,
+    pub recent_done_at: Option<i64>,
+    pub visible: usize,
+    pub total_done: i64,
+}
+
 pub struct State {
     pub theme_mode: ThemeMode,
     /// 主题预设 id（R50：default + Tauri 5 套；与 custom_theme_id 互斥）。
@@ -885,6 +894,12 @@ pub struct State {
     pub reduce_motion_pref: ReduceMotionPref,
     pub page: Page,
     pub quick: QuickView,
+    /// Logbook 时间范围档：0 全部 / 1 近 7 天 / 2 近 30 天 / 3 近 90 天。
+    pub logbook_range: u8,
+    /// Logbook 项目筛选（None = 全部项目）。
+    pub logbook_project: Option<i64>,
+    /// Logbook 摘要缓存（按 rows_gen 失效）。
+    pub logbook_summary_cache: std::cell::RefCell<(u64, LogbookSummary)>,
     pub view_mode: ViewMode,
     pub sidebar_collapsed: bool,
     /// 手动覆盖的侧栏折叠态（None = 未干预，按窄窗断点自动；R47）。
@@ -1466,6 +1481,9 @@ impl Default for State {
             reduce_motion_pref: ReduceMotionPref::System,
             page: Page::Todo,
             quick: QuickView::Today,
+            logbook_range: 0,
+            logbook_project: None,
+            logbook_summary_cache: std::cell::RefCell::new((u64::MAX, LogbookSummary::default())),
             view_mode: ViewMode::List,
             sidebar_collapsed: false,
             sidebar_manual_collapsed: None,
@@ -2110,6 +2128,102 @@ impl State {
         self.quick.label().to_string()
     }
 
+    /// Logbook 摘要（活跃完成天数 / 最近完成时刻 / 当前可见条数 / 快照完成总数）。
+    /// 按 rows_gen 缓存：逐帧渲染只读缓存，50k 已完成库不重复扫行表。
+    pub fn logbook_summary(&self) -> LogbookSummary {
+        {
+            let cache = self.logbook_summary_cache.borrow();
+            if cache.0 == self.rows_gen {
+                return cache.1.clone();
+            }
+        }
+        let mut days = HashSet::new();
+        let mut recent: Option<i64> = None;
+        let mut visible = 0usize;
+        for row in &self.rows {
+            if let ListRow::Task(index) = row
+                && let Some(task) = self.task_refs.get(*index)
+            {
+                visible += 1;
+                if let Some(done_at) = task.done_at {
+                    days.insert(logic::day_start(done_at));
+                    recent = Some(recent.map_or(done_at, |current| current.max(done_at)));
+                }
+            }
+        }
+        let summary = LogbookSummary {
+            active_days: days.len(),
+            recent_done_at: recent,
+            visible,
+            total_done: self.snapshot.as_ref().map(|snapshot| snapshot.done).unwrap_or(0),
+        };
+        *self.logbook_summary_cache.borrow_mut() = (self.rows_gen, summary.clone());
+        summary
+    }
+
+    pub fn set_logbook_range(&mut self, range: u8) {
+        let range = range.min(3);
+        if self.logbook_range == range {
+            return;
+        }
+        self.logbook_range = range;
+        if self.quick == QuickView::Done {
+            self.rebuild_rows();
+        }
+    }
+
+    pub fn set_logbook_project(&mut self, project: Option<i64>) {
+        if self.logbook_project == project {
+            return;
+        }
+        self.logbook_project = project;
+        if self.quick == QuickView::Done {
+            self.rebuild_rows();
+        }
+    }
+
+    pub fn reset_logbook_filters(&mut self) {
+        if self.logbook_range == 0 && self.logbook_project.is_none() {
+            return;
+        }
+        self.logbook_range = 0;
+        self.logbook_project = None;
+        if self.quick == QuickView::Done {
+            self.rebuild_rows();
+        }
+    }
+
+    /// Logbook 项目筛选菜单（全部项目 + 快照活跃项目）。
+    pub fn open_logbook_project_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("logbook-project:all", "全部项目")
+                .checked(self.logbook_project.is_none()),
+        );
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                menu = menu.item(
+                    rune::PopupItem::new(
+                        format!("logbook-project:{}", project.id),
+                        project.title.clone(),
+                    )
+                    .checked(self.logbook_project == Some(project.id)),
+                );
+            }
+        }
+        tx.popup_menu(menu, "logbook-project", |s: &mut State, picked, _| match picked {
+            Some("logbook-project:all") => s.set_logbook_project(None),
+            Some(id) => {
+                if let Some(project) = id
+                    .strip_prefix("logbook-project:")
+                    .and_then(|raw| raw.parse::<i64>().ok())
+                {
+                    s.set_logbook_project(Some(project));
+                }
+            }
+            None => {}
+        });
+    }
+
     pub fn rebuild_rows(&mut self) {
         let Some(snapshot) = &self.snapshot else {
             self.task_refs = std::rc::Rc::new(Vec::new());
@@ -2145,11 +2259,14 @@ impl State {
             self.base_refs = std::rc::Rc::new(logic::build_task_refs(&snapshot.tasks, today, now));
             self.base_gen = self.snapshot_gen;
         }
+        let logbook_filtered = self.quick == QuickView::Done
+            && (self.logbook_range != 0 || self.logbook_project.is_some());
         let narrowed = self.active_filter.is_some()
             || self.project_scope.is_some()
             || self.status_filter != 0
             || self.priority_filter.is_some()
-            || self.label_filter.is_some();
+            || self.label_filter.is_some()
+            || logbook_filtered;
         if narrowed {
             let mut refs = self.base_refs.as_ref().clone();
             // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
@@ -2192,6 +2309,15 @@ impl State {
                         .get(&task.id)
                         .is_some_and(|labels| labels.contains(&label))
                 });
+            }
+            // Logbook 2.0：完成时间范围 + 项目筛选（仅作用于已完成视图）。
+            if logbook_filtered {
+                if let Some(cutoff) = logbook_range_cutoff(today, self.logbook_range) {
+                    refs.retain(|task| task.done_at.is_some_and(|done_at| done_at >= cutoff));
+                }
+                if let Some(project) = self.logbook_project {
+                    refs.retain(|task| task.project == Some(project));
+                }
             }
             // 预过滤后重建行索引域：`ListRow::Task` 指向 `task_refs` 位置，而 `TaskRef.idx`
             // 仍保留快照下标（表格/看板取整行数据）。此前两者混用，保存筛选器/项目作用域
@@ -13849,6 +13975,20 @@ impl State {
             }
         });
     }
+}
+
+/// Logbook 时间范围档标签（顺序与 `State::logbook_range` 一致）。
+pub const LOGBOOK_RANGE_LABELS: [&str; 4] = ["全部", "7天", "30天", "90天"];
+
+/// Logbook 时间范围截止时刻（本地日界；0 = 全部返回 None）。
+pub fn logbook_range_cutoff(today_zero: i64, range: u8) -> Option<i64> {
+    let days = match range {
+        1 => 7,
+        2 => 30,
+        3 => 90,
+        _ => return None,
+    };
+    Some(today_zero + 86_400_000 - days * 86_400_000)
 }
 
 /// 底部悬浮快速添加是否展开：悬停 / 有输入 / 聚焦 / 快捷弹层任一成立即展开，

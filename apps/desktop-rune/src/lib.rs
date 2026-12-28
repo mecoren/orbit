@@ -992,6 +992,119 @@ mod tests {
         assert!(rt.find("search-status").is_none(), "有历史时不显示空态提示");
     }
 
+    /// Logbook 2.0：7/30/90 天范围、项目筛选、摘要与已完成行内恢复/删除动作。
+    #[test]
+    fn logbook_2_filters_summary_and_done_row_actions() {
+        use crate::logic::ListRow;
+        use crate::state::{Page, QuickView};
+        let today = crate::logic::local_today_zero();
+        let day = 86_400_000i64;
+        let mut recent = task_item(1, "今天完成", 1);
+        recent.done_at = Some(today + 3_600_000);
+        recent.project_id = Some(7);
+        let mut week = task_item(2, "十天内完成", 1);
+        week.done_at = Some(today - 10 * day + 3_600_000);
+        week.project_id = Some(7);
+        let mut ancient = task_item(3, "四十天前完成", 1);
+        ancient.done_at = Some(today - 45 * day + 3_600_000);
+        ancient.project_id = Some(8);
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![recent, week, ancient],
+            projects: vec![project(7, "p7", "项目甲", None), project(8, "p8", "项目乙", None)],
+            all: 3,
+            done: 3,
+            undone: 0,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::Done;
+        state.snapshot = Some(snapshot);
+        state.rebuild_rows();
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 0),
+            None,
+            "全部档不裁切"
+        );
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 1),
+            Some(today - 6 * day)
+        );
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 2),
+            Some(today - 29 * day)
+        );
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 3),
+            Some(today - 89 * day)
+        );
+        assert_eq!(state.visible_task_count(), 3);
+        let summary = state.logbook_summary();
+        assert_eq!(summary.active_days, 3);
+        assert_eq!(summary.visible, 3);
+        assert_eq!(summary.total_done, 3);
+        assert_eq!(summary.recent_done_at, Some(today + 3_600_000));
+
+        state.set_logbook_range(1);
+        assert_eq!(state.visible_task_count(), 1);
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1]);
+        let summary = state.logbook_summary();
+        assert_eq!(summary.active_days, 1);
+        assert_eq!(summary.visible, 1);
+        assert_eq!(summary.total_done, 3);
+        state.set_logbook_project(Some(8));
+        assert_eq!(
+            state.visible_task_count(),
+            0,
+            "7 天档 + 项目乙无近期完成任务应为 0"
+        );
+        state.set_logbook_range(0);
+        assert_eq!(state.visible_task_count(), 1, "全部档 + 项目乙命中 1 条");
+        assert_eq!(state.logbook_summary().visible, 1);
+        state.reset_logbook_filters();
+        assert_eq!(state.visible_task_count(), 3);
+
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "logbook-filter-bar",
+            "logbook-range",
+            "logbook-range-opt-3",
+            "logbook-project",
+            "restore-1",
+            "delete-1",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        assert!(
+            rt.find("myday-1").is_none(),
+            "已完成行尾应为恢复/删除而非我的一天/收藏"
+        );
+        rt.update(|s, _| {
+            s.set_logbook_range(2);
+            s.set_logbook_project(Some(7));
+        });
+        rt.frame(0.0);
+        assert!(rt.find("logbook-project-clear").is_some());
+        assert!(rt.find("logbook-reset").is_some());
+        assert_eq!(rt.state.visible_task_count(), 2, "30 天档项目甲含今天+十天前");
+        assert_eq!(rt.state.logbook_summary().active_days, 2);
+        rt.update(|s, _| s.set_quick(QuickView::All));
+        rt.frame(0.0);
+        assert!(rt.find("logbook-filter-bar").is_none());
+        assert!(rt.find("myday-1").is_some(), "普通列表仍保留行尾动作");
+        assert!(rt.find("restore-1").is_none());
+    }
+
     /// 界面密度三档 / 应用内减少动效三态 / 连续完成提示（R58，对齐 GPUI）。
     #[test]
     fn density_reduced_motion_and_streak_hint() {
