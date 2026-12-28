@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### CMP 第四十七轮：参考项目交互升级 / 常态化自动对标 / 纯 Miuix 纯度（2026-12-29）
+
+- **参考项目交互升级**：外观页新增「底栏样式」三档偏好（`BottomBarStyle`：OS4 玻璃 `GlassNavigationBar` / 悬浮 `FloatingNavigationBar` / 经典 `NavigationBar`，均 Miuix 原语，未知值回落 OS4、本机偏好导入保留）；新增 Miuix 纵向滚动条原语 `Modifier.orbitVerticalScrollBar`（封装 `verticalScrollBar`）并接入任务列表/侧栏/设置主页/搜索四页；任务列表常驻激活筛选摘要条（`ListFilterSummary` 纯函数 + 单维清除 chip + 清除全部）。
+- **常态化自动对标与发版门禁**：新增 `.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 定时 + 手动：全量静态门禁 + 13 项对标报告 + `cmp-scorecard --run --gate`，始终上传报告 artifact 与 Job Summary）；`parity-report.mjs` 扩至 **13 门禁**（新增 versionCode 单调自检、性能探针自检、记分板自检）；`release-readiness.mjs` 增夜间工作流/第 47 轮计划断言与负向自检（10→**11 项**）。
+- **纯 Miuix 纯度门禁**：删除 `OrbitComponents.kt` 未使用的 `BasicTextField` 导入；`style-check.mjs` 新增零基线规则禁止 `BasicTextField` 与平台原生对话框/Toast 回流（`basicText=0` / `nativeUi=0`）；依赖 2026-12-29 复核仍为当前最新稳定线（Miuix 0.9.5-rc06 / CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4）。
+- **验证**：新增 `Round47FeatureTest` 3 例与 `Round47FeatureUiTest` 4 例；定向 24 例全绿；`parity-report` 13/13；`release-readiness --self-test` 11 项全检出；详细验收见 `docs/PLAN-2026-12-29-round47.md`。
+
 ### CMP 第四十六轮：运行时性能 1000× 4.0 / 功能覆盖 3.0 / UI 表现力 4.0（2026-12-28）
 
 - **运行时性能 1000×（4.0）**：`TaskFilterIndex` 扩 status/favorite/myDay/openSubtask/startDay/updatedDay posting 与 `listCandidates`/`conditionsCandidates`/`calendarDay`/`dueBetween`/`stalledOpenCandidates`/`combineAnd`/`intersect`；`OrbitRepository` 新增 `tasksDueOn/tasksDueBetween/tasksForCalendarDay/logbookTasks/savedFilterTasks/savedFilterCount/weeklyReview/pendingReminders/dueReminders` 与 `RelationIndex`（`relationsOf/relationCount` O(1)），`search` 的 `Ids` 分支只校验候选 id、`taskList` 结构化/列表候选剪枝与小候选任务集路径，单任务写统一 `updateTaskInData` 定位表替换、批量/重排/计划应用走 `replaceTasksById`；`CalendarScreen`/`LogbookScreen`/`SavedFiltersScreen`/`WeeklyReviewSheet`/`App.kt` 接入索引路径。记分板 27 新指标 + 30 条 gate（共 **154 条**）`SCORECARD_OK`、自检 **23/23**：搜索命中 20k **1,432×**/100k **10,197×**（门禁 20k ≥500 / 100k ≥1000）、列表结构化未命中 **712×**/**4,215×**、保存筛选器未命中 **12,880×**/**22,078×**、日历空区间 **445×**/**2,389×**（命中 0.61/3.28ms）、Logbook 未命中 **7,973×**/**15,248×**（命中 0.23/0.96ms）、提醒未命中 **20,594×**/**21,826×**、关联查找 **12,469×**/**50,326×**；评论写 0.087/0.111ms（P95 0.135/0.136ms）、单勾选 0.232/1.029ms（P95 0.665/2.387ms）、写放大 10,652×/53,761×；过滤倒排 12.8/34.8ms 常驻 1.02/5.08MB、搜索倒排 33.2/124.9ms 常驻 1.58/8.19MB、heap 28/77MB。

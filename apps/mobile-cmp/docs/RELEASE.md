@@ -61,12 +61,13 @@
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease -PorbitCmpAllowUnsignedRelease=true`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
 | mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix 全家桶，禁 SaltUI/Material3/shadcn）/OS4 基线与功能 token 校验/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs --self-test`（负向自检） | 版本同源/签名门禁/三端产物/发布 job/灰度回滚文档/依赖口径缺项即拦停 |
-| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 9 项静态门禁与 PARITY 差距，产出可追溯对标报告 |
+| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 13 项静态/发版门禁（含单调/回滚/预览/性能/记分板自检）与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `cmp-mobile.mjs --self-test` + `--gate`（fail-closed：阈值/指标缺项 exit 1 必拦；exit 0 通过 / exit 2 无设备或 jank 无有效样本显式 SKIP；软件 GPU 模拟器需显式 `--allow-jank-skip` 才按冷/热启动与 PSS 判定；`--record` 仅允许 CMP 包，禁止 `--label flutter` 污染基线） | 冷启动 p50/p95、热启动 p50、PSS 超阈值即失败；jank 需有效设备帧样本，缺项不伪报通过（已移除 `continue-on-error`） |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单/pubspec 漂移 |
+| mobile-cmp-nightly / parity-and-perf（`.github/workflows/mobile-cmp-nightly.yml`） | 每日 UTC 18:30（北京时间 02:30）定时 + 手动：全量静态/发版门禁 + 13 项对标报告 + `cmp-scorecard.mjs --run --gate` 运行时记分板夜间复跑；始终上传 `orbit-cmp-nightly-report` artifact 并写入 Job Summary | 夜间静态回归/性能门禁回退即失败并留档可追溯报告 |
 | 上传产物 | `orbit-cmp-debug-apk` | 供真机验收 |
 
-触发路径覆盖 Flutter token 真值（`apps/mobile-flutter/lib/core/theme/**` 等）、CMP 全套源码、`perf-metrics/cmp-mobile-baselines.json` 与相关 workflow 文件。
+触发路径覆盖 Flutter token 真值（`apps/mobile-flutter/lib/core/theme/**` 等）、CMP 全套源码、`perf-metrics/cmp-mobile-baselines.json`、夜间工作流与相关 workflow 文件。
 
 发布流水线（`mobile-cmp-release.yml`）在 tag 触发时额外强制：
 `verify-version`（版本/单调/对标/token/样式/ktlint/日志/就绪自检）→ `desktopTest` →
@@ -235,6 +236,13 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 > `isRuntimeShaderSupported()` 返回 false，`OrbitGlass` 提前铺实色回退面，不触发 API 33 调用。
 > **JDK 25**：单测、桌面打包与 CI 统一用 JDK 25（项目口径；Android 单编仍可用 21）；
 > `androidApp` 继续关闭 `dependenciesInfo` 上报（Google Play 上架硬化口径）。
+> **外观与交互（第四十七轮）**：外观页新增「底栏样式」三档（OS4 玻璃 / 悬浮 / 经典，均 Miuix 原语：
+> `GlassNavigationBar` / `FloatingNavigationBar` / `NavigationBar`）；任务列表/侧栏/设置主页/搜索页接入
+> Miuix `VerticalScrollBar` 滚动条（`OrbitVerticalScrollBar` 原语）；任务列表常驻激活筛选摘要条
+> （`ListFilterSummary` 纯函数 + 可逐个清除 chip）。
+> **依赖复核（2026-12-29）**：Maven Central / Google Maven / services.gradle.org 核验 Miuix 0.9.5-rc06、
+> CMP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、Ktor 3.6.3、kotlinx-datetime 0.9.1、coroutines 1.11.0、
+> serialization 1.13.0、cryptography 0.6.0 与 AndroidX 三件均仍为当前最新稳定线（更高版本均为 alpha/beta/rc）。
 
 AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 
