@@ -1,6 +1,6 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-26（第四十二轮四阶段收尾）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-28（第四十五轮四阶段收尾）。
 >
 > 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
@@ -510,6 +510,22 @@
 | UI 表现力 · 完成反馈 | ✅ | 新增 `CompletionFeedback`（`flashAlpha` 二次缓出、`popScale` 单峰弹跳）与 `OrbitMotion.completionFlash=340`；`OrbitTaskRow` 完成行强调浅底闪退（drawBehind + Animatable 只重绘），`OrbitCheckbox` 弹跳接 `popScale`；取消完成/减弱动态直落终态。 |
 | 用例与门禁 | ✅ | 新增 `Round44RuntimeTest` 4 例、`Round44FeatureTest` 3 例、`Round44ExpressionTest` 2 例、`Round44FeatureUiTest` 3 例、`Round44ExpressionUiTest` 2 例；`parity-check` 第四十四轮 3 组锚点；全量 `desktopTest --rerun-tasks` **461/461 ×2** 全绿；10 项静态/发版门禁 ×2 全绿；`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-27.md`。 |
 
+## 一之三十五、第四十五轮：运行时性能 1000× 3.0 / 功能覆盖 2.0 / UI 表现力 3.0（2026-12-28）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 运行时 · 结构化搜索与关键词过滤倒排 | ✅ | 新增 `TaskFilterIndex.kt`（项目/标签/完成态/优先级/截止日/提醒附件子任务/完成日 posting + 128 次变更 overlay 折叠 + `NO_PROJECT∩OPEN` 分诊候选）；`OrbitRepository.searchQuery` 接 `filter.candidates`（None O(1) 早退 / Ids 最小候选 + active 位置排序），`taskList(options.keyword)` 接 `SearchIndex` 关键词候选与 `TaskQuery.filterWithCandidates`；定向语义对拍 3 例通过。 |
+| 运行时 · 摘要直方图 O(1) | ✅ | `StatsAccumulator` 扩 `doneByYear`/`openDueByDay`/`openNoDue`/`openWithDue`/`openFavorite`/`openMyDayByDay`/`dueLoadByDay`，仓库新增 `todaySummary`/`quickViewCounts`/`doneCountInYear`/`ungroupedOpenCount`/`doneTasksOn`/`ungroupedOpenTasks`；`TodayStrip`、`TaskListScreen.doneToday`、`SidebarScreen`、`CalendarScreen.YearHead`、`TriageScreen` 改读 O(1) 摘要。 |
+| 运行时 · 写路径与索引热路径 | ✅ | `DerivedIndexes` 懒定位表（同序复用/结构变化置空）；`updateTask`/`toggleDone` 单次数组拷贝替代全表 `map`；`SearchIndex.withChanges` 接收 `changedActiveIndex` 直接定位 `updateBuckets`。100k 单任务勾选 **8.496→1.474ms**，P95 **10.663→4.936ms**；写放大 ≥1000× 保持。 |
+| 运行时 · 记分板 3.0 门禁 | ✅ | `CmpScorecardTest` 新增 17 指标（`searchStructured*`/`filterIndex*`/`filterKeyword*`/`summary*`/`writeLookup*`），`cmp-scorecard.mjs` 自检 14/14 + 源码守卫，基线 124 条 gate 并回写 measured；`--run --gate` → `SCORECARD_OK`：20k 结构化未命中 **13,441×** / 关键词未命中 **5,576×** / 摘要 **4,001×**，100k **76,396×** / **14,494×** / **18,422×**；过滤倒排构建 23.7/35.1ms、常驻 0.70/3.48MB；写定位加速 20k 684× / 100k 180×（按 ≥100× 防回退门禁，诚实记录）。 |
+| 功能 · 搜索 2.0 | ✅ | `AppSettings.recentSearches` + `RecentSearches`（上限 8、大小写不敏感去重、换行清洗、120 截断）；搜索成功自动记入，空查询展示标题/语法提示 + 最近搜索（点击回填/单删/清空）+ `SearchQuickFilters` 7 个快捷筛选 chips（idempotent append）；结果区计数汇总。 |
+| 功能 · 矩阵多选批量与四视图统一 | ✅ | `EisenhowerMatrixBoard`/`QuadrantCell`/`QuadrantRow` 接入 `selectionMode/selectedIds/onToggleSelect/onOpen/onLongPress`；长按 `showTaskActions` 入多选、点选/勾选切换、选中浅底与语义；修复 `TaskListScreen` 看板/表格/矩阵早退导致 `SelectionActionBar` 不可达（改 `if/else` 链）；四视图共用批量条。 |
+| 功能 · 列表页内关键词筛选 | ✅ | 筛选弹层新增 `OrbitTextField` 关键词输入接线 `TaskListOptions.keyword`，即时过滤标题/描述（走倒排候选），启用计数、空态「清除筛选」与「清除全部筛选」均纳入关键词；保存筛选器沿用既有 keyword 映射。 |
+| UI · 统一列表项动效原语 | ✅ | `LazyItemScope.orbitItemMotion`（`animateItem` 淡入/位置弹簧/退场 + `OrbitMotion` token；减弱动态直落）接入主列表/看板/表格/搜索/Logbook/回收站/矩阵，补齐 `contentType`；替换主列表 3 处裸 `Modifier.animateItem()`。 |
+| UI · 完成反馈与按压反馈 3.0 | ✅ | 抽取 `rememberCompletionFlash(done)`（绘制层读取 Animatable、不触发逐帧重组），覆盖 `OrbitTaskRow`/`BoardCard`/`TableRow`/`SearchTaskResultRow`/`QuadrantRow`；四类行与任务行接 `orbitPressHighlight` + 共享 `MutableInteractionSource` 的 `orbitCombinedClickable`。 |
+| UI · 触感策略 | ✅ | 新增 `HapticPolicy` 纯函数（12 动作 → TOGGLE_ON/TOGGLE_OFF/CONFIRM）+ `performOrbitHaptic`；接入任务行收藏/我的一天开关、`OrbitCheckbox` 完成/恢复、看板拖拽起落、滑动行阈值/提交、日历时间轴拖拽；无新增常驻 ticker。 |
+| 用例与门禁 | ✅ | 新增 `Round45RuntimeTest` 3、`Round45FeatureTest` 3、`Round45FeatureUiTest` 3、`Round45ExpressionTest` 1、`Round45ExpressionUiTest` 2 例；`parity-check` 增补第四十五轮阶段一/二/三锚点并同步旧 `animateItem` 锚点；全量 `desktopTest --rerun-tasks` **479/479 ×2** 全绿；10 项静态/发版门禁 ×2 全绿；`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`。 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
@@ -626,9 +642,9 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 10 项静态门禁（含 `release-rollback --self-test`、`beta-version --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
 | 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 18 项正/负向断言（版本严格低于当前、预发布与 beta 排序、`tag`/`version_code` 保留、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json`/`latest-cmp-beta.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十四轮 **467/467 ×2**，128 suites，0 fail / 0 skip） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十五轮 **479/479 ×2**，133 suites，0 fail / 0 skip） |
 | 运行时记分板 | `node ../../perf-metrics/cmp-scorecard.mjs --run --gate`（`--self-test` 9 项、源码守卫） | 性能改动 + 收尾 | `SCORECARD_OK`：写放大（单编辑/批量/结构变更）≥1000×、搜索未命中加速比 `searchMissSpeedup` 20k **5,309×** / 100k **21,381×**、列表投影热路径 `filterWarmSpeedup` 20k **5,995×** / 100k **22,554×**；倒排构建/常驻上限、写后统计/搜索延迟上限与 JIT 预热 |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第四十四轮实测 Debug **20,606,888 B** / Release unsigned **4,131,997 B** / desktop app **136,312,932 B（247 文件）**（runtime JDK 25；`aapt2`: `cn.wait.orbit.cmp` / 0.1.5 / 11 / minSdk 26 / targetSdk 36 / compileSdk 37）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第四十五轮实测 Debug **20,542,470 B** / Release unsigned **4,148,381 B** / desktop app **136,381,775 B（247 文件）**（runtime JDK 25；`aapt2`: `cn.wait.orbit.cmp` / 0.1.5 / 11 / minSdk 26 / targetSdk 36 / compileSdk 37）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 第四十二轮同机两轮复测（Release 0.1.5/11 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：首轮冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、PSS **42.2MB**；补测 `Pixel_9_Pro_XL` 空库冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS **34.4MB**、jank software-gpu `null`；Flutter 同口径对照冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS **89.9MB**（`$ab.sameDeviceAB` 记录双方 runs/指纹/校验和）；默认 `--gate` 实测 exit 2 SKIP、`--allow-jank-skip` 才按冷/热/PSS 判定，不伪报通过；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 

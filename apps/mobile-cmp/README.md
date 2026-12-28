@@ -93,7 +93,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   （需同时解析出日期与时刻）、重复增强（每 N 天/周/月、每周一三五、每月最后一个/第 N 个周 X、每月 N 号）、
   相对日期（`N 天后`/`下月 N 号`/`月末`）；实时解析预览 chips + 一键清除解析；工具栏手动选择锁定字段并优先于文本解析。
 - **交互**：**右滑完成/恢复、左滑删除（确认+可撤销）、手动排序拖拽手柄**、长按操作、批量选择（完成/删除/优先级/改期/移项目/
-  加标签/状态/我的一天/收藏/**复制**）、状态与标签筛选、逾期整组顺延、顶部轻提示撤销；**20 步撤销/重做中心**（轻提示重做、
+  加标签/状态/我的一天/收藏/**复制**）、**四视图（列表/看板/表格/矩阵）统一批量条**、筛选弹层关键词输入、状态与标签筛选、逾期整组顺延、顶部轻提示撤销；统一列表项淡入/位置弹簧动效、完成行闪退、按压高光与 `HapticPolicy` 触感策略；**20 步撤销/重做中心**（轻提示重做、
   列表菜单、命令面板与 `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` / `Ctrl+Y`）；`SwipePhysics` 越界阻尼/阈值速度提交、
   勾选完成脉冲与行内强调闪退、拖拽抬升阴影与触感、日历时间轴时刻浮标；热力图长按擦洗选日；列表视图档/日历翻页
   方向感知揭示（前进自右/后退自左，减弱动态直落）；**命令面板 2.0**（31 条命令含设置子页直达、最近命令跨重启保留）。
@@ -129,7 +129,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
   标签色点/项目名）与 60 条窗口；表格六列（完成/标题含星标+我的一天+进度/项目/标签/截止+铃铛/
   时长）表头 32 行高 56；视图档与看板分组落库；长按统一任务操作菜单；新增 `sunrise` 图标。
 - **矩阵/搜索/空态/快速添加/设置（第十八/十九轮）**：列表新增矩阵视图档（共用四象限板）；
-  搜索页自动聚焦+清除+300ms 防抖+结果三路对齐；**第四十四轮起搜索结果行内勾选完成/恢复、删除（可撤销）与长按动作菜单**；
+  搜索页自动聚焦+清除+300ms 防抖+结果三路对齐；**第四十四轮起搜索结果行内勾选完成/恢复、删除（可撤销）与长按动作菜单**；**第四十五轮起最近搜索跨重启持久化/清洗、7 个快捷筛选 chips 与结果计数汇总**；
   `OrbitEmptyState` 56dp 图标对齐；快速添加
   面板去标题/预览，改输入框+42 工具栏+固定更多+40 发送；设置主页改 Flutter 分组卡行式
   （新增设置版式原语与 lock 图标）；接入 ktlint 1.6.0 基线零新增门禁（`KTLINT_OK`）。
@@ -345,6 +345,7 @@ node scripts/parity-report.mjs         # 生成 docs/对齐报告-CMP-YYYY-MM-DD
 
 | 项 | 证据 |
 | --- | --- |
+| 第四十五轮三线再跃升（2026-12-28） | 运行时 1000× 3.0：`TaskFilterIndex` 结构化/关键词倒排剪枝（结构化未命中 13,441×/76,396×、关键词未命中 5,576×/14,494×）、`StatsAccumulator` 摘要直方图（4,001×/18,422×）、`DerivedIndexes` 定位表与 `SearchIndex` 桶定位提示（100k 单任务勾选 8.5→1.47ms）；记分板扩 19 条 gate（共 124 条）`SCORECARD_OK`、自检 14/14。功能覆盖 2.0：搜索 2.0（`recentSearches` 持久化/清洗/最近列表/7 个快捷筛选 chips/结果计数）、矩阵多选与四视图统一批量条、列表筛选关键词输入。UI 表现力 3.0：`orbitItemMotion` 统一列表项动效 + contentType、`rememberCompletionFlash` 四类行复用、`orbitPressHighlight` 覆盖、`HapticPolicy` 策略接入。新增 `Round45Runtime/Feature/Expression*` 5 个测试类 12 例；全量 `desktopTest --rerun-tasks` **479/479 ×2**（133 suites，0 fail/0 skip，17m32s/15m28s）；Debug APK **20,542,470 B** / Release unsigned **4,148,381 B** / desktop app **136,381,775 B（247 文件）**；10 项门禁 ×2 全绿，`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`，满分验收矩阵 40/40 |
 | 第四十四轮三线跃升（2026-12-27） | 运行时 1000×：搜索二元组倒排剪枝 + 结构变更日期桶增量 + 热路径单槽快路径；`SCORECARD_OK`（20k `searchMissSpeedup` **5,309×** / `filterWarmSpeedup` **5,995×**、100k **21,381×** / **22,554×**；100k 结构变更新建 8.2ms / 软删 37.5ms / 恢复 41.8ms；写放大 ≥1000× 保持）；功能覆盖：批量复制、搜索行内完成/删除/长按菜单、命令面板 31 条 + 最近命令持久化；UI 表现力：方向感知揭示（列表视图档/日历翻页切档）、完成行闪退与勾选弹跳、`MotionDirection`/`CompletionFeedback` 纯函数；新增 Round44 五个测试类 14 例，全量 `desktopTest --rerun-tasks` **467/467 ×2**（128 suites，0 fail/0 skip）；Debug APK **20,606,888 B** / Release unsigned **4,131,997 B** / desktop app **136,312,932 B**；10 项门禁全绿，`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-27.md` |
 | 第四十二轮端到端可发布交付（2026-12-26） | 参考开源交互升级（共享元素来源键+行底色、按压高光 `PressHighlight`、设置项搜索 `SettingsSearch`）；功能复核（Flutter 35 路由 / 35 页面 / 6 弹层 → CMP 0 未登记缺口）；依赖复核 kotlinx-datetime **0.9.0 → 0.9.1**；**`desktopTest` 447/447 ×2**（122 suites，0 fail / 0 skip，7m40s / 7m39s）；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,308.09×**、100k **172,014.18×**、2k 批量 2,881B / 4,298.93× 与 21,554.02×）；模拟器同机同脚本 A/B：CMP 冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS 中位 **34.4MB**；Flutter x86_64 split 经 pub get 解析重建（39,968,863 B）成功启动：冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS **89.9MB**；jank 两端 software-gpu SKIP；Debug APK **20,296,515 B** / Release unsigned **4,131,997 B** / AAB **8,944,155 B** / desktop app **136,263,082 B**；Release `aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 / targetSdk 36；10 项门禁 ×2 全 0，`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-26.md` |
 | 第四十轮可发布终验（2026-12-25） | Miuix 原生导航与转场（`miuix-nav 0.9.5-rc06`：`NavDisplay` + `MiuixDefault`/`expansion` + 预测返回/侧滑返回 + 卡片展开 + 减弱动态直落 + JVM 21）；应用内更新双通道 + `beta-version.mjs` + `mobile-cmp-beta.yml`（滚动 prerelease `cmp-beta`）+ `release-rollback --tag cmp-beta`；**`desktopTest` 423/423**（113 suites，0 fail/0 skip，10m32s）；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k 单编辑 361B / **34,307.98×**、100k **172,014.07×**、2k 批量 2,881B / 4,298.92× 与 21,554.00×）；Debug APK **20,527,225 B** / Release unsigned **4,115,613 B** / AAB **8,893,930 B** / desktop app **136,182,494 B**；Release APK `aapt2` 确认 `cn.wait.orbit.cmp` / 0.1.5 / 11 / targetSdk 36；10 项门禁全 0，`parity-report` **10/10** → `docs/对齐报告-CMP-2026-12-25.md`；边界：MSI 本机 zh-CN WiX 本地化限制（CI en-US 构建）、无 adb 设备、真实签名 beta 需仓库 Secrets |
