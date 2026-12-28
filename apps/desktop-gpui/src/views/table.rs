@@ -88,13 +88,17 @@ impl Column {
     }
 
     /// 默认列宽（项目/标签/开始/截止/时长；标题弹性、操作 28）。
+    ///
+    /// 项目/标签列按真实中文内容（如「【示例】生活」「【示例】紧急」）留足宽度，
+    /// 避免初开表就出现两列半截省略号；日期列保持相对文案可读。
     fn default_width(self) -> f32 {
         match self {
-            Column::Project => 96.,
-            Column::Labels => 104.,
-            Column::Start => 96.,
-            Column::Due => 96.,
-            Column::Duration => 58.,
+            Column::Project => 120.,
+            Column::Labels => 140.,
+            // 「大约 N 小时内 / 大约 N 分钟内」相对文案 + 图标 + 单元格内边距。
+            Column::Start => 120.,
+            Column::Due => 120.,
+            Column::Duration => 52.,
         }
     }
 

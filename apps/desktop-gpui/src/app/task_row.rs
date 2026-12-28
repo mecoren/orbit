@@ -153,7 +153,9 @@ impl OrbitApp {
             has_meta = true;
             meta = meta.child(
                 div()
-                    .flex_shrink_0()
+                    // 溢出时先收缩标签与项目名，避免把右侧提醒/截止等硬信息裁掉。
+                    .flex_shrink_1()
+                    .min_w(px(36.))
                     .flex()
                     .items_center()
                     .max_w(px(96.))
@@ -213,7 +215,8 @@ impl OrbitApp {
             has_meta = true;
             meta = meta.child(
                 div()
-                    .flex_shrink_0()
+                    .flex_shrink_1()
+                    .min_w(px(48.))
                     .flex()
                     .items_center()
                     .gap(px(3.))
@@ -694,13 +697,19 @@ impl OrbitApp {
                         .child("—"),
                 );
             } else {
+                // 164px 列宽内按标签枚数分配：1 枚吃满、2 枚均分、3 枚以上给「+N」让位。
+                let chip_max = match all_labels.len() {
+                    0 | 1 => 156.,
+                    2 => 78.,
+                    _ => 56.,
+                };
                 for (label_title, label_color) in all_labels.iter().take(2) {
                     tags = tags.child(
                         div()
                             .flex()
                             .items_center()
                             .min_w_0()
-                            .max_w(px(64.))
+                            .max_w(px(chip_max))
                             .flex_shrink_0()
                             .h(px(20.))
                             .px(px(6.))
@@ -871,7 +880,11 @@ impl OrbitApp {
             )))
             // 键盘可达：Tab 聚焦行，Enter/Space 打开详情，x 多选，Esc 退出多选。
             .tab_index(0)
-            .focus_visible(move |style| style.bg(p.accent_soft()))
+            .focus_visible(move |style| {
+                style
+                    .bg(p.accent_soft())
+                    .shadow(motion::focus_ring(p.accent))
+            })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "enter" | "space" => {
