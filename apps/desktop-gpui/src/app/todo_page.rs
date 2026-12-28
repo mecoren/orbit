@@ -199,12 +199,14 @@ impl OrbitApp {
                 .with_easing(motion::spring_ease()),
                 move |panel, delta| {
                     let progress = motion::spring_progress(delta);
+                    // 只做方向轻横移与轻微落位，不把整卡压到 25% 不透明度（旧版整页闪动根因）。
                     panel
-                        .opacity(0.25 + 0.75 * progress)
-                        .left(px(direction.sign()
-                            * motion::VIEW_SLIDE_PX
-                            * (1. - progress)))
-                        .top(px((1. - progress) * 4.))
+                        .left(px(motion::slide_only_offset(
+                            direction.sign(),
+                            progress,
+                            motion::VIEW_SLIDE_PX,
+                        )))
+                        .top(px((1. - progress.clamp(0., 1.)) * 4.))
                 },
             )
             .into_any_element()

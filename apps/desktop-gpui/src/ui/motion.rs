@@ -425,6 +425,17 @@ pub fn spring_slide_offset(progress: f32, distance: f32, direction: MotionDirect
     px(direction.sign() * distance * (1. - p))
 }
 
+/// 纯横移偏移（不改变不透明度）：`dir == 0` 视为即时切换，恒为 0。
+///
+/// 日历翻页与视图切换曾对整页从 25% 不透明度淡入，滚轮连续翻页/切档时整页发白闪动；
+/// 这里统一成「无方向即时落位、有方向只做轻横移」，进度过冲也钳到 0 避免回弹抖动。
+pub fn slide_only_offset(dir: f32, progress: f32, distance: f32) -> f32 {
+    if dir == 0. {
+        return 0.;
+    }
+    dir.signum() * distance * (1. - progress.clamp(0., 1.))
+}
+
 /// 完成打勾的弹跳缩放：1→约 1.13→1（端点精确 1）。
 pub fn pop_scale(progress: f32) -> f32 {
     let p = progress.clamp(0., 1.);

@@ -5238,6 +5238,27 @@ fn spring_direction_and_pop_motion_primitives() {
 }
 
 #[test]
+fn calendar_and_view_switches_are_slide_only_without_page_flash() {
+    use orbit_gpui::ui::motion::{VIEW_SLIDE_PX, slide_only_offset};
+    // 无方向（滚轮翻页 / 切子模式 / 回到今天）= 即时，任何进度都不得产生横移
+    for progress in [0., 0.25, 0.5, 0.75, 1.] {
+        assert_eq!(slide_only_offset(0., progress, VIEW_SLIDE_PX), 0.);
+    }
+    // 有方向（上一页/下一页）只做轻横移：起点 ±12，终态精确 0
+    assert_eq!(slide_only_offset(1., 0., VIEW_SLIDE_PX), VIEW_SLIDE_PX);
+    assert_eq!(slide_only_offset(-1., 0., VIEW_SLIDE_PX), -VIEW_SLIDE_PX);
+    assert_eq!(slide_only_offset(1., 1., VIEW_SLIDE_PX), 0.);
+    assert_eq!(slide_only_offset(-1., 1., VIEW_SLIDE_PX), 0.);
+    // 弹簧过冲（进度 > 1）也钳到终态 0，避免回弹抖动
+    assert_eq!(slide_only_offset(1., 1.2, VIEW_SLIDE_PX), 0.);
+    // 中途单调收敛
+    let mid = slide_only_offset(1., 0.5, VIEW_SLIDE_PX);
+    assert!(mid > 0. && mid < VIEW_SLIDE_PX);
+    // 非单位方向只取符号，避免位移被放大
+    assert_eq!(slide_only_offset(3., 0., VIEW_SLIDE_PX), VIEW_SLIDE_PX);
+}
+
+#[test]
 fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     use orbit_gpui::views::command_palette::{
         Command, RecentTask, filter_commands, filter_recent_tasks_scored, fuzzy_match,

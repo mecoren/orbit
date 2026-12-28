@@ -78,7 +78,8 @@ impl OrbitApp {
         target: CalendarWheelTarget,
         cx: &mut Context<Self>,
     ) {
-        self.calendar_reveal_dir = if steps >= 0 { 1. } else { -1. };
+        // 滚轮连续翻页必须即时落位，否则每步重播转场会让整页抖动/闪动。
+        self.calendar_reveal_dir = 0.;
         match target {
             CalendarWheelTarget::Month => {
                 self.calendar_month = shift_month(self.calendar_month, steps);
@@ -111,7 +112,48 @@ impl OrbitApp {
                 || stats.today_planned_minutes.max(0) > 0
                 || self.capacity_minutes.is_some()
         };
-        let container = div()
+        // 工具栏与今日条保持静止，不参与切换动画；只有内容卡片可能做无淡入的方向轻横移。
+        // dir == 0 表示即时切换（滚轮翻页 / 子模式切换 / 回到今天），不再整页淡入闪现。
+        let dir = self.calendar_reveal_dir;
+        let body: AnyElement = if dir == 0. || crate::theme::reduced_motion() {
+            card
+        } else {
+            let (mode, anchor) = match self.calendar_sub_mode {
+                CalendarSubMode::Month => ("month", self.calendar_month),
+                CalendarSubMode::Week => ("week", self.calendar_day.unwrap_or(self.calendar_month)),
+                CalendarSubMode::Timeline => {
+                    ("timeline", self.calendar_day.unwrap_or(self.calendar_month))
+                }
+                CalendarSubMode::Year => ("year", self.calendar_month),
+                CalendarSubMode::Agenda => ("agenda", self.calendar_month),
+            };
+            let reveal_key = format!("cal-reveal-{mode}-{anchor}");
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(card)
+                .with_animation(
+                    ElementId::Name(reveal_key.into()),
+                    Animation::new(motion::duration(std::time::Duration::from_millis(
+                        motion::CALENDAR_PERIOD_MS,
+                    )))
+                    .with_easing(motion::spring_ease()),
+                    move |element, delta| {
+                        let progress = motion::spring_progress(delta);
+                        element.left(px(motion::slide_only_offset(
+                            dir,
+                            progress,
+                            motion::VIEW_SLIDE_PX,
+                        )))
+                    },
+                )
+                .into_any_element()
+        };
+        div()
             .flex()
             .flex_col()
             .flex_1()
@@ -122,48 +164,7 @@ impl OrbitApp {
             .when(has_today_strip, |column| {
                 column.child(self.today_strip(&p, cx))
             })
-            .child(card);
-        if crate::theme::reduced_motion() {
-            return container.into_any_element();
-        }
-        let (mode, anchor) = match self.calendar_sub_mode {
-            CalendarSubMode::Month => ("month", self.calendar_month),
-            CalendarSubMode::Week => ("week", self.calendar_day.unwrap_or(self.calendar_month)),
-            CalendarSubMode::Timeline => {
-                ("timeline", self.calendar_day.unwrap_or(self.calendar_month))
-            }
-            CalendarSubMode::Year => ("year", self.calendar_month),
-            CalendarSubMode::Agenda => ("agenda", self.calendar_month),
-        };
-        let dir = self.calendar_reveal_dir;
-        let duration_ms = if dir == 0. {
-            motion::REVEAL_TOTAL_MS
-        } else {
-            motion::CALENDAR_PERIOD_MS
-        };
-        let reveal_key = format!("cal-reveal-{mode}-{anchor}");
-        container
-            .with_animation(
-                ElementId::Name(reveal_key.into()),
-                Animation::new(motion::duration(std::time::Duration::from_millis(
-                    duration_ms,
-                )))
-                .with_easing(motion::spring_ease()),
-                move |element, delta| {
-                    if dir == 0. {
-                        let local = motion::reveal_progress_or(delta, 0, false);
-                        element
-                            .opacity(motion::reveal_opacity(local))
-                            .top(px(motion::reveal_offset(local)))
-                    } else {
-                        let progress = motion::spring_progress(delta);
-                        element
-                            .relative()
-                            .opacity(0.25 + 0.75 * progress)
-                            .left(px(dir * motion::VIEW_SLIDE_PX * (1. - progress)))
-                    }
-                },
-            )
+            .child(body)
             .into_any_element()
     }
     /// 日历外层工具栏（Tauri `calendar-view.tsx` 工具栏 1:1）：大标题 +
@@ -209,9 +210,6 @@ impl OrbitApp {
             CalendarSubMode::Year => format!("{}年", month_dt.year()),
         };
         let mut controls = div().flex().items_center().gap(px(8.)).flex_shrink_0();
-        if self.calendar_sub_mode != CalendarSubMode::Timeline {
-            controls = controls.child(self.calendar_date_field_toggle(&p, cx));
-        }
         controls = controls.child(self.calendar_mode_bar(&p, cx));
         if matches!(
             self.calendar_sub_mode,
@@ -322,40 +320,86 @@ impl OrbitApp {
         })
         .detach();
     }
-    /// 日历密度切换条（月/周/时间/年/议程；Tauri 图标 + 文字分组，32 高）。
+    /// 日历工具栏分段控件：日期口径（开始/截止）+ 视图密度（月/周/时间/年/议程，
+    /// 时间轴档内嵌跨度档）合并到同一条内嵌胶囊轨道。
+    ///
+    /// 选中块是内缩 2px 的圆角胶囊，不依赖外层 `overflow_hidden` 裁剪子背景，
+    /// 任何选中位置都不会在轨道圆角处露出方形蓝角（旧版双分组「犄角」的根因）。
     pub(super) fn calendar_mode_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let track_bg = if p.dark {
+            p.background
+        } else {
+            p.on_card(p.ink.opacity(0.06))
+        };
+        let pill_radius = crate::theme::radius_segment_pill();
         let mut bar = div()
             .flex()
             .items_center()
             .h(px(32.))
-            .rounded(px(crate::theme::radius_control()))
-            .border_1()
-            .border_color(p.stroke)
-            .overflow_hidden();
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded(px(crate::theme::radius_segment_track()))
+            .bg(track_bg);
+        let divider = |bar: Div| -> Div {
+            bar.child(
+                div()
+                    .mx(px(2.))
+                    .h(px(14.))
+                    .w(px(1.))
+                    .flex_shrink_0()
+                    .bg(p.stroke),
+            )
+        };
+
+        // 时间轴档按块起点排程，不显示「开始/截止」口径切换。
+        if self.calendar_sub_mode != CalendarSubMode::Timeline {
+            for field in [CalendarDateField::Start, CalendarDateField::Due] {
+                let active = field == self.calendar_date_field;
+                bar = bar.child(
+                    div()
+                        .id(SharedString::from(format!("cal-field-{}", field.key())))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(28.))
+                        .px(px(10.))
+                        .rounded(px(pill_radius))
+                        .cursor_pointer()
+                        .text_size(crate::theme::font(12.))
+                        .text_color(if active { p.on_accent } else { p.muted })
+                        .when(active, |el| el.bg(p.accent))
+                        .when(!active, |el| {
+                            el.hover(move |style| style.bg(p.hover).text_color(p.ink))
+                        })
+                        .child(field.short_label())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.set_calendar_date_field(field, cx);
+                        })),
+                );
+            }
+            bar = divider(bar);
+        }
+
         for mode in CalendarSubMode::ALL {
-            // Tauri 把时间轴跨度档嵌在「时间」与「年」之间（同一分段条内）。
+            // Tauri 把时间轴跨度档嵌在「时间」与「年」之间（同一分段轨道内）。
             if mode == CalendarSubMode::Year && self.calendar_sub_mode == CalendarSubMode::Timeline
             {
-                let mut spans = div()
-                    .flex()
-                    .items_center()
-                    .h_full()
-                    .border_l_1()
-                    .border_color(p.stroke);
+                bar = divider(bar);
                 for (span, label) in [(1i64, "日"), (3, "三日"), (7, "周"), (14, "两周")] {
                     let active = self.calendar_span == span;
-                    spans = spans.child(
+                    bar = bar.child(
                         div()
                             .id(SharedString::from(format!("cal-span-{span}")))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .h_full()
+                            .h(px(28.))
                             .px(px(8.))
+                            .rounded(px(pill_radius))
                             .cursor_pointer()
                             .text_size(crate::theme::font(12.))
                             .text_color(if active { p.on_accent } else { p.muted })
-                            .bg(if active { p.accent } else { p.card() })
+                            .when(active, |el| el.bg(p.accent))
                             .when(!active, |el| {
                                 el.hover(move |style| style.bg(p.hover).text_color(p.ink))
                             })
@@ -368,7 +412,7 @@ impl OrbitApp {
                             })),
                     );
                 }
-                bar = bar.child(spans);
+                bar = divider(bar);
             }
             let active = mode == self.calendar_sub_mode;
             let icon = match mode {
@@ -385,12 +429,13 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .gap(px(6.))
-                    .h_full()
+                    .h(px(28.))
                     .px(px(10.))
+                    .rounded(px(pill_radius))
                     .cursor_pointer()
                     .text_size(crate::theme::font(12.))
                     .text_color(if active { p.on_accent } else { p.muted })
-                    .bg(if active { p.accent } else { p.card() })
+                    .when(active, |el| el.bg(p.accent))
                     .when(!active, |el| {
                         el.hover(move |style| style.bg(p.hover).text_color(p.ink))
                     })
@@ -398,6 +443,8 @@ impl OrbitApp {
                     .child(mode.label())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.calendar_sub_mode = mode;
+                        // 切档即时落位：不继承上一次翻页方向，避免重播横移/淡入。
+                        this.calendar_reveal_dir = 0.;
                         this.calendar_panel_scrolled_day.set(None);
                         if mode == CalendarSubMode::Agenda {
                             this.agenda_scrolled_month.set(None);
@@ -410,45 +457,6 @@ impl OrbitApp {
             );
         }
         div().flex().items_center().child(bar).into_any_element()
-    }
-    /// 日历「按开始 / 按截止」二档切换（Tauri `CalendarDateFieldToggle` 1:1）。
-    pub(super) fn calendar_date_field_toggle(
-        &self,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut toggle = div()
-            .flex()
-            .items_center()
-            .h(px(32.))
-            .rounded(px(crate::theme::radius_control()))
-            .border_1()
-            .border_color(p.stroke)
-            .overflow_hidden();
-        for field in [CalendarDateField::Start, CalendarDateField::Due] {
-            let active = field == self.calendar_date_field;
-            toggle = toggle.child(
-                div()
-                    .id(SharedString::from(format!("cal-field-{}", field.key())))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h_full()
-                    .px(px(10.))
-                    .cursor_pointer()
-                    .text_size(crate::theme::font(12.))
-                    .text_color(if active { p.on_accent } else { p.muted })
-                    .bg(if active { p.accent } else { p.card() })
-                    .when(!active, |el| {
-                        el.hover(move |style| style.bg(p.hover).text_color(p.ink))
-                    })
-                    .child(field.short_label())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_calendar_date_field(field, cx);
-                    })),
-            );
-        }
-        toggle.into_any_element()
     }
     /// 月/周/年头部的导航动作组（Tauri MonthCalendar headerActions）：
     /// 上一页/下一页 + 回到今天（LocateFixed）+ 更新节假日（RefreshCw），32px 图标钮。
@@ -767,6 +775,7 @@ impl OrbitApp {
                     .hover(move |style| style.bg(p.hover))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.calendar_sub_mode = CalendarSubMode::Year;
+                        this.calendar_reveal_dir = 0.;
                         cx.notify();
                     }))
                     .child(
@@ -2072,6 +2081,7 @@ impl OrbitApp {
                     .hover(move |style| style.bg(p.hover))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.calendar_sub_mode = CalendarSubMode::Month;
+                        this.calendar_reveal_dir = 0.;
                         cx.notify();
                     }))
                     .child(
@@ -2612,6 +2622,7 @@ impl OrbitApp {
             .aria_label(row_label)
             .tab_index(0)
             .relative()
+            .w_full()
             .h(px(CALENDAR_TASK_ROW_HEIGHT))
             .px(px(12.))
             .border_b_1()
@@ -2773,6 +2784,7 @@ impl OrbitApp {
                 date_utils::weekday_cn(day)
             );
             let mut row = div()
+                .w_full()
                 .h(px(CALENDAR_DAY_HEADER_HEIGHT))
                 .px(px(10.))
                 .flex()
@@ -2827,6 +2839,7 @@ impl OrbitApp {
             .flex()
             .items_center()
             .gap(px(8.))
+            .w_full()
             .h(px(CALENDAR_DAY_HEADER_HEIGHT))
             .px(px(12.))
             .when(selected, |row| row.bg(p.accent.opacity(0.06)));
@@ -3176,6 +3189,7 @@ impl OrbitApp {
                     .flex()
                     .items_center()
                     .gap(px(6.))
+                    .w_full()
                     .h(px(CALENDAR_MONTH_HEADER_HEIGHT))
                     .px(px(12.))
                     .child(

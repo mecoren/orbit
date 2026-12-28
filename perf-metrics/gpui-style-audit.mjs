@@ -318,13 +318,38 @@ ok(
     /motion::spring_ease\(\)/.test(read("app/todo_page.rs")),
 );
 ok(
-  "日历期间方向转场（前后期间左右滑入 + 初始/今天淡入）",
+  "日历期间方向转场（仅前后期间方向轻横移；滚轮/切档/今天即时落位）",
   /calendar_reveal_dir/.test(app) &&
     /calendar_reveal_dir = -1\./.test(read("app/calendar_view.rs")) &&
     /calendar_reveal_dir = 1\./.test(read("app/calendar_view.rs")) &&
     /CALENDAR_PERIOD_MS/.test(read("app/calendar_view.rs")) &&
     /motion::spring_ease\(\)/.test(read("app/calendar_view.rs")),
 );
+{
+  const calendarView = read("app/calendar_view.rs");
+  const todoPage = read("app/todo_page.rs");
+  ok(
+    "日历/视图切换无整页淡入闪动（仅无淡入轻横移或即时落位）",
+    !/0\.25 \+ 0\.75/.test(calendarView) &&
+      !/0\.25 \+ 0\.75/.test(todoPage) &&
+      /slide_only_offset/.test(calendarView) &&
+      /slide_only_offset/.test(todoPage),
+  );
+  ok(
+    "日历右栏/议程虚拟行与日头铺满面板宽度（w_full）",
+    /\.id\(\(id_prefix, id as usize\)\)[\s\S]{0,260}\.w_full\(\)/.test(calendarView) &&
+      /\.id\(\("cal-panel-day", day as usize\)\)[\s\S]{0,260}\.w_full\(\)/.test(calendarView) &&
+      /w_full\(\)[\s\S]{0,160}h\(px\(CALENDAR_DAY_HEADER_HEIGHT\)\)/.test(calendarView) &&
+      /CalendarPanelRow::Month[\s\S]{0,650}\.w_full\(\)/.test(calendarView),
+  );
+  ok(
+    "日历工具栏分段控件为内嵌胶囊轨道（无圆角裁剪犄角）",
+    /fn calendar_mode_bar[\s\S]{0,3600}radius_segment_track\(\)/.test(calendarView) &&
+      /fn calendar_mode_bar[\s\S]{0,3600}radius_segment_pill\(\)/.test(calendarView) &&
+      !/fn calendar_mode_bar[\s\S]{0,3600}overflow_hidden\(\)/.test(calendarView) &&
+      !/fn calendar_date_field_toggle/.test(calendarView),
+  );
+}
 ok(
   "弹层/搜索/批量条弹簧入场",
   /motion::SPRING_MS/.test(read("views/command_palette.rs")) &&

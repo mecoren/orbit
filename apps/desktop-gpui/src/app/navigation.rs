@@ -686,6 +686,8 @@ impl OrbitApp {
                 .unwrap_or(0);
             self.view_switch_dir = motion::MotionDirection::from_ranks(from, to);
             self.view_switch_seq = self.view_switch_seq.wrapping_add(1);
+            // 切主视图后不继承日历上一次翻页方向，避免切回日历时重播横移。
+            self.calendar_reveal_dir = 0.;
         }
         self.prefs.view_mode = mode;
         self.prefs.save();
