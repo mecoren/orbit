@@ -5874,23 +5874,27 @@ fn split_preview_advance_clamps_width_and_anchors_guide_line() {
     assert_eq!(widened.line_x, 900. - gap - widened.width);
 }
 
-/// 悬浮快速添加展开判定：悬浮/有输入/聚焦/弹层任一为真即展开，全假才回收。
+/// 悬浮快速添加展开判定：悬浮/有输入/已选日期提醒等工具/聚焦/弹层任一为真即展开，全假才回收。
 #[test]
 fn quick_add_floating_expands_when_any_trigger_active() {
     assert!(!state::quick_add_floating_expanded(
-        false, false, false, false
+        false, false, false, false, false
     ));
     assert!(state::quick_add_floating_expanded(
-        true, false, false, false
+        true, false, false, false, false
     ));
     assert!(state::quick_add_floating_expanded(
-        false, true, false, false
+        false, true, false, false, false
+    ));
+    // 已选截止/提醒/优先级/项目（无文字输入）也算有内容，不得回收。
+    assert!(state::quick_add_floating_expanded(
+        false, false, true, false, false
     ));
     assert!(state::quick_add_floating_expanded(
-        false, false, true, false
+        false, false, false, true, false
     ));
     assert!(state::quick_add_floating_expanded(
-        false, false, false, true
+        false, false, false, false, true
     ));
 }
 

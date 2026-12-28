@@ -18,7 +18,6 @@ use tokio::runtime::Runtime;
 use crate::logic::{self, ListQuery, ListRow, TaskRef};
 use crate::service::{self, BootOutcome, Msg, Snapshot};
 use crate::theme::{self, Palette};
-use crate::ui::tokens::ROW_HEIGHT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -65,6 +64,61 @@ impl ThemeMode {
             ThemeMode::System => "system",
             ThemeMode::Light => "light",
             ThemeMode::Dark => "dark",
+        }
+    }
+}
+
+/// 应用内「减少动效」三态偏好（跟随系统 / 始终开启 / 始终关闭；R58）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ReduceMotionPref {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+pub const REDUCE_MOTION_LABELS: [&str; 3] = ["跟随系统", "开启", "关闭"];
+
+impl ReduceMotionPref {
+    pub const ALL: [ReduceMotionPref; 3] = [
+        ReduceMotionPref::System,
+        ReduceMotionPref::On,
+        ReduceMotionPref::Off,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        REDUCE_MOTION_LABELS[self.index()]
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::System => 0,
+            Self::On => 1,
+            Self::Off => 2,
+        }
+    }
+
+    pub fn from_key(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("on") => Self::On,
+            Some("off") => Self::Off,
+            _ => Self::System,
+        }
+    }
+
+    pub fn resolve(self, system_reduced: bool) -> bool {
+        match self {
+            Self::System => system_reduced,
+            Self::On => true,
+            Self::Off => false,
         }
     }
 }
@@ -803,6 +857,34 @@ type StatsProjectCache = (u64, std::rc::Rc<std::collections::HashMap<i64, (i64, 
 /// 关联搜索索引条目：(任务 id, 小写标题, 原标题)。
 type RelationEntry = (i64, std::sync::Arc<str>, std::sync::Arc<str>);
 
+/// 快速添加 chips 缓存键：输入/工具选项/视图默认/取消代次/快照代次/今日口径任一变化即失效。
+#[derive(Clone, PartialEq, Eq)]
+struct QaChipsKey {
+    text: String,
+    quick: QuickView,
+    due: Option<i64>,
+    reminder: Option<i64>,
+    priority: Option<i32>,
+    project: Option<i64>,
+    project_cleared: bool,
+    default_project: Option<i64>,
+    dismissed_gen: u64,
+    snapshot_gen: u64,
+    today: i64,
+}
+
+type QaChipsCache = std::cell::RefCell<Option<(QaChipsKey, std::rc::Rc<Vec<(String, String)>>)>>;
+type LabelTaskIndexCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, Vec<usize>>>)>>;
+
+/// Logbook 完成摘要（活跃天数 / 最近完成时刻 / 当前可见数 / 快照完成总数）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogbookSummary {
+    pub active_days: usize,
+    pub recent_done_at: Option<i64>,
+    pub visible: usize,
+    pub total_done: i64,
+}
+
 pub struct State {
     pub theme_mode: ThemeMode,
     /// 主题预设 id（R50：default + Tauri 5 套；与 custom_theme_id 互斥）。
@@ -825,8 +907,18 @@ pub struct State {
     pub font_family: String,
     /// 外观页字体族输入框（回车/「应用」提交，避免逐键写盘）。
     pub font_family_input: TextEdit,
+    /// 界面密度档（紧凑/标准/宽松；R58 落盘 `rune_settings.json#density`）。
+    pub density: theme::Density,
+    /// 应用内减少动效三态覆盖（R58 落盘 `rune_settings.json#reduce_motion`）。
+    pub reduce_motion_pref: ReduceMotionPref,
     pub page: Page,
     pub quick: QuickView,
+    /// Logbook 时间范围档：0 全部 / 1 近 7 天 / 2 近 30 天 / 3 近 90 天。
+    pub logbook_range: u8,
+    /// Logbook 项目筛选（None = 全部项目）。
+    pub logbook_project: Option<i64>,
+    /// Logbook 摘要缓存（按 rows_gen 失效）。
+    pub logbook_summary_cache: std::cell::RefCell<(u64, LogbookSummary)>,
     pub view_mode: ViewMode,
     pub sidebar_collapsed: bool,
     /// 手动覆盖的侧栏折叠态（None = 未干预，按窄窗断点自动；R47）。
@@ -945,6 +1037,8 @@ pub struct State {
     pub qa_dismissed: HashSet<String>,
     /// 快速添加解析/候选缓存失效代次：取消 chip / 清空输入时递增。
     pub qa_dismissed_gen: u64,
+    /// 快速添加 chips 单条缓存（同输入/选项中框零重复 NLP 解析与项目/标签扫描）。
+    qa_chips_cache: QaChipsCache,
     /// 底部悬浮快速添加是否处于指针悬停（仅 hover 触发，离开待办页清零）。
     pub quick_add_hovered: bool,
     /// 快速添加输入框是否聚焦（TextInput `on_focus_change` 同步；提交/Esc 主动失焦）。
@@ -1326,6 +1420,9 @@ pub struct State {
     base_gen: u64,
     /// 上次建基线行时的快照指纹：测试/外部直接替换 `snapshot` 时也能失效缓存。
     base_key: (usize, i64, i64, i64),
+    /// 标签反查索引：`(snapshot_gen, label_id → 升序 base_refs 下标)`；
+    /// 列表标签筛选只克隆候选行，避免全表 `task_label_index` 查找。
+    pub label_task_index_cache: LabelTaskIndexCache,
     /// 基线行的「今日」口径（跨日强制重建 due_text）。
     base_today: i64,
     pub task_refs: std::rc::Rc<Vec<TaskRef>>,
@@ -1387,6 +1484,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (kits, menu_kits) = theme::build_kit_set(theme::DEFAULT_THEME_PRESET_ID, None);
+        theme::set_density(theme::Density::Standard);
         Self {
             theme_mode: ThemeMode::System,
             theme_preset: theme::DEFAULT_THEME_PRESET_ID.to_string(),
@@ -1403,8 +1501,13 @@ impl Default for State {
             font_weight_level: 1,
             font_family: String::new(),
             font_family_input: TextEdit::new(""),
+            density: theme::Density::Standard,
+            reduce_motion_pref: ReduceMotionPref::System,
             page: Page::Todo,
             quick: QuickView::Today,
+            logbook_range: 0,
+            logbook_project: None,
+            logbook_summary_cache: std::cell::RefCell::new((u64::MAX, LogbookSummary::default())),
             view_mode: ViewMode::List,
             sidebar_collapsed: false,
             sidebar_manual_collapsed: None,
@@ -1502,6 +1605,7 @@ impl Default for State {
             qa_project_cleared: false,
             qa_dismissed: HashSet::new(),
             qa_dismissed_gen: 0,
+            qa_chips_cache: std::cell::RefCell::new(None),
             quick_add_hovered: false,
             quick_add_focused: false,
             password: TextEdit::new(""),
@@ -1759,6 +1863,7 @@ impl Default for State {
             base_refs: std::rc::Rc::new(Vec::new()),
             base_gen: u64::MAX,
             base_key: (0, 0, 0, 0),
+            label_task_index_cache: std::cell::RefCell::new(None),
             base_today: 0,
             task_refs: std::rc::Rc::new(Vec::new()),
             relation_index: std::cell::RefCell::new(None),
@@ -1813,6 +1918,17 @@ impl State {
         } else {
             self.sidebar_width
         }
+    }
+
+    /// 窄窗详情覆盖：可用内容宽减去详情栏后不足 600pt 时，详情改为右侧覆盖卡，
+    /// 不再挤压列表触发横向滚动（宽窗仍并排）。
+    pub fn detail_overlay_active(&self) -> bool {
+        self.detail_open
+            && (self.viewport_w
+                - self.sidebar_effective_width()
+                - 2.0 * crate::ui::tokens::SPACE_LG
+                - (self.detail_width + crate::ui::tokens::SPACE_TEN))
+                < 600.0
     }
 
     /// 当前生效的自定义主题（None = 预设亮/暗）。
@@ -2049,6 +2165,135 @@ impl State {
         self.quick.label().to_string()
     }
 
+    /// 标签反查索引表（按 snapshot_gen 缓存单份 Rc：同快照反复筛选共享）。
+    fn label_task_index_map(&self, snapshot: &Snapshot) -> std::rc::Rc<HashMap<i64, Vec<usize>>> {
+        {
+            let cache = self.label_task_index_cache.borrow();
+            if let Some((generation, map)) = &*cache
+                && *generation == self.snapshot_gen
+            {
+                return map.clone();
+            }
+        }
+        let task_ids: Vec<i64> = snapshot.tasks.iter().map(|task| task.id).collect();
+        let map = std::rc::Rc::new(logic::build_label_task_index(
+            &task_ids,
+            &snapshot.task_label_index,
+        ));
+        *self.label_task_index_cache.borrow_mut() = Some((self.snapshot_gen, map.clone()));
+        map
+    }
+
+    /// 当前标签反查索引缓存代次（None = 未建；测试/性能探针观测用）。
+    pub fn label_cache_generation(&self) -> Option<u64> {
+        let cache = self.label_task_index_cache.borrow();
+        (*cache).as_ref().map(|(generation, _)| *generation)
+    }
+
+    /// Logbook 摘要（活跃完成天数 / 最近完成时刻 / 当前可见条数 / 快照完成总数）。
+    /// 按 rows_gen 缓存：逐帧渲染只读缓存，50k 已完成库不重复扫行表。
+    pub fn logbook_summary(&self) -> LogbookSummary {
+        {
+            let cache = self.logbook_summary_cache.borrow();
+            if cache.0 == self.rows_gen {
+                return cache.1.clone();
+            }
+        }
+        let mut days = HashSet::new();
+        let mut recent: Option<i64> = None;
+        let mut visible = 0usize;
+        for row in &self.rows {
+            if let ListRow::Task(index) = row
+                && let Some(task) = self.task_refs.get(*index)
+            {
+                visible += 1;
+                if let Some(done_at) = task.done_at {
+                    days.insert(logic::day_start(done_at));
+                    recent = Some(recent.map_or(done_at, |current| current.max(done_at)));
+                }
+            }
+        }
+        let summary = LogbookSummary {
+            active_days: days.len(),
+            recent_done_at: recent,
+            visible,
+            total_done: self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.done)
+                .unwrap_or(0),
+        };
+        *self.logbook_summary_cache.borrow_mut() = (self.rows_gen, summary.clone());
+        summary
+    }
+
+    pub fn set_logbook_range(&mut self, range: u8) {
+        let range = range.min(3);
+        if self.logbook_range == range {
+            return;
+        }
+        self.logbook_range = range;
+        if self.quick == QuickView::Done {
+            self.rebuild_rows();
+        }
+    }
+
+    pub fn set_logbook_project(&mut self, project: Option<i64>) {
+        if self.logbook_project == project {
+            return;
+        }
+        self.logbook_project = project;
+        if self.quick == QuickView::Done {
+            self.rebuild_rows();
+        }
+    }
+
+    pub fn reset_logbook_filters(&mut self) {
+        if self.logbook_range == 0 && self.logbook_project.is_none() {
+            return;
+        }
+        self.logbook_range = 0;
+        self.logbook_project = None;
+        if self.quick == QuickView::Done {
+            self.rebuild_rows();
+        }
+    }
+
+    /// Logbook 项目筛选菜单（全部项目 + 快照活跃项目）。
+    pub fn open_logbook_project_menu(&mut self, tx: &mut rune::Tx) {
+        let mut menu = rune::PopupMenu::new().item(
+            rune::PopupItem::new("logbook-project:all", "全部项目")
+                .checked(self.logbook_project.is_none()),
+        );
+        if let Some(snapshot) = &self.snapshot {
+            for project in &snapshot.projects {
+                menu = menu.item(
+                    rune::PopupItem::new(
+                        format!("logbook-project:{}", project.id),
+                        project.title.clone(),
+                    )
+                    .checked(self.logbook_project == Some(project.id)),
+                );
+            }
+        }
+        tx.popup_menu(
+            menu,
+            "logbook-project",
+            |s: &mut State, picked, _| match picked {
+                Some("logbook-project:all") => s.set_logbook_project(None),
+                Some(id) => {
+                    if let Some(project) = id
+                        .strip_prefix("logbook-project:")
+                        .and_then(|raw| raw.parse::<i64>().ok())
+                    {
+                        s.set_logbook_project(Some(project));
+                    }
+                }
+                None => {}
+            },
+        );
+    }
+
     pub fn rebuild_rows(&mut self) {
         let Some(snapshot) = &self.snapshot else {
             self.task_refs = std::rc::Rc::new(Vec::new());
@@ -2084,13 +2329,30 @@ impl State {
             self.base_refs = std::rc::Rc::new(logic::build_task_refs(&snapshot.tasks, today, now));
             self.base_gen = self.snapshot_gen;
         }
+        let logbook_filtered = self.quick == QuickView::Done
+            && (self.logbook_range != 0 || self.logbook_project.is_some());
         let narrowed = self.active_filter.is_some()
             || self.project_scope.is_some()
             || self.status_filter != 0
             || self.priority_filter.is_some()
-            || self.label_filter.is_some();
+            || self.label_filter.is_some()
+            || logbook_filtered;
         if narrowed {
-            let mut refs = self.base_refs.as_ref().clone();
+            // 标签筛选走反查索引候选裁剪（O(K) 行拷贝 + 其余过滤 retain），
+            // 不再整表克隆后逐行查 `task_label_index`；候选保持原快照顺序。
+            let label_index = self
+                .label_filter
+                .map(|label| (label, self.label_task_index_map(snapshot)));
+            let mut refs = if let Some((label, map)) = &label_index {
+                let candidates = map.get(label).map(Vec::as_slice).unwrap_or(&[]);
+                let base = &self.base_refs;
+                candidates
+                    .iter()
+                    .filter_map(|index| base.get(*index).cloned())
+                    .collect::<Vec<TaskRef>>()
+            } else {
+                self.base_refs.as_ref().clone()
+            };
             // 保存筛选器在壳层内存应用（与 GPUI `matches_saved_filter` 同口径）：
             // 行索引仍落在 `task_refs` 自身，侧栏/状态栏计数不受影响。
             if let Some((_, _, conditions)) = &self.active_filter {
@@ -2124,13 +2386,14 @@ impl State {
             if let Some(priority) = self.priority_filter {
                 refs.retain(|task| task.priority == priority);
             }
-            if let Some(label) = self.label_filter {
-                refs.retain(|task| {
-                    snapshot
-                        .task_label_index
-                        .get(&task.id)
-                        .is_some_and(|labels| labels.contains(&label))
-                });
+            // Logbook 2.0：完成时间范围 + 项目筛选（仅作用于已完成视图）。
+            if logbook_filtered {
+                if let Some(cutoff) = logbook_range_cutoff(today, self.logbook_range) {
+                    refs.retain(|task| task.done_at.is_some_and(|done_at| done_at >= cutoff));
+                }
+                if let Some(project) = self.logbook_project {
+                    refs.retain(|task| task.project == Some(project));
+                }
             }
             // 预过滤后重建行索引域：`ListRow::Task` 指向 `task_refs` 位置，而 `TaskRef.idx`
             // 仍保留快照下标（表格/看板取整行数据）。此前两者混用，保存筛选器/项目作用域
@@ -2398,7 +2661,8 @@ impl State {
         self.cursor = Some(id);
         self.selected = Some(id);
         // 行高固定 30：位置表随 rebuild_rows 一次算好，O(1) 取行序。
-        let y = self.row_positions.get(next).copied().unwrap_or(next) as f32 * ROW_HEIGHT;
+        let y =
+            self.row_positions.get(next).copied().unwrap_or(next) as f32 * theme::list_row_height();
         tx.scroll_to_y_f64("list-scroll", (y - 120.0).max(0.0) as f64);
     }
 
@@ -5450,74 +5714,99 @@ impl State {
     /// 快加解析 chips（按当前文本 + 工具条选择；已取消的不显示）。
     ///
     /// 每项 = `(取消键, 文案)`；点 chip 写入 `qa_dismissed`，改词后键变自动重现。
-    pub fn qa_chips(&self) -> Vec<(String, String)> {
+    /// 结果按输入/工具/快捷视图/取消代次/快照/今日口径单条缓存（Rc 复用），
+    /// 逐帧渲染不重复 NLP 解析与项目/标签扫描。
+    pub fn qa_chips(&self) -> std::rc::Rc<Vec<(String, String)>> {
+        let today = logic::local_today_zero();
         let raw = self.quick_add.text.trim();
-        if raw.is_empty() {
-            return Vec::new();
-        }
-        let (projects, labels) = self.qa_candidates();
-        let parsed = logic::parse_quick_with(raw, logic::local_today_zero(), &projects, &labels);
-        let effective = self.qa_effective(&parsed);
-        let mut chips = Vec::new();
-        if let Some(due) = effective.due {
-            chips.push((
-                format!("due:{due}"),
-                logic::due_label(Some(due), logic::local_today_zero(), logic::now_ms()).0,
-            ));
-        }
-        if effective.priority > 0 {
-            chips.push((
-                format!("priority:{}", effective.priority),
-                logic::PRIORITY_LABELS[effective.priority.clamp(0, 5) as usize].to_string(),
-            ));
-        }
-        if let Some(id) = effective.project_id {
-            if let Some(project) = self
-                .snapshot
-                .as_ref()
-                .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+        let key = QaChipsKey {
+            text: raw.to_string(),
+            quick: self.quick,
+            due: self.qa_due,
+            reminder: self.qa_reminder,
+            priority: self.qa_priority,
+            project: self.qa_project,
+            project_cleared: self.qa_project_cleared,
+            default_project: self.qa_project_effective(),
+            dismissed_gen: self.qa_dismissed_gen,
+            snapshot_gen: self.snapshot_gen,
+            today,
+        };
+        {
+            let cache = self.qa_chips_cache.borrow();
+            if let Some((cached_key, chips)) = &*cache
+                && *cached_key == key
             {
-                chips.push((format!("project:{id}"), project.title.clone()));
+                return chips.clone();
             }
-        } else if let Some(name) = &effective.project_name {
-            chips.push((format!("project-name:{name}"), name.clone()));
         }
-        if !effective.labels.is_empty() {
-            chips.push((
-                format!("label:{}", effective.labels.join(",")),
-                effective.labels.join("、"),
-            ));
+        let mut chips = Vec::new();
+        if !raw.is_empty() {
+            let (projects, labels) = self.qa_candidates();
+            let parsed = logic::parse_quick_with(raw, today, &projects, &labels);
+            let effective = self.qa_effective(&parsed);
+            if let Some(due) = effective.due {
+                chips.push((
+                    format!("due:{due}"),
+                    logic::due_label(Some(due), today, logic::now_ms()).0,
+                ));
+            }
+            if effective.priority > 0 {
+                chips.push((
+                    format!("priority:{}", effective.priority),
+                    logic::PRIORITY_LABELS[effective.priority.clamp(0, 5) as usize].to_string(),
+                ));
+            }
+            if let Some(id) = effective.project_id {
+                if let Some(project) = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snap| snap.projects.iter().find(|p| p.id == id))
+                {
+                    chips.push((format!("project:{id}"), project.title.clone()));
+                }
+            } else if let Some(name) = &effective.project_name {
+                chips.push((format!("project-name:{name}"), name.clone()));
+            }
+            if !effective.labels.is_empty() {
+                chips.push((
+                    format!("label:{}", effective.labels.join(",")),
+                    effective.labels.join("、"),
+                ));
+            }
+            if let Some(minutes) = effective.duration {
+                chips.push((
+                    format!("duration:{minutes}"),
+                    format!("时长 {}", logic::duration_label(Some(minutes))),
+                ));
+            }
+            if let Some(rule) = effective.repeat {
+                chips.push((
+                    repeat_dismiss_key(rule.mode, rule.after, rule.weekdays),
+                    logic::RepeatDraft::from_columns(
+                        rule.mode,
+                        rule.after,
+                        rule.weekdays,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .summary(),
+                ));
+            }
+            if let Some(remind_at) = effective.reminder {
+                let label = chrono::Local
+                    .timestamp_millis_opt(remind_at)
+                    .single()
+                    .map(|time| time.format("%m-%d %H:%M").to_string())
+                    .unwrap_or_default();
+                chips.push((format!("reminder:{remind_at}"), format!("提醒 {label}")));
+            }
         }
-        if let Some(minutes) = effective.duration {
-            chips.push((
-                format!("duration:{minutes}"),
-                format!("时长 {}", logic::duration_label(Some(minutes))),
-            ));
-        }
-        if let Some(rule) = effective.repeat {
-            chips.push((
-                repeat_dismiss_key(rule.mode, rule.after, rule.weekdays),
-                logic::RepeatDraft::from_columns(
-                    rule.mode,
-                    rule.after,
-                    rule.weekdays,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                )
-                .summary(),
-            ));
-        }
-        if let Some(remind_at) = effective.reminder {
-            let label = chrono::Local
-                .timestamp_millis_opt(remind_at)
-                .single()
-                .map(|time| time.format("%m-%d %H:%M").to_string())
-                .unwrap_or_default();
-            chips.push((format!("reminder:{remind_at}"), format!("提醒 {label}")));
-        }
+        let chips = std::rc::Rc::new(chips);
+        *self.qa_chips_cache.borrow_mut() = Some((key, chips.clone()));
         chips
     }
 
@@ -7759,7 +8048,9 @@ impl State {
             for label in snapshot
                 .labels
                 .iter()
-                .filter(|label| label.is_deleted == 0 && label.title.to_lowercase().contains(&query))
+                .filter(|label| {
+                    label.is_deleted == 0 && label.title.to_lowercase().contains(&query)
+                })
                 .take(6)
             {
                 hits.push(SearchHit::Label(label.id));
@@ -7889,7 +8180,10 @@ impl State {
         if self.task(id).is_some() {
             self.delete_task(id);
         } else if let Some(pool) = self.pool.clone() {
-            self.spawn_task_remove(vec![id], async move { service::delete_task(&pool, id).await });
+            self.spawn_task_remove(
+                vec![id],
+                async move { service::delete_task(&pool, id).await },
+            );
         } else {
             return;
         }
@@ -11556,7 +11850,7 @@ impl State {
 
     pub fn drag_task_by(&mut self, id: i64, dy: f32) {
         self.drag_task = Some(id);
-        self.drag_steps = (dy / ROW_HEIGHT).round() as i32;
+        self.drag_steps = (dy / theme::list_row_height()).round() as i32;
     }
 
     /// 把任务按可见顺序移动 `steps` 行并落库（位置 = 目标邻居中点）。
@@ -13438,53 +13732,336 @@ pub struct CommandSpec {
 }
 
 /// 静态命令表（动作 → 视图 → 页面 → 设置与导航；同组顺序即展示顺序）。
-pub const COMMANDS: [CommandSpec; 46] = [
-    CommandSpec { id: "new_task", label: "新建任务", keywords: "new task create 新建 任务", shortcut: "Ctrl+N", group: 0 },
-    CommandSpec { id: "new_project", label: "新建项目", keywords: "new project create project 项目", shortcut: "", group: 0 },
-    CommandSpec { id: "label_manager", label: "标签管理", keywords: "label labels 标签", shortcut: "", group: 0 },
-    CommandSpec { id: "save_filter", label: "保存当前筛选器", keywords: "saved filter filters save 筛选 保存", shortcut: "", group: 0 },
-    CommandSpec { id: "manage_filters", label: "管理筛选器", keywords: "saved filter filters 筛选", shortcut: "", group: 0 },
-    CommandSpec { id: "new_template", label: "新建模板", keywords: "template new 模板", shortcut: "", group: 0 },
-    CommandSpec { id: "weekly_review", label: "周回顾", keywords: "weekly review 周 回顾", shortcut: "", group: 0 },
-    CommandSpec { id: "plan_day", label: "规划今天", keywords: "plan day schedule 规划 今天", shortcut: "", group: 0 },
-    CommandSpec { id: "triage", label: "分诊", keywords: "triage inbox 分诊 收件箱", shortcut: "", group: 0 },
-    CommandSpec { id: "sync_now", label: "立即云同步", keywords: "sync now cloud 同步 云", shortcut: "", group: 0 },
-    CommandSpec { id: "quick_1", label: "我的一天", keywords: "my day quick 我的一天", shortcut: "Ctrl+1", group: 1 },
-    CommandSpec { id: "quick_2", label: "全部任务", keywords: "all tasks quick 全部 任务", shortcut: "Ctrl+2", group: 1 },
-    CommandSpec { id: "quick_3", label: "未完成", keywords: "undone open quick 未完成", shortcut: "Ctrl+3", group: 1 },
-    CommandSpec { id: "quick_4", label: "已完成", keywords: "done logbook quick 已完成", shortcut: "Ctrl+4", group: 1 },
-    CommandSpec { id: "quick_5", label: "今天", keywords: "today quick 今天", shortcut: "Ctrl+5", group: 1 },
-    CommandSpec { id: "quick_6", label: "计划内", keywords: "planned quick 计划内", shortcut: "Ctrl+6", group: 1 },
-    CommandSpec { id: "quick_7", label: "近7天", keywords: "week quick 近7天 一周", shortcut: "Ctrl+7", group: 1 },
-    CommandSpec { id: "quick_8", label: "收藏", keywords: "favorite star quick 收藏", shortcut: "Ctrl+8", group: 1 },
-    CommandSpec { id: "view_list", label: "切换到列表", keywords: "view list 列表 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_board", label: "切换到看板", keywords: "view kanban board 看板 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_calendar", label: "切换到日历", keywords: "view calendar 日历 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_table", label: "切换到表格", keywords: "view table 表格 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_matrix", label: "切换到四象限", keywords: "view matrix quadrant 四象限 矩阵 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_cycle", label: "切换视图（下一档）", keywords: "cycle next view 下一档 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "page_todo", label: "打开待办", keywords: "todo page 待办 页面", shortcut: "", group: 2 },
-    CommandSpec { id: "stats", label: "统计", keywords: "stats statistics 统计", shortcut: "", group: 2 },
-    CommandSpec { id: "trash", label: "回收站", keywords: "trash page 回收站", shortcut: "", group: 2 },
-    CommandSpec { id: "settings", label: "设置", keywords: "settings page 设置", shortcut: "Ctrl+,", group: 2 },
-    CommandSpec { id: "about", label: "关于", keywords: "about page 关于", shortcut: "", group: 2 },
-    CommandSpec { id: "toggle_theme", label: "切换主题", keywords: "theme light dark system 主题 亮暗", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_pin", label: "切换窗口置顶", keywords: "pin always on top window 置顶 窗口", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_sidebar", label: "折叠 / 展开侧栏", keywords: "sidebar toggle 侧栏 折叠", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_details", label: "显示 / 隐藏详情面板", keywords: "details toggle panel 详情 面板", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_hide_done", label: "隐藏 / 显示已完成", keywords: "hide done completed 隐藏 已完成", shortcut: "", group: 3 },
-    CommandSpec { id: "focus_search", label: "聚焦搜索框", keywords: "search focus 搜索 聚焦", shortcut: "Ctrl+F", group: 3 },
-    CommandSpec { id: "reload", label: "重新载入数据", keywords: "reload refresh 刷新 重载", shortcut: "Ctrl+R", group: 3 },
-    CommandSpec { id: "settings_appearance", label: "外观与主题设置", keywords: "settings appearance theme font 外观 主题 字体", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_todo", label: "待办偏好设置", keywords: "settings todo preferences 待办 偏好", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_calendar", label: "日历设置", keywords: "settings calendar holiday 日历 节假日", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_security", label: "安全与主密码", keywords: "settings security master password 安全 主密码", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_sync", label: "打开同步设置", keywords: "settings sync webdav s3 oss 同步 云端", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_backup", label: "打开备份设置", keywords: "settings backup restore 备份 恢复", shortcut: "", group: 3 },
-    CommandSpec { id: "export_backup", label: "导出本地备份", keywords: "export backup 导出 备份", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_shortcuts", label: "快捷键帮助", keywords: "settings shortcuts keys 快捷键", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_diagnostics", label: "诊断工具", keywords: "settings diagnostics logs 诊断 日志", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_about", label: "关于与更新", keywords: "settings about update version 关于 更新 版本", shortcut: "", group: 3 },
+pub const COMMANDS: [CommandSpec; 47] = [
+    CommandSpec {
+        id: "new_task",
+        label: "新建任务",
+        keywords: "new task create 新建 任务",
+        shortcut: "Ctrl+N",
+        group: 0,
+    },
+    CommandSpec {
+        id: "new_project",
+        label: "新建项目",
+        keywords: "new project create project 项目",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "label_manager",
+        label: "标签管理",
+        keywords: "label labels 标签",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "save_filter",
+        label: "保存当前筛选器",
+        keywords: "saved filter filters save 筛选 保存",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "manage_filters",
+        label: "管理筛选器",
+        keywords: "saved filter filters 筛选",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "new_template",
+        label: "新建模板",
+        keywords: "template new 模板",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "weekly_review",
+        label: "周回顾",
+        keywords: "weekly review 周 回顾",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "plan_day",
+        label: "规划今天",
+        keywords: "plan day schedule 规划 今天",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "triage",
+        label: "分诊",
+        keywords: "triage inbox 分诊 收件箱",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "sync_now",
+        label: "立即云同步",
+        keywords: "sync now cloud 同步 云",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "quick_1",
+        label: "我的一天",
+        keywords: "my day quick 我的一天",
+        shortcut: "Ctrl+1",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_2",
+        label: "全部任务",
+        keywords: "all tasks quick 全部 任务",
+        shortcut: "Ctrl+2",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_3",
+        label: "未完成",
+        keywords: "undone open quick 未完成",
+        shortcut: "Ctrl+3",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_4",
+        label: "已完成",
+        keywords: "done logbook quick 已完成",
+        shortcut: "Ctrl+4",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_5",
+        label: "今天",
+        keywords: "today quick 今天",
+        shortcut: "Ctrl+5",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_6",
+        label: "计划内",
+        keywords: "planned quick 计划内",
+        shortcut: "Ctrl+6",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_7",
+        label: "近7天",
+        keywords: "week quick 近7天 一周",
+        shortcut: "Ctrl+7",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_8",
+        label: "收藏",
+        keywords: "favorite star quick 收藏",
+        shortcut: "Ctrl+8",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_list",
+        label: "切换到列表",
+        keywords: "view list 列表 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_board",
+        label: "切换到看板",
+        keywords: "view kanban board 看板 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_calendar",
+        label: "切换到日历",
+        keywords: "view calendar 日历 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_table",
+        label: "切换到表格",
+        keywords: "view table 表格 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_matrix",
+        label: "切换到四象限",
+        keywords: "view matrix quadrant 四象限 矩阵 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_cycle",
+        label: "切换视图（下一档）",
+        keywords: "cycle next view 下一档 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "page_todo",
+        label: "打开待办",
+        keywords: "todo page 待办 页面",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "stats",
+        label: "统计",
+        keywords: "stats statistics 统计",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "trash",
+        label: "回收站",
+        keywords: "trash page 回收站",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "settings",
+        label: "设置",
+        keywords: "settings page 设置",
+        shortcut: "Ctrl+,",
+        group: 2,
+    },
+    CommandSpec {
+        id: "about",
+        label: "关于",
+        keywords: "about page 关于",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "toggle_theme",
+        label: "切换主题",
+        keywords: "theme light dark system 主题 亮暗",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_pin",
+        label: "切换窗口置顶",
+        keywords: "pin always on top window 置顶 窗口",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_sidebar",
+        label: "折叠 / 展开侧栏",
+        keywords: "sidebar toggle 侧栏 折叠",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_details",
+        label: "显示 / 隐藏详情面板",
+        keywords: "details toggle panel 详情 面板",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_hide_done",
+        label: "隐藏 / 显示已完成",
+        keywords: "hide done completed 隐藏 已完成",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "focus_search",
+        label: "聚焦搜索框",
+        keywords: "search focus 搜索 聚焦",
+        shortcut: "Ctrl+F",
+        group: 3,
+    },
+    CommandSpec {
+        id: "reload",
+        label: "重新载入数据",
+        keywords: "reload refresh 刷新 重载",
+        shortcut: "Ctrl+R",
+        group: 3,
+    },
+    CommandSpec {
+        id: "cycle_density",
+        label: "切换界面密度",
+        keywords: "density compact standard spacious 密度 紧凑 标准 宽松",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_appearance",
+        label: "外观与主题设置",
+        keywords: "settings appearance theme font 外观 主题 字体",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_todo",
+        label: "待办偏好设置",
+        keywords: "settings todo preferences 待办 偏好",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_calendar",
+        label: "日历设置",
+        keywords: "settings calendar holiday 日历 节假日",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_security",
+        label: "安全与主密码",
+        keywords: "settings security master password 安全 主密码",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_sync",
+        label: "打开同步设置",
+        keywords: "settings sync webdav s3 oss 同步 云端",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_backup",
+        label: "打开备份设置",
+        keywords: "settings backup restore 备份 恢复",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "export_backup",
+        label: "导出本地备份",
+        keywords: "export backup 导出 备份",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_shortcuts",
+        label: "快捷键帮助",
+        keywords: "settings shortcuts keys 快捷键",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_diagnostics",
+        label: "诊断工具",
+        keywords: "settings diagnostics logs 诊断 日志",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_about",
+        label: "关于与更新",
+        keywords: "settings about update version 关于 更新 版本",
+        shortcut: "",
+        group: 3,
+    },
 ];
 
 /// 最近命令保留上限（与 GPUI 命令面板同值）。
@@ -13722,6 +14299,7 @@ impl State {
                 tx.request_poll();
             }
             "reload" => self.reload(),
+            "cycle_density" => self.set_density(self.density.next()),
             "settings_appearance" => self.open_settings(0),
             "settings_todo" => self.open_settings(2),
             "settings_calendar" => self.open_settings(3),
@@ -13735,6 +14313,27 @@ impl State {
             _ => {}
         }
         self.palette_open = false;
+    }
+
+    /// 切换界面密度：更新全局度量、推进行表/回收站代次触发虚拟列表重测并落盘。
+    pub fn set_density(&mut self, density: theme::Density) {
+        if self.density == density {
+            return;
+        }
+        self.density = density;
+        theme::set_density(density);
+        self.rows_gen = self.rows_gen.wrapping_add(1);
+        self.trash_gen = self.trash_gen.wrapping_add(1);
+        save_prefs(self);
+    }
+
+    /// 设置应用内减少动效三态偏好并落盘。
+    pub fn set_reduce_motion_pref(&mut self, pref: ReduceMotionPref) {
+        if self.reduce_motion_pref == pref {
+            return;
+        }
+        self.reduce_motion_pref = pref;
+        save_prefs(self);
     }
 
     /// 打开回收站并投递装载任务。
@@ -13765,6 +14364,20 @@ impl State {
             }
         });
     }
+}
+
+/// Logbook 时间范围档标签（顺序与 `State::logbook_range` 一致）。
+pub const LOGBOOK_RANGE_LABELS: [&str; 4] = ["全部", "7天", "30天", "90天"];
+
+/// Logbook 时间范围截止时刻（本地日界；0 = 全部返回 None）。
+pub fn logbook_range_cutoff(today_zero: i64, range: u8) -> Option<i64> {
+    let days = match range {
+        1 => 7,
+        2 => 30,
+        3 => 90,
+        _ => return None,
+    };
+    Some(today_zero + 86_400_000 - days * 86_400_000)
 }
 
 /// 底部悬浮快速添加是否展开：悬停 / 有输入 / 聚焦 / 快捷弹层任一成立即展开，
@@ -14303,10 +14916,11 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.font_weight_level = prefs.font_weight_level.unwrap_or(1).min(4);
     s.font_family = prefs.font_family.clone().unwrap_or_default();
     s.font_family_input = TextEdit::new(&s.font_family);
-    s.recent_searches =
-        sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
-    s.recent_commands =
-        sanitize_recent_commands(prefs.recent_commands.as_deref().unwrap_or(&[]));
+    s.density = theme::Density::from_key(prefs.density.as_deref());
+    theme::set_density(s.density);
+    s.reduce_motion_pref = ReduceMotionPref::from_key(prefs.reduce_motion.as_deref());
+    s.recent_searches = sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
+    s.recent_commands = sanitize_recent_commands(prefs.recent_commands.as_deref().unwrap_or(&[]));
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
     crate::theme::set_font_family(&s.font_family);
@@ -14899,6 +15513,8 @@ pub fn save_prefs(s: &State) {
     prefs.theme_preset = Some(s.theme_preset.clone());
     prefs.font_scale_level = Some(s.font_scale_level);
     prefs.font_weight_level = Some(s.font_weight_level);
+    prefs.density = Some(s.density.key().to_string());
+    prefs.reduce_motion = Some(s.reduce_motion_pref.key().to_string());
     let family = s.font_family.trim();
     if !family.is_empty() {
         prefs.font_family = Some(family.to_string());

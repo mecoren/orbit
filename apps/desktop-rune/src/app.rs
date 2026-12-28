@@ -16,9 +16,11 @@ use crate::ui::widgets::{self, NONE, ScrollWithBar};
 use crate::views;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // 系统可访问性偏好：减少动效（停播自定义图标微动效；Rune 动效由 runtime
-    // 自动即时落定）、文本缩放（与字号档相乘）、提高对比度（强化描边/弱化文字）。
-    s.reduced_motion.set(cx.is_reduced_motion());
+    // 可访问性偏好：减少动效（系统跟随 + 应用内三态覆盖；停播自定义动效）、
+    // 文本缩放（与字号档相乘）、提高对比度（强化描边/弱化文字）。
+    let reduced_motion = s.reduce_motion_pref.resolve(cx.is_reduced_motion());
+    s.reduced_motion.set(reduced_motion);
+    crate::theme::set_motion_reduced(reduced_motion);
     crate::theme::set_system_text_scale(cx.system_text_scale());
     let dark = s.theme_mode.resolve(cx.system_dark());
     // Mica 档（DWM 接受且窗口未强制不透明）：窗口底透明、卡片走半透明 layer；
@@ -818,7 +820,14 @@ const SEARCH_FILTER_ROW_HEIGHT: f32 = 36.0;
 
 fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
     if let Some(error) = &s.search_error {
-        return search_card(s, p, dark, search_error_status(p, error), String::new(), false);
+        return search_card(
+            s,
+            p,
+            dark,
+            search_error_status(p, error),
+            String::new(),
+            false,
+        );
     }
     let keyword = s.search.text.trim().to_string();
     if keyword.is_empty() {
@@ -837,14 +846,12 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
         return search_card(s, p, dark, search_history(s, p), count_label, false);
     }
     let Some(result) = &s.search_results else {
-        return search_card(
-            s,
-            p,
-            dark,
-            search_status(p, "正在搜索…"),
-            String::new(),
-            false,
-        );
+        let body = if s.search_pending.is_some() {
+            search_loading(s, p)
+        } else {
+            search_status(p, "正在搜索…")
+        };
+        return search_card(s, p, dark, body, String::new(), false);
     };
     let all_hits = s.search_hits();
     let filtered = state::filter_search_hits(&all_hits, s.search_filter);
@@ -924,28 +931,24 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         .min_w(0.0)
                         .truncate(),
                     )
-                    .child(
-                        widgets::icon_button_small(
-                            s,
-                            p,
-                            format!("search-done-{id}"),
-                            &icons::CIRCLE_CHECK,
-                            if done { "取消完成" } else { "完成任务" },
-                            done,
-                            move |s: &mut State| s.search_toggle_task(id),
-                        ),
-                    )
-                    .child(
-                        widgets::icon_button_small(
-                            s,
-                            p,
-                            format!("search-delete-{id}"),
-                            &icons::TRASH_2,
-                            "删除任务",
-                            false,
-                            move |s: &mut State| s.search_delete_task(id),
-                        ),
-                    )
+                    .child(widgets::icon_button_small(
+                        s,
+                        p,
+                        format!("search-done-{id}"),
+                        &icons::CIRCLE_CHECK,
+                        if done { "取消完成" } else { "完成任务" },
+                        done,
+                        move |s: &mut State| s.search_toggle_task(id),
+                    ))
+                    .child(widgets::icon_button_small(
+                        s,
+                        p,
+                        format!("search-delete-{id}"),
+                        &icons::TRASH_2,
+                        "删除任务",
+                        false,
+                        move |s: &mut State| s.search_delete_task(id),
+                    ))
                     .child(
                         el().shrink().child(
                             text(if done { "已完成" } else { "任务" })
@@ -1125,19 +1128,15 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
             .child(filter_row)
             .child(search_status(p, "该分类下没有匹配结果"))
     } else {
-        col()
-            .key("search-body")
-            .w_full()
-            .child(filter_row)
-            .child(
-                col()
-                    .key("search-list")
-                    .w_full()
-                    .max_h(SEARCH_RESULTS_MAX_HEIGHT - SEARCH_FILTER_ROW_HEIGHT)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(rows)
-                    .scroll_with_bar(p),
-            )
+        col().key("search-body").w_full().child(filter_row).child(
+            col()
+                .key("search-list")
+                .w_full()
+                .max_h(SEARCH_RESULTS_MAX_HEIGHT - SEARCH_FILTER_ROW_HEIGHT)
+                .scroll(rune::ScrollSpec::default())
+                .child(rows)
+                .scroll_with_bar(p),
+        )
     };
     let count_label = if filtered.len() == all_hits.len() {
         format!("{} 个结果", all_hits.len())
@@ -1196,43 +1195,39 @@ fn search_filter_chips(s: &State, p: &Palette, hits: &[state::SearchHit]) -> El 
 fn search_history(s: &State, p: &Palette) -> El {
     let last = s.recent_searches.len().saturating_sub(1);
     let selected = s.search_selected.min(last);
-    let mut list = col()
-        .key("search-history-list")
-        .w_full()
-        .gap(0.0)
-        .child(
-            row()
-                .key("search-history-header")
-                .w_full()
-                .h(GROUP_HEADER_HEIGHT)
-                .px(SPACE_XXL)
-                .center_y()
-                .justify_between()
-                .child(
-                    text("最近搜索")
-                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                        .color(p.muted),
-                )
-                .child(
-                    el().key("search-history-clear")
-                        .role("button")
-                        .focusable(true)
-                        .label("清空搜索历史")
-                        .help("清空搜索历史")
-                        .h(22.0)
-                        .px(SPACE_SM)
-                        .center_y()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State| s.clear_search_history())
-                        .child(
-                            text("清空")
-                                .font(theme::style(theme::TEXT_CAPTION))
-                                .color(p.muted),
-                        ),
-                ),
-        );
+    let mut list = col().key("search-history-list").w_full().gap(0.0).child(
+        row()
+            .key("search-history-header")
+            .w_full()
+            .h(GROUP_HEADER_HEIGHT)
+            .px(SPACE_XXL)
+            .center_y()
+            .justify_between()
+            .child(
+                text("最近搜索")
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                    .color(p.muted),
+            )
+            .child(
+                el().key("search-history-clear")
+                    .role("button")
+                    .focusable(true)
+                    .label("清空搜索历史")
+                    .help("清空搜索历史")
+                    .h(22.0)
+                    .px(SPACE_SM)
+                    .center_y()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(|s: &mut State| s.clear_search_history())
+                    .child(
+                        text("清空")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    ),
+            ),
+    );
     for (index, term) in s.recent_searches.iter().enumerate() {
         let on = index == selected;
         list = list.child(
@@ -1268,6 +1263,35 @@ fn search_history(s: &State, p: &Palette) -> El {
         .scroll(rune::ScrollSpec::default())
         .child(list)
         .scroll_with_bar(p)
+}
+
+/// 搜索加载骨架（对齐 GPUI search 2.0：分组头 + 三行图标块/标题条，按相位呼吸）。
+fn search_loading(s: &State, p: &Palette) -> El {
+    let phase = s.spinner_phase();
+    let mut rows = col()
+        .key("search-loading")
+        .w_full()
+        .py(SPACE_XL)
+        .px(SPACE_XXL)
+        .gap(SPACE_MD)
+        .child(
+            row()
+                .h(GROUP_HEADER_HEIGHT - SPACE_MD)
+                .center_y()
+                .child(widgets::skeleton_bar(p, 64.0, phase)),
+        );
+    for width in [220.0, 168.0, 252.0] {
+        rows = rows.child(
+            row()
+                .w_full()
+                .h(SEARCH_RESULT_HEIGHT)
+                .gap(SPACE_MD)
+                .center_y()
+                .child(widgets::skeleton_bar(p, ICON_MD, phase))
+                .child(widgets::skeleton_bar(p, width, phase)),
+        );
+    }
+    rows
 }
 
 /// 空态/加载/错误占位：固定 140 高居中（与 GPUI `status_row` 同口径）。
@@ -3277,23 +3301,27 @@ fn page_area(s: &State, p: &Palette, dark: bool) -> El {
     // 页面入场：24px 上滑、250ms；退出即时（Argus 口径）。
     // 只有 Page 切换才重播入场；快捷视图/项目/筛选切换原地更新（GPUI 同口径）。
     let page_key = format!("page-{:?}", s.page);
-    col().key("page-area").grow(1.0).min_w(0.0).h_full().child(
-        el().key(page_key)
-            .w_full()
-            .h_full()
+    let mut page_el = el().key(page_key).w_full().h_full();
+    if !s.reduced_motion.get() {
+        page_el = page_el
             .transition(rune::Transition::offset(0.0, 24.0))
             .transition_motion(
                 rune::Curve::tween(0.25, rune::Easing::cubic(0.33, 1.0, 0.68, 1.0)),
                 rune::Anim::INSTANT,
-            )
-            .child(match s.page {
-                Page::Todo => todo_page(s, p, dark),
-                Page::Stats => views::stats::render(s, p),
-                Page::Trash => views::trash::render(s, p),
-                Page::Settings => views::settings::render(s, p, dark),
-                Page::About => views::settings::about_page(s, p),
-            }),
-    )
+            );
+    }
+    col()
+        .key("page-area")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(page_el.child(match s.page {
+            Page::Todo => todo_page(s, p, dark),
+            Page::Stats => views::stats::render(s, p),
+            Page::Trash => views::trash::render(s, p),
+            Page::Settings => views::settings::render(s, p, dark),
+            Page::About => views::settings::about_page(s, p),
+        }))
 }
 
 fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
@@ -3312,7 +3340,8 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         ViewMode::Table => views::table::render(s, p),
         ViewMode::Matrix => views::matrix::render(s, p),
     });
-    if s.detail_open {
+    let detail_overlay = s.detail_overlay_active();
+    if s.detail_open && !detail_overlay {
         content = content.child(views::detail::render(s, p, dark));
     }
     let mut page = col()
@@ -3333,6 +3362,14 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         page = page.child(strip);
     }
     page = page.child(content);
+    // 窄窗详情覆盖：不挤压列表触发横向滚动，浮在内容右侧（宽窗仍并排）。
+    if detail_overlay {
+        page = page.child(
+            el().key("detail-overlay-host")
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .child(views::detail::render(s, p, dark)),
+        );
+    }
     // 所有待办视图统一底部居中悬浮快速添加（多选批量条占用底部时让位隐藏）。
     if !s.multi_mode {
         page = page.child(views::list::quick_add_floating(s, p, dark));
@@ -3439,13 +3476,18 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
         .iter()
         .position(|mode| *mode == s.view_mode)
         .unwrap_or(0);
+    let segment_spring = if s.reduced_motion.get() {
+        rune::Spring::NONE
+    } else {
+        rune::Spring::new(0.25, 0.0)
+    };
     let mut pill = el()
         .key("view-segment-pill")
         .absolute(1.0 + active_index as f32 * 34.0, 1.0)
         .size(34.0, CONTROL_MEDIUM + 2.0)
         .radius(RADIUS_PILL)
         .fill(p.accent)
-        .motion(rune::Spring::new(0.25, 0.0));
+        .motion(segment_spring);
     if !p.dark {
         pill = pill.shadow(0.0, 2.0, theme::rgba(0x000000, 0.08));
     }

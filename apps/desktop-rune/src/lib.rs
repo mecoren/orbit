@@ -779,8 +779,8 @@ mod tests {
     #[test]
     fn search_2_0_filters_recent_history_and_show_all() {
         use crate::state::{
-            filter_search_hits, remember_search, sanitize_recent_searches, search_filter_count,
-            SearchFilter, SearchHit,
+            SearchFilter, SearchHit, filter_search_hits, remember_search, sanitize_recent_searches,
+            search_filter_count,
         };
         let hits = [
             SearchHit::Task(1),
@@ -824,10 +824,7 @@ mod tests {
         state.priority_filter = Some(2);
         state.status_filter = 1;
         state.snapshot = Some(crate::service::Snapshot {
-            tasks: vec![
-                task_item(1, "写周报", 0),
-                task_item(2, "跑步", 0),
-            ],
+            tasks: vec![task_item(1, "写周报", 0), task_item(2, "跑步", 0)],
             all: 2,
             undone: 2,
             ..crate::service::Snapshot::default()
@@ -841,7 +838,10 @@ mod tests {
         assert_eq!(state.label_filter, None);
         assert_eq!(state.priority_filter, None);
         assert_eq!(state.status_filter, 0);
-        assert_eq!(state.recent_searches.first().map(String::as_str), Some("周报"));
+        assert_eq!(
+            state.recent_searches.first().map(String::as_str),
+            Some("周报")
+        );
         assert_eq!(state.rows.len(), 1, "列表只保留命中关键词的任务");
         assert!(matches!(state.rows[0], crate::logic::ListRow::Task(0)));
 
@@ -990,6 +990,441 @@ mod tests {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
         assert!(rt.find("search-status").is_none(), "有历史时不显示空态提示");
+    }
+
+    /// Logbook 2.0：7/30/90 天范围、项目筛选、摘要与已完成行内恢复/删除动作。
+    #[test]
+    fn logbook_2_filters_summary_and_done_row_actions() {
+        use crate::logic::ListRow;
+        use crate::state::{Page, QuickView};
+        let today = crate::logic::local_today_zero();
+        let day = 86_400_000i64;
+        let mut recent = task_item(1, "今天完成", 1);
+        recent.done_at = Some(today + 3_600_000);
+        recent.project_id = Some(7);
+        let mut week = task_item(2, "十天内完成", 1);
+        week.done_at = Some(today - 10 * day + 3_600_000);
+        week.project_id = Some(7);
+        let mut ancient = task_item(3, "四十天前完成", 1);
+        ancient.done_at = Some(today - 45 * day + 3_600_000);
+        ancient.project_id = Some(8);
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![recent, week, ancient],
+            projects: vec![
+                project(7, "p7", "项目甲", None),
+                project(8, "p8", "项目乙", None),
+            ],
+            all: 3,
+            done: 3,
+            undone: 0,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::Done;
+        state.snapshot = Some(snapshot);
+        state.rebuild_rows();
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 0),
+            None,
+            "全部档不裁切"
+        );
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 1),
+            Some(today - 6 * day)
+        );
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 2),
+            Some(today - 29 * day)
+        );
+        assert_eq!(
+            crate::state::logbook_range_cutoff(today, 3),
+            Some(today - 89 * day)
+        );
+        assert_eq!(state.visible_task_count(), 3);
+        let summary = state.logbook_summary();
+        assert_eq!(summary.active_days, 3);
+        assert_eq!(summary.visible, 3);
+        assert_eq!(summary.total_done, 3);
+        assert_eq!(summary.recent_done_at, Some(today + 3_600_000));
+
+        state.set_logbook_range(1);
+        assert_eq!(state.visible_task_count(), 1);
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1]);
+        let summary = state.logbook_summary();
+        assert_eq!(summary.active_days, 1);
+        assert_eq!(summary.visible, 1);
+        assert_eq!(summary.total_done, 3);
+        state.set_logbook_project(Some(8));
+        assert_eq!(
+            state.visible_task_count(),
+            0,
+            "7 天档 + 项目乙无近期完成任务应为 0"
+        );
+        state.set_logbook_range(0);
+        assert_eq!(state.visible_task_count(), 1, "全部档 + 项目乙命中 1 条");
+        assert_eq!(state.logbook_summary().visible, 1);
+        state.reset_logbook_filters();
+        assert_eq!(state.visible_task_count(), 3);
+
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        for key in [
+            "logbook-filter-bar",
+            "logbook-range",
+            "logbook-range-opt-3",
+            "logbook-project",
+            "restore-1",
+            "delete-1",
+        ] {
+            assert!(rt.find(key).is_some(), "缺少 {key}");
+        }
+        assert!(
+            rt.find("myday-1").is_none(),
+            "已完成行尾应为恢复/删除而非我的一天/收藏"
+        );
+        rt.update(|s, _| {
+            s.set_logbook_range(2);
+            s.set_logbook_project(Some(7));
+        });
+        rt.frame(0.0);
+        assert!(rt.find("logbook-project-clear").is_some());
+        assert!(rt.find("logbook-reset").is_some());
+        assert_eq!(
+            rt.state.visible_task_count(),
+            2,
+            "30 天档项目甲含今天+十天前"
+        );
+        assert_eq!(rt.state.logbook_summary().active_days, 2);
+        rt.update(|s, _| s.set_quick(QuickView::All));
+        rt.frame(0.0);
+        assert!(rt.find("logbook-filter-bar").is_none());
+        assert!(rt.find("myday-1").is_some(), "普通列表仍保留行尾动作");
+        assert!(rt.find("restore-1").is_none());
+    }
+
+    /// 性能：标签反查索引候选裁剪（等价线性过滤、保持顺序、按快照代次缓存）。
+    #[test]
+    fn label_task_index_prunes_and_reuses_per_snapshot() {
+        use crate::logic::{ListRow, build_label_task_index};
+        use crate::state::{Page, QuickView};
+        let task_label_index: std::collections::HashMap<i64, Vec<i64>> =
+            [(1, vec![7, 8]), (2, vec![8]), (3, vec![7]), (4, vec![])]
+                .into_iter()
+                .collect();
+        let pure = build_label_task_index(&[1, 2, 3, 4], &task_label_index);
+        assert_eq!(pure.get(&7), Some(&vec![0, 2]));
+        assert_eq!(pure.get(&8), Some(&vec![0, 1]));
+        assert_eq!(pure.get(&99), None);
+
+        let mut t1 = task_item(1, "任务1", 0);
+        t1.priority = 3;
+        let mut t2 = task_item(2, "任务2", 0);
+        t2.priority = 1;
+        let mut t3 = task_item(3, "任务3", 0);
+        t3.priority = 3;
+        let snapshot = crate::service::Snapshot {
+            tasks: vec![t1, t2, t3, task_item(4, "任务4", 0)],
+            task_label_index,
+            all: 4,
+            undone: 4,
+            ..crate::service::Snapshot::default()
+        };
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(snapshot);
+        state.label_filter = Some(7);
+        state.rebuild_rows();
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 3], "标签 7 命中保持任务原序");
+        assert_eq!(
+            state.label_cache_generation(),
+            Some(state.snapshot_gen),
+            "索引缓存与当前快照代次一致"
+        );
+        state.priority_filter = Some(3);
+        state.rebuild_rows();
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 3], "标签候选再叠加优先级保留校验");
+        state.priority_filter = Some(1);
+        state.rebuild_rows();
+        assert!(state.rows.is_empty(), "标签 7 与优先级低无交集");
+        state.label_filter = Some(8);
+        state.priority_filter = None;
+        state.rebuild_rows();
+        let ids: Vec<i64> = state
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Task(index) => Some(state.task_refs[*index].id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    /// 性能：快速添加 chips 解析结果单条缓存命中零重解析、输入/取消即失效。
+    #[test]
+    fn qa_chips_cache_reuses_and_invalidates() {
+        let mut state = State::default();
+        state.snapshot = Some(crate::service::Snapshot {
+            projects: vec![project(7, "p7", "工作", None)],
+            labels: vec![orbit_core::models::business::TodoLabel {
+                id: 10,
+                uuid: "l10".to_string(),
+                title: "家人".to_string(),
+                hex_color: "#3b82f6".to_string(),
+                is_deleted: 0,
+                created_at: 1_000,
+                updated_at: 1_000,
+                deleted_at: None,
+                version: 1,
+            }],
+            ..crate::service::Snapshot::default()
+        });
+        state.quick_add = rune::TextEdit::new("写周报 #工作 明天 !3");
+        let first = state.qa_chips();
+        let second = state.qa_chips();
+        assert!(
+            std::rc::Rc::ptr_eq(&first, &second),
+            "相同输入/选项/快照应复用同一 Rc 结果"
+        );
+        assert!(first.iter().any(|(key, _)| key == "project:7"));
+        assert!(first.iter().any(|(key, _)| key == "priority:3"));
+
+        state.quick_add = rune::TextEdit::new("写周报 #工作 明天 !3 30分钟");
+        let third = state.qa_chips();
+        assert!(!std::rc::Rc::ptr_eq(&first, &third), "输入变化应失效缓存");
+        assert!(
+            third
+                .iter()
+                .any(|(key, label)| key == "duration:30" && label.contains("时长"))
+        );
+        let key = third
+            .iter()
+            .find(|(key, _)| key == "priority:3")
+            .map(|(key, _)| key.clone())
+            .expect("priority chip");
+        state.dismiss_qa_chip(key);
+        let fourth = state.qa_chips();
+        assert!(
+            !std::rc::Rc::ptr_eq(&third, &fourth),
+            "取消 chip 应失效缓存"
+        );
+        assert!(!fourth.iter().any(|(key, _)| key == "priority:3"));
+        let fifth = state.qa_chips();
+        assert!(std::rc::Rc::ptr_eq(&fourth, &fifth));
+
+        state.qa_due = Some(crate::logic::due_at_local(1, 18));
+        let sixth = state.qa_chips();
+        assert!(!std::rc::Rc::ptr_eq(&fifth, &sixth), "工具选项变化应失效");
+        assert!(sixth.iter().any(|(key, _)| key.starts_with("due:")));
+    }
+
+    /// UI 打磨：搜索加载骨架（搜索防抖等待期）与窄窗详情覆盖 + 列表关键词高亮。
+    #[test]
+    fn search_loading_skeleton_and_narrow_detail_overlay_render() {
+        use crate::state::{Page, QuickView};
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.search = rune::TextEdit::new("周报");
+        state.search_forced = true;
+        state.search_open = true;
+        state.search_pending = Some(std::time::Instant::now());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-loading").is_some(), "等待搜索期应显示骨架");
+        assert!(rt.find("search-status").is_none());
+        rt.update(|s, _| s.search_pending = None);
+        rt.frame(0.0);
+        assert!(rt.find("search-status").is_some(), "非防抖等待回落文案占位");
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "写周报", 0), task_item(2, "跑步", 0)],
+            all: 2,
+            undone: 2,
+            ..crate::service::Snapshot::default()
+        });
+        state.search = rune::TextEdit::new("周报");
+        state.viewport_w = 900.0;
+        state.sidebar_collapsed = true;
+        state.detail_open = true;
+        state.selected = None;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(
+            rt.find("detail-overlay-host").is_some(),
+            "窄窗详情改右侧覆盖"
+        );
+        assert!(rt.find("detail-empty").is_some());
+        assert!(
+            rt.find("list-x-scroll").is_none(),
+            "详情覆盖时列表保持全宽，不触发横向滚动"
+        );
+        assert!(rt.find("task-1").is_some(), "关键词命中的列表行保留");
+        assert!(rt.find("task-2").is_none(), "列表按关键词过滤");
+        assert!(
+            rt.overflow_warnings()
+                .iter()
+                .all(|warning| !matches!(warning.kind, rune::OverflowKind::Escape)),
+            "窄窗详情覆盖不得横向逃逸：{:?}",
+            rt.overflow_warnings()
+        );
+        rt.update(|s, _| {
+            s.viewport_w = 1280.0;
+            s.sidebar_collapsed = false;
+        });
+        rt.frame(0.0);
+        assert!(rt.find("detail-overlay-host").is_none(), "宽窗详情恢复并排");
+        assert!(rt.find("detail-shell").is_some());
+    }
+
+    /// 界面密度三档 / 应用内减少动效三态 / 连续完成提示（R58，对齐 GPUI）。
+    #[test]
+    fn density_reduced_motion_and_streak_hint() {
+        use crate::state::{Page, QuickView, ReduceMotionPref};
+        use crate::theme::{DENSITY_LABELS, Density};
+        assert_eq!(DENSITY_LABELS, ["紧凑", "标准", "宽松"]);
+        assert_eq!(Density::ALL[0], Density::Compact);
+        assert_eq!(Density::from_key(Some("compact")), Density::Compact);
+        assert_eq!(Density::from_key(Some("spacious")), Density::Spacious);
+        assert_eq!(Density::from_key(Some("weird")), Density::Standard);
+        assert_eq!(Density::Compact.next(), Density::Standard);
+        assert_eq!(Density::Standard.next(), Density::Spacious);
+        assert_eq!(Density::Spacious.next(), Density::Compact);
+        assert_eq!(Density::Compact.label(), "紧凑");
+        assert_eq!(Density::Compact.index(), 0);
+
+        crate::theme::set_density(Density::Standard);
+        assert_eq!(
+            crate::theme::list_row_height(),
+            crate::ui::tokens::ROW_HEIGHT
+        );
+        assert_eq!(
+            crate::theme::group_header_height(),
+            crate::ui::tokens::GROUP_HEADER_HEIGHT
+        );
+        assert_eq!(
+            crate::theme::settings_row_height(),
+            crate::ui::tokens::SETTINGS_ROW_HEIGHT
+        );
+        assert_eq!(crate::logic::streak_today_hint(true), "今天已完成 ✅");
+        assert_eq!(
+            crate::logic::streak_today_hint(false),
+            "今天还没完成任何任务"
+        );
+        assert!(ReduceMotionPref::On.resolve(false));
+        assert!(!ReduceMotionPref::Off.resolve(true));
+        assert!(ReduceMotionPref::System.resolve(true));
+        assert!(!ReduceMotionPref::System.resolve(false));
+        assert_eq!(ReduceMotionPref::from_key(Some("on")), ReduceMotionPref::On);
+        assert_eq!(
+            ReduceMotionPref::from_key(Some("off")),
+            ReduceMotionPref::Off
+        );
+        assert_eq!(
+            ReduceMotionPref::from_key(Some("weird")),
+            ReduceMotionPref::System
+        );
+
+        let dir = std::env::temp_dir().join(format!("orbit-rune-density-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.data_dir = dir.clone();
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "密度任务", 0)],
+            all: 1,
+            undone: 1,
+            ..crate::service::Snapshot::default()
+        });
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let standard_h = rt.presented("task-1").expect("标准档任务行").0[3];
+        assert!(
+            (standard_h - 30.0).abs() < 0.5,
+            "标准档行高应为 30，实际 {standard_h}"
+        );
+        rt.update(|s, _| s.set_density(Density::Compact));
+        rt.frame(0.0);
+        let compact_h = rt.presented("task-1").expect("紧凑档任务行").0[3];
+        assert!(
+            (compact_h - 24.0).abs() < 0.5,
+            "紧凑档行高应为 24，实际 {compact_h}"
+        );
+        assert_eq!(
+            crate::settings::load(&dir).density.as_deref(),
+            Some("compact")
+        );
+        rt.update(|s, _| s.set_density(Density::Spacious));
+        rt.frame(0.0);
+        let spacious_h = rt.presented("task-1").expect("宽松档任务行").0[3];
+        assert!(
+            (spacious_h - 40.0).abs() < 0.5,
+            "宽松档行高应为 40，实际 {spacious_h}"
+        );
+
+        rt.update(|s, _| s.set_reduce_motion_pref(ReduceMotionPref::On));
+        rt.frame(0.0);
+        assert!(rt.state.reduced_motion.get(), "应用内开启应覆盖系统值");
+        assert!(crate::theme::motion_reduced());
+        assert_eq!(
+            crate::settings::load(&dir).reduce_motion.as_deref(),
+            Some("on")
+        );
+        rt.update(|s, _| s.set_reduce_motion_pref(ReduceMotionPref::Off));
+        rt.frame(0.0);
+        assert!(!rt.state.reduced_motion.get(), "应用内关闭应覆盖系统值");
+        assert!(!crate::theme::motion_reduced());
+
+        rt.update(|s, _| {
+            s.set_density(Density::Standard);
+            s.set_reduce_motion_pref(ReduceMotionPref::System);
+            s.page = Page::Settings;
+            s.settings_section = 0;
+            s.settings_data = Some(crate::service::SettingsData::default());
+        });
+        rt.frame(0.0);
+        assert!(rt.find("density-segment").is_some());
+        assert!(rt.find("motion-segment").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 设置页 13 分区：每区都能渲染出各自的控件（不允许空壳）。
@@ -4081,11 +4516,9 @@ mod tests {
         let label_hit = crate::logic::fuzzy_match("主题", "切换主题", "theme light dark").unwrap();
         assert!(label_hit.score >= 1000);
         assert!(!label_hit.label_ranges.is_empty());
-        assert_eq!(
-            &"切换主题"[label_hit.label_ranges[0].clone()],
-            "主题"
-        );
-        let keyword_hit = crate::logic::fuzzy_match("theme", "切换主题", "theme light dark").unwrap();
+        assert_eq!(&"切换主题"[label_hit.label_ranges[0].clone()], "主题");
+        let keyword_hit =
+            crate::logic::fuzzy_match("theme", "切换主题", "theme light dark").unwrap();
         assert!((400..1000).contains(&keyword_hit.score));
         assert!(keyword_hit.label_ranges.is_empty());
         assert!(crate::logic::fuzzy_match("zzzz", "切换主题", "theme").is_none());
@@ -4097,9 +4530,7 @@ mod tests {
     /// 命令面板 2.0：模糊过滤、最近命令清洗/持久化/置顶、扩展命令真实执行。
     #[test]
     fn command_palette_2_recent_fuzzy_and_dispatch() {
-        use crate::state::{
-            remember_command, sanitize_recent_commands, PaletteHit, COMMANDS,
-        };
+        use crate::state::{COMMANDS, PaletteHit, remember_command, sanitize_recent_commands};
         let sanitized = sanitize_recent_commands(&[
             "toggle_theme".to_string(),
             "unknown".to_string(),

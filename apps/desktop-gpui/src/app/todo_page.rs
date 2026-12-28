@@ -500,9 +500,16 @@ impl OrbitApp {
                 self.picker_target,
                 Some(PickerTarget::QuickAddDue | PickerTarget::QuickAddReminder)
             );
+        // 已通过右侧工具选定截止/提醒/优先级/项目：即使还没输入文字也算有内容，
+        // 鼠标移开后保持展开（提交或 Esc 重置时随 quick_add 选项一起清空）。
+        let has_tools = self.qa_due.is_some()
+            || self.qa_priority.is_some()
+            || self.qa_project.is_some()
+            || self.qa_reminder.is_some();
         let expanded = state::quick_add_floating_expanded(
             self.quick_add_hovered,
             has_input,
+            has_tools,
             focused,
             popup_open,
         );

@@ -434,7 +434,7 @@ fn search_results(s: &State, p: &Palette) -> El {
                 .label(title.clone())
                 .focusable(true)
                 .w_full()
-                .h(SETTINGS_ROW_HEIGHT)
+                .min_h(theme::settings_row_height())
                 .px(SPACE_XL)
                 .gap(SPACE_XL)
                 .center_y()
@@ -661,7 +661,56 @@ fn appearance_card(s: &State, p: &Palette) -> El {
     );
     card = card.child(theme_preset_rows(s, p));
     card = card.child(custom_theme_rows(s, p));
+    card = card.child(density_motion_rows(s, p));
     card
+}
+
+/// 外观页「界面与动效」区：界面密度三档 + 应用内减少动效三态（放在预设之后，
+/// 保持主题预设卡片既有位置不变）。
+fn density_motion_rows(s: &State, p: &Palette) -> El {
+    col()
+        .key("density-motion-section")
+        .w_full()
+        .gap(0.0)
+        .child(
+            row()
+                .key("density-motion-head")
+                .w_full()
+                .h(36.0)
+                .px(SPACE_XL)
+                .center_y()
+                .child(
+                    text("界面与动效")
+                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .color(p.ink),
+                ),
+        )
+        .child(setting_row(
+            s,
+            p,
+            "界面密度",
+            Some(widgets::segmented(
+                p,
+                "density-segment",
+                &theme::DENSITY_LABELS,
+                s.density.index(),
+                |s: &mut State, index| s.set_density(theme::Density::ALL[index]),
+            )),
+        ))
+        .child(setting_row(
+            s,
+            p,
+            "减少动效",
+            Some(widgets::segmented(
+                p,
+                "motion-segment",
+                &state::REDUCE_MOTION_LABELS,
+                s.reduce_motion_pref.index(),
+                |s: &mut State, index| {
+                    s.set_reduce_motion_pref(state::ReduceMotionPref::ALL[index]);
+                },
+            )),
+        ))
 }
 
 /// 外观页「主题预设」区：默认墨色 + Tauri 同款 5 套（4 深色 + 日光），

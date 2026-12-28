@@ -476,15 +476,16 @@ pub fn resolve_quick_add_due(
     Some((raw, resolved))
 }
 
-/// 底部悬浮快速添加是否展开：悬停 / 有输入 / 聚焦 / 快捷弹层任一成立即展开，
-/// 全不成立才允许回收（鼠标离开且空输入无焦点时收回 32×32 加号）。
+/// 底部悬浮快速添加是否展开：悬停 / 有输入 / 已选日期或提醒等工具 / 聚焦 / 快捷弹层
+/// 任一成立即展开，全不成立才允许回收（鼠标离开且空输入无焦点时收回 32×32 加号）。
 pub fn quick_add_floating_expanded(
     hovered: bool,
     has_input: bool,
+    has_tools: bool,
     focused: bool,
     popup_open: bool,
 ) -> bool {
-    hovered || has_input || focused || popup_open
+    hovered || has_input || has_tools || focused || popup_open
 }
 
 /// 宽度过渡值 → 展开进度（0 = 收起 32，1 = 展开 400）。

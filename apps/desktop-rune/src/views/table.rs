@@ -27,7 +27,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            ROW_HEIGHT,
+            theme::list_row_height(),
             move |s: &State, i| {
                 std::borrow::Cow::Owned(format!("t-{}", s.task_refs[key_indices[i]].id))
             },
@@ -171,7 +171,8 @@ pub fn render(s: &State, p: &Palette) -> El {
     }
     head = head.child(toggles);
 
-    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(1, count, ROW_HEIGHT);
+    let (offset, max, viewport, thumb) =
+        s.virtual_scroll_metrics(1, count, theme::list_row_height());
     let top = if max > 0.0 {
         offset / max * (viewport - thumb)
     } else {
@@ -234,7 +235,12 @@ pub fn render(s: &State, p: &Palette) -> El {
                                         match drag.phase {
                                             rune::Phase::Down => s.begin_virtual_thumb_drag(
                                                 1,
-                                                s.virtual_scroll_metrics(1, count, ROW_HEIGHT).0,
+                                                s.virtual_scroll_metrics(
+                                                    1,
+                                                    count,
+                                                    theme::list_row_height(),
+                                                )
+                                                .0,
                                             ),
                                             rune::Phase::Up => s.end_virtual_thumb_drag(),
                                             _ => s.apply_virtual_thumb_drag(
@@ -243,7 +249,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                                 tx,
                                                 "table-scroll",
                                                 count,
-                                                ROW_HEIGHT,
+                                                theme::list_row_height(),
                                             ),
                                         }
                                     },
@@ -256,7 +262,7 @@ pub fn render(s: &State, p: &Palette) -> El {
     // 窄窗横向滚动（对齐 Tauri `overflow-x-auto` + `min-w-[860px]`）：表头与表体
     // 同在一张卡内一起横滚，列宽与表头/行共线不被压缩裁切；宽窗直接铺满可用宽度。
     let card = widgets::card(p).key("table-card").child(head).child(body);
-    let detail_w = if s.detail_open {
+    let detail_w = if s.detail_open && !s.detail_overlay_active() {
         s.detail_width + SPACE_TEN
     } else {
         0.0
@@ -366,7 +372,7 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let mut r = row()
         .key(format!("table-row-{id}"))
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(theme::list_row_height())
         // 与表头共用 ROW_INSET=4（Argus `delegate.rs`）；行用 12 会让除首列外
         // 每列右移 8px，表头与数据列不共线（2026-12-14 审计定位）。
         .px(SPACE_XS)

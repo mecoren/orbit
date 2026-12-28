@@ -404,6 +404,87 @@ ok(
     /header\.kind != HeaderKind::DoneDay/.test(stripTests(read("logic.rs"))),
 );
 
+ok(
+  "悬浮快速添加与标题并入页工具行（单一入口/四触发/剪裁/批量让位）",
+  /pub fn quick_add_floating\(/.test(listView) &&
+    /pub fn selection_heading\(/.test(listView) &&
+    /pub fn quick_add_floating_expanded\(/.test(state) &&
+    /pub fn quick_add_expanded\(/.test(state) &&
+    /\.clip_x\(\)/.test(listView) &&
+    /selection_heading/.test(appView) &&
+    !/view-quick-add/.test(appView) &&
+    /floating_quick_add_and_toolbar_heading_render_across_views/.test(libSource),
+);
+ok(
+  "搜索 2.0：分类过滤/最近搜索/关键词高亮/列表查看全部/行内动作",
+  /pub enum SearchFilter/.test(state) &&
+    /pub fn remember_search\(/.test(state) &&
+    /pub fn apply_search_history\(/.test(state) &&
+    /pub fn show_all_search_in_list\(/.test(state) &&
+    /search-filter-row/.test(appView) &&
+    /search-history/.test(appView) &&
+    /search-show-all/.test(appView) &&
+    /search-done-/.test(appView) &&
+    /pub fn highlight_ranges\(/.test(read("logic.rs")) &&
+    /pub fn highlighted_text\(/.test(widgets) &&
+    /search_2_0_render_filters_history_and_inline_actions/.test(libSource),
+);
+ok(
+  "命令面板 2.0：模糊匹配/命中高亮/最近命令持久化/命令表与设置直达",
+  /pub struct CommandSpec/.test(state) &&
+    /pub const COMMANDS: \[CommandSpec;/.test(state) &&
+    /pub fn fuzzy_match\(/.test(read("logic.rs")) &&
+    /pub fn sanitize_recent_commands\(/.test(state) &&
+    /pub fn record_command\(/.test(state) &&
+    /recent_commands/.test(settings) &&
+    /settings_appearance/.test(state) &&
+    /palette-row-/.test(appView) &&
+    /command_palette_2_recent_fuzzy_and_dispatch/.test(libSource),
+);
+ok(
+  "复制任务闭环：详情动作 + 批量单次批处理",
+  /detail-duplicate/.test(detailView) &&
+    /pub fn batch_duplicate\(/.test(state) &&
+    /fn spawn_tasks_duplicate\(/.test(state) &&
+    /batch-duplicate/.test(listView) &&
+    /detail-duplicate/.test(libSource),
+);
+ok(
+  "界面密度三档/减少动效三态/Logbook 2.0/连续完成提示",
+  /pub enum Density/.test(theme) &&
+    /pub fn list_row_height\(/.test(theme) &&
+    /pub fn set_density\(/.test(state) &&
+    /pub reduce_motion_pref/.test(state) &&
+    /density-segment/.test(settingsView) &&
+    /motion-segment/.test(settingsView) &&
+    /logbook-filter-bar/.test(listView) &&
+    /restore-/.test(listView) &&
+    /pub fn logbook_range_cutoff\(/.test(state) &&
+    /pub fn streak_today_hint\(/.test(read("logic.rs")) &&
+    /density_reduced_motion_and_streak_hint/.test(libSource) &&
+    /logbook_2_filters_summary_and_done_row_actions/.test(libSource),
+);
+ok(
+  "搜索加载骨架/列表关键词高亮/窄窗详情覆盖",
+  /pub fn skeleton_bar\(/.test(widgets) &&
+    /search_loading/.test(appView) &&
+    /widgets::highlighted_text\(/.test(listView) &&
+    /pub fn detail_overlay_active\(/.test(state) &&
+    /detail-overlay-host/.test(appView) &&
+    /search_loading_skeleton_and_narrow_detail_overlay_render/.test(libSource),
+);
+
+ok(
+  "性能：标签反查索引候选裁剪 + 快加解析单条缓存",
+  /pub fn build_label_task_index\(/.test(read("logic.rs")) &&
+    /pub label_task_index_cache/.test(state) &&
+    /fn label_task_index_map\(/.test(state) &&
+    /qa_chips_cache/.test(state) &&
+    /pub fn qa_chips\(&self\) -> std::rc::Rc/.test(state) &&
+    /label_task_index_prunes_and_reuses_per_snapshot/.test(libSource) &&
+    /qa_chips_cache_reuses_and_invalidates/.test(libSource),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

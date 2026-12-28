@@ -19,6 +19,15 @@ pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
 }
 
+/// 加载骨架条：按时间相位缓变底色（搜索浮层加载态用；不依赖文本与字体缩放）。
+pub fn skeleton_bar(p: &Palette, width: f32, phase: f64) -> El {
+    let wave = (phase * std::f64::consts::TAU * 0.6).sin() as f32 * 0.5 + 0.5;
+    el().w(width)
+        .h(10.0)
+        .radius(RADIUS_PILL)
+        .fill(mix(p.control, p.stroke, 0.20 + wave * 0.35))
+}
+
 /// 关键词高亮文本：命中片段用强调色 + 半粗，其余沿用 base 样式；
 /// 不改变行高/截断规则（调用方照常链 `.truncate()`）。
 pub fn highlighted_text(
@@ -859,13 +868,18 @@ pub fn segmented<S: 'static>(
         .radius(RADIUS_PILL)
         .border(1.0, p.stroke)
         .fill(p.control);
+    let spring = if crate::theme::motion_reduced() {
+        rune::Spring::NONE
+    } else {
+        rune::Spring::new(0.25, 0.0)
+    };
     let pill = el()
         .key(format!("{key}-pill"))
         .absolute(pill_x, 1.0)
         .size(pill_w, SEGMENT_HEIGHT - 2.0)
         .radius(RADIUS_PILL)
         .fill(p.accent)
-        .motion(rune::Spring::new(0.25, 0.0))
+        .motion(spring)
         .a11y_hidden();
     // 亮色浮起胶囊：Argus 加 0/1/2 8% 阴影与底色区分（暗色不需要）。
     let pill = if p.dark {

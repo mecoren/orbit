@@ -25,7 +25,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             s.trash.len(),
-            ROW_HEIGHT,
+            theme::list_row_height(),
             |s: &State, i| {
                 s.trash
                     .get(i)
@@ -118,7 +118,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                 } else {
                     let total = s.trash.len();
                     let (offset, max, viewport, thumb) =
-                        s.virtual_scroll_metrics(2, total, ROW_HEIGHT);
+                        s.virtual_scroll_metrics(2, total, theme::list_row_height());
                     let top = if max > 0.0 {
                         offset / max * (viewport - thumb)
                     } else {
@@ -170,7 +170,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                                                     s.virtual_scroll_metrics(
                                                                         2,
                                                                         total,
-                                                                        ROW_HEIGHT,
+                                                                        theme::list_row_height(),
                                                                     )
                                                                     .0,
                                                                 ),
@@ -183,7 +183,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                                                 tx,
                                                                 "trash-scroll",
                                                                 total,
-                                                                ROW_HEIGHT,
+                                                                theme::list_row_height(),
                                                             ),
                                                         }
                                                     },
@@ -234,7 +234,7 @@ fn trash_row(s: &State, p: &Palette, i: usize, retention: i64) -> El {
     row()
         .key(format!("trash-{id}"))
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(theme::list_row_height())
         .px(SPACE_LG)
         .gap(SPACE_MD)
         .center_y()

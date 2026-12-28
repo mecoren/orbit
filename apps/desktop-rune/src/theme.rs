@@ -10,7 +10,126 @@
 
 #![allow(dead_code)] // 设计系统表面按页面接线逐项消费。
 
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
 use rune::{Color, TextStyle};
+
+/// 界面密度三档（R58；对齐 GPUI `theme::Density`，标准档 = 既有几何常量不变）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Density {
+    Compact,
+    #[default]
+    Standard,
+    Spacious,
+}
+
+impl Density {
+    pub const ALL: [Density; 3] = [Density::Compact, Density::Standard, Density::Spacious];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Standard => "standard",
+            Self::Spacious => "spacious",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "紧凑",
+            Self::Standard => "标准",
+            Self::Spacious => "宽松",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Compact => 0,
+            Self::Standard => 1,
+            Self::Spacious => 2,
+        }
+    }
+
+    pub fn from_key(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("compact") => Self::Compact,
+            Some("spacious") => Self::Spacious,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Compact => Self::Standard,
+            Self::Standard => Self::Spacious,
+            Self::Spacious => Self::Compact,
+        }
+    }
+}
+
+/// 界面密度分段标签（顺序与 [`Density::ALL`] 一致）。
+pub const DENSITY_LABELS: [&str; 3] = ["紧凑", "标准", "宽松"];
+
+static DENSITY: AtomicU8 = AtomicU8::new(1);
+
+pub fn set_density(density: Density) {
+    DENSITY.store(density.index() as u8, Ordering::Relaxed);
+}
+
+pub fn density() -> Density {
+    match DENSITY.load(Ordering::Relaxed) {
+        0 => Density::Compact,
+        2 => Density::Spacious,
+        _ => Density::Standard,
+    }
+}
+
+/// 列表/表格/回收站/日历议程任务行高（紧凑 24 / 标准 30 / 宽松 40）。
+pub fn list_row_height() -> f32 {
+    match density() {
+        Density::Compact => 24.0,
+        Density::Standard => crate::ui::tokens::ROW_HEIGHT,
+        Density::Spacious => 40.0,
+    }
+}
+
+/// 分组头与 Logbook 完成日头行高（紧凑 24 / 标准 30 / 宽松 38）。
+pub fn group_header_height() -> f32 {
+    match density() {
+        Density::Compact => 24.0,
+        Density::Standard => crate::ui::tokens::GROUP_HEADER_HEIGHT,
+        Density::Spacious => 38.0,
+    }
+}
+
+/// 设置行最小行高（紧凑 60 / 标准 68 / 宽松 76）。
+pub fn settings_row_height() -> f32 {
+    match density() {
+        Density::Compact => 60.0,
+        Density::Standard => crate::ui::tokens::SETTINGS_ROW_HEIGHT,
+        Density::Spacious => 76.0,
+    }
+}
+
+/// 看板卡片内边距（紧凑 8 / 标准 10 / 宽松 14）。
+pub fn kanban_card_padding() -> f32 {
+    match density() {
+        Density::Compact => 8.0,
+        Density::Standard => 10.0,
+        Density::Spacious => 14.0,
+    }
+}
+
+/// 应用内「减少动效」有效值（由 `app::view` 每帧写入；供无 State 的共享原语读取）。
+static MOTION_REDUCED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_motion_reduced(active: bool) {
+    MOTION_REDUCED.store(active, Ordering::Relaxed);
+}
+
+pub fn motion_reduced() -> bool {
+    MOTION_REDUCED.load(Ordering::Relaxed)
+}
 
 /// sRGB 8-bit 通道 → 线性 sRGB（IEC 61966-2-1）。
 pub fn srgb_decode(c: f32) -> f32 {
