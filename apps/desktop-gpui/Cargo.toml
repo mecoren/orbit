@@ -12,7 +12,7 @@ description = "Orbit desktop shell built with GPUI and GPUI Kit"
 [dependencies]
 # 1.0.0 起默认后端切到官方 GPUI 0.3.0（gpui / gpui_platform），不再走 gpui-pre
 # 快照；vendor/ 下的 Argus 补丁集因此退出构建链（仅留作参考与回溯）。
-gpui-kit = "=1.1.0"
+gpui-kit = "=1.2.0"
 # 引擎本体：显式版本供「关于 → 开源组件」归属（gpui-kit 已传递引入）。
 gpui = "=0.3.0"
 anyhow = "1"

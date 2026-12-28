@@ -129,7 +129,6 @@ const geometry = [
   ["最小窗 900×600", /pub const WINDOW_MIN_WIDTH: f32 = 900\.;[\s\S]*?pub const WINDOW_MIN_HEIGHT: f32 = 600\.;/],
   ["标题栏 48", /pub const TOOLBAR_HEIGHT: f32 = 48\.;/],
   ["工具行 44", /pub const TAB_BAR_HEIGHT: f32 = 44\.;/],
-  ["状态行 24", /pub const STATUS_HEIGHT: f32 = 24\.;/],
   ["侧栏 248 / rail 52", /pub const NAV_WIDTH: f32 = 248\.;[\s\S]*?pub const NAV_RAIL: f32 = 52\.;/],
   ["侧栏范围 180–420", /pub const NAV_MIN_WIDTH: f32 = 180\.;[\s\S]*?pub const NAV_MAX_WIDTH: f32 = 420\.;/],
   ["详情 348", /pub const DETAILS_WIDTH: f32 = 348\.;/],

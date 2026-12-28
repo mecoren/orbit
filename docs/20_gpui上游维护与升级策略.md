@@ -1,7 +1,7 @@
 # 20 GPUI 上游维护与升级策略
 
 > 适用：`apps/desktop-gpui`（独立 Cargo workspace，包名 `orbit-gpui`）。
-> 当前构建链（2026-12-15 起）：`gpui-kit =1.1.0` + 官方 `gpui 0.3.0` / `gpui_platform`
+> 当前构建链（2026-12-29 起）：`gpui-kit =1.2.0` + 官方 `gpui 0.3.0` / `gpui_platform`
 > （crates.io 精确锁版）；本地 `vendor/` 保存的 Argus 同版 `gpui-pre 0.3.15` 补丁集
 > **已退出构建链**，仅作回溯与行为对照。本文回答两个问题：**官方后端升级怎么升、
 > 历史 vendor 补丁与已知能力边界怎么维护**。
@@ -11,15 +11,27 @@
 
 | 组件 | 版本 | 来源 | 说明 |
 | --- | --- | --- | --- |
-| `gpui-kit` | `=1.1.0` | crates.io 精确锁版 | 组件主体；1.x 起 Kit API 按 semver 稳定 |
+| `gpui-kit` | `=1.2.0` | crates.io 精确锁版 | 组件主体；1.x 起 Kit API 按 semver 稳定 |
 | `gpui` / `gpui_platform` | `=0.3.0` | crates.io 官方独立发布 | 1.0 起默认后端（Windows：`gpui_platform_windows` + `gpui_renderer_d3d11`） |
 | `gpui-pre` 补丁集 | `0.3.15`（冻结） | `apps/desktop-gpui/vendor/` | **已退出构建链**，仅作回溯参考；不再参与 `[patch.crates-io]` |
 | Rust | `1.100` | `apps/desktop-gpui/rust-toolchain.toml` | 目录级工具链，不进根 workspace |
 
 **硬约束（历史）**：`gpui-pre` 与 `gpui-pre-windows` 曾是同一补丁集的两半（新增 atlas
 变体等），版本、源码修订必须一起动；只升一个会在 Windows 链接期或渲染路径炸。
-2026-12-15 升级 `gpui-kit =1.0.0` 后默认后端切到官方 `gpui 0.3.0`（2026-12-22 升到 `1.1.0` 保持同后端），vendor 补丁集
+2026-12-15 升级 `gpui-kit =1.0.0` 后默认后端切到官方 `gpui 0.3.0`（2026-12-22 升到 `1.1.0`，2026-12-29 升到 `1.2.0` 保持同后端），vendor 补丁集
 整体退出构建链，这条约束只在回退到 0.13 及以下时适用。
+
+**1.2 升级评估（2026-12-29，R71 阶段 0）**：`gpui-kit 1.1.0 → 1.2.0`（2026-12-28 发布，官方
+`gpui 0.3.0` 不变；同步 `gpui-base` / `gpui-component` / `gpui-kit-assets` 到 1.2.0、传递
+`gpui-fast 0.1.25` 只改 lock 不进官方后端构建）。release notes 明确「1.1 代码无需改动即编译」，
+本仓逐条核对行为变更：
+`AlertDialog` Primary 聚焦（本壳确认弹层为自绘 `Role::AlertDialog`，未接库内 AlertDialog）、
+`ToggleGroup` 单 tab stop（本壳开关/分段为自绘原语）、`AppMenuBar` Alt/F10（未接）、
+菜单打开高亮已选项（本壳菜单为自绘 `ui::menu`）、滚动条常显（Windows 无此分支）、
+`NumberInput` 翻页步进（本壳数字输入未用库组件）、`TextView` 跳过 title/style/script（本壳
+Markdown 预览为自绘）、`overflow_x_scroll` 调用顺序（未在 ToggleGroup/Toolbar/Tabs 叠用）。
+结论：**无 API 删除/签名变化，无本仓调用点需迁移**；`Cargo.lock`、关于页/OSS/docs/parity-report
+四处版本串已同步，静态门禁 `PARITY_REPORT_OK 14/14`。
 
 **1.0 后端切换的行为差异与处置（2026-12-15，18aj 第 35 轮更新）**：
 
