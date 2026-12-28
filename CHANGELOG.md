@@ -25,6 +25,16 @@
 
 ## [Unreleased]
 
+### Rune / NSH 对齐 GPUI 视觉真值 + 两壳追新（2026-12-29）
+
+- **口径**：`apps/desktop-gpui` 源码（`skin.rs` / `theme.rs` / `ui/tokens.rs` / `ui/settings.rs` / `ui/segmented.rs` / `views/table.rs`）成为唯一视觉真值，Rune 与 NSH 逐项复刻；详细记录见 [`docs/72`](docs/72_rune-nsh-gpui-parity-2026-12-29.md)。
+- **令牌/色板**：Rune `theme.rs` / `ui/tokens.rs` 与 NSH `themes/orbit.json` + `app/theme.ts` 全量换为 Arke（浅色 Feishu `#f5f6f7/#1f2329/#646a73/#8f959e/#dee0e3/#3482ff/#d93025`、深色 Linear `#0e0e10/#161618/#1d1d20/#ededef/#a0a0a8/#277af7/#5daaff/#f2784b` + 扩展色逐项对齐）；形状 4/8/12/999、字阶 11/12/14/15/20/24、控件 32/26/30/24、行高 32、表头 30、Logbook 日头 34、设置行 68；字号档 Arke 五档 `12/13…16/13`；旧主题预设/自定义强调色入口保留兼容但不再生效（`with_preset`/`with_accent` no-op、NSH `themeTokens` 恒空、外观页撤预设/自定义主题 UI）；Rune 补 `paper_gap`/`paper_radius`/`list_inset`/详情与侧栏宽度解析/覆盖抽屉判定等 Arke 几何函数，NSH `layout.ts` 同步补齐。
+- **Rune 壳层与页面**：标题栏 48 + 居中搜索 30% 视口 clamp 280–480（control 面 + 1px 描边、聚焦/填充强调色、`Ctrl+F` 键帽）+ caption 32×32 圆角 8 间距 2 贴右 8（关闭钮走主题 danger）；平面侧栏 248/52 内缩 8、行 32 圆角 8 中性选中 + 描边、底部 32×32 页脚图标钮；纸面右/下留 4 圆角 8 stroke+layer+轻投影；**撤底部状态栏与顶部页签**；设置页重排为 GPUI 外壳（左导航 208 / 内容列 max 1000 / px24 / 搜索入内容顶部 / 分区名 24·600 页标题）+ 新增第 14 分区「测试数据」（dev seed 从诊断迁入）；**表格视图重写为 GPUI 结构**（标题弹性列 + 5 可选列 项目/标签/开始/截止/时长 + 尾部 160 排序/列显隐菜单 + 右缘列宽热区 + 表头 34 无分隔线，列宽偏好 5 列）；列表/矩阵极端窄窗 `clip_x` 收口；todo 表格铺满纸面；分段控件选中 ink + 选块抬起；原语（按钮/图标钮/侧栏行/计数胶囊/柔和胶囊）逐项对齐。
+- **NSH 壳层与页面**：主区纸面卡片（`mr/mb 4` 圆角 8）+ `bg-background`；**撤 StatusBar 与 BottomNav**；侧栏常驻（<1200 自动 rail，不在窄窗隐藏）；标题栏品牌 248「循迹」+ 搜索 30% + 窗控 32×32 圆角 8 间距 2 贴右 8；设置导航 208 / 内容 1000 / px24；kit 字阶·按钮（8 圆角主蓝主操作）·图标钮（透明底圆角 8）·输入框·SearchBar 改 Arke；设置补第 14 分区「测试数据」与标签新建入口；quick add 提交失焦（GPUI/Rune 同口径）；无头用例同步新选择器/几何。
+- **门禁校准**：`cross-shell-geometry.mjs` 重写为「GPUI 源码 → Rune + NSH」38 项几何/控件/字阶/圆角 + 亮暗色板 48 项逐字段；`rune-style-audit.mjs` 重写为 Arke 对照审计 129/129；`nsh-style-audit.mjs` 76/76；`gpui-style-audit.mjs` 121→125（并入 R71）；`ui-entry-parity.mjs` 三壳 14 分区（14/14/14）；`nsh-parity.mjs` 白名单与锚点校准。
+- **上游追新**：Rune / Rune Kit dev `ea6b329c` → **`3a1c368d`**（2026-12-29 01:57 +1100，Cargo.toml 五处 rev + Cargo.lock + 关于页 OSS 版本）；NSH 维持最新 nightly `0.11.1 (5bed94a 2026-12-28)`。
+- **验证**：Rune `fmt -p orbit-rune` 0 / clippy `-D warnings` 0 / `cargo test --lib` **281 passed ×2**；NSH `nsh check` ok（0/0）/ 无头用例 **164/164**；静态门禁全套两遍全绿；分支 `rune/gpui-visual-parity` rebase 到 main（含 CMP R47 / GPUI R71）无冲突后合入 main 推送。
+
 ### CMP 第四十七轮：参考项目交互升级 / 常态化自动对标 / 纯 Miuix 纯度（2026-12-29）
 
 - **参考项目交互升级**：外观页新增「底栏样式」三档偏好（`BottomBarStyle`：OS4 玻璃 `GlassNavigationBar` / 悬浮 `FloatingNavigationBar` / 经典 `NavigationBar`，均 Miuix 原语，未知值回落 OS4、本机偏好导入保留）；新增 Miuix 纵向滚动条原语 `Modifier.orbitVerticalScrollBar`（封装 `verticalScrollBar`）并接入任务列表/侧栏/设置主页/搜索四页；任务列表常驻激活筛选摘要条（`ListFilterSummary` 纯函数 + 单维清除 chip + 清除全部）。

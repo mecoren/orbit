@@ -167,7 +167,7 @@ ok("标题栏搜索 8 圆角 + 强调描边 + accent_soft 填充", /\.radius\(RA
 ok("标题栏搜索提示 Ctrl+F", /kbd_hint\(p, "Ctrl\+F"\)/.test(app));
 ok("品牌块 248/文本 14 常规", /fn brand[\s\S]*?sidebar_width[\s\S]*?TEXT_UI/.test(app));
 ok("窗控组 4×32+3×2+贴右 8", /let group_w = 4\.0 \* CAPTION_BUTTON_WIDTH \+ 3\.0 \* CAPTION_BUTTON_GAP;/.test(app));
-ok("窗控关闭钮走主题 danger", /hover_fill\(p\.danger\)[\s\S]{0,120}?p\.on_danger/.test(app));
+ok("窗控关闭钮走主题 danger", /hover_fill\(p\.danger\)[\s\S]{0,240}?p\.on_danger/.test(app));
 ok("无固定红色关闭钮", !/caption_close_red|0xd9480f/.test(app));
 ok("页面纸面：mr/mb paper_gap + radius paper_radius + stroke + layer", /fn page_area[\s\S]*?\.mr\(theme::paper_gap\(\)\)[\s\S]*?\.mb\(theme::paper_gap\(\)\)[\s\S]*?\.radius\(theme::paper_radius\(\)\)[\s\S]*?\.border\(1\.0, p\.stroke\)[\s\S]*?\.fill\(p\.layer\)/.test(app));
 ok("页面入场位移 12px / 180ms", /Transition::offset\(0\.0, 12\.0\)[\s\S]*?tween\(0\.18, rune::Easing::cubic\(0\.33, 1\.0, 0\.68, 1\.0\)\)/.test(app));
