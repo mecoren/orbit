@@ -153,18 +153,21 @@ fun CalendarScreen(state: OrbitAppState) {
         CalendarViewMode.TIMELINE -> timelineEnd
     }
     val groups = remember(tasks, rangeStart, rangeEnd) {
-        cn.wait.orbit.cmp.data.groupTasksByDay(tasks, rangeStart, rangeEnd).map { group ->
+        cn.wait.orbit.cmp.data.groupTasksByDay(
+            state.repo.tasksDueBetween(rangeStart, rangeEnd),
+            rangeStart,
+            rangeEnd,
+        ).map { group ->
             DayGroup(group.day, dateFromEpochDay(group.day), group.tasks)
         }
     }
-    // 月圆点一次遍历（按 epochDay 区间比较，不为每条任务构造 LocalDate）；周圆点独立
-    // remember，周位移不再重算整月。
+    // 月圆点（第四十六轮）：区间截止日倒排候选，只为当月有截止日的任务建桶，不扫全表。
     val monthStartDay = LocalDate(year, month, 1).epochDay()
     val monthEndDay = monthStartDay + cn.wait.orbit.cmp.core.time.daysInMonth(year, month)
     val monthDots = remember(tasks, year, month) {
         val dotDays = HashSet<Int>()
         val dotTasks = HashMap<Int, ArrayList<Task>>()
-        tasks.forEach { task ->
+        state.repo.tasksDueBetween(monthStartDay, monthEndDay - 1).forEach { task ->
             if (task.done) return@forEach
             val due = task.dueDate ?: return@forEach
             if (due < monthStartDay || due >= monthEndDay) return@forEach
@@ -178,7 +181,8 @@ fun CalendarScreen(state: OrbitAppState) {
     // 每日圆点挂的任务 id（最多显示 4 个 +「+N」；点圆点改期）
     val dotTasksByDay = monthDots.second
     val weekDotDays = remember(tasks, weekStart, weekEnd) {
-        tasks.asSequence()
+        state.repo.tasksDueBetween(weekStart, weekEnd)
+            .asSequence()
             .filter { !it.done && it.dueDate != null && it.dueDate in weekStart..weekEnd }
             .map { it.dueDate!! }
             .toHashSet()
@@ -198,13 +202,13 @@ fun CalendarScreen(state: OrbitAppState) {
         }
     }
     val dayTasks = remember(tasks, selected) {
-        tasks.filter { it.dueDate == selected }
+        state.repo.tasksDueOn(selected)
             .sortedWith(compareBy({ it.done }, { it.dueTime ?: Int.MAX_VALUE }))
     }
     val timelineBlocks = remember(tasks, selected, timelineSpan, viewMode) {
         if (viewMode == CalendarViewMode.TIMELINE) {
             (0 until timelineSpan).associateWith { offset ->
-                timelineBlocksForDay(tasks, selected + offset)
+                timelineBlocksForDay(state.repo.tasksForCalendarDay(selected + offset), selected + offset)
             }
         } else {
             emptyMap()

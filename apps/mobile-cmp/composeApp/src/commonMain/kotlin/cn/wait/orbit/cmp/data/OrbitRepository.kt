@@ -11,9 +11,9 @@ import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
 import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.time.epochDay
+import cn.wait.orbit.cmp.core.time.epochDayOfMillis
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.core.time.formatReminderAt
-import cn.wait.orbit.cmp.core.time.millisToDayAndMinutes
 import cn.wait.orbit.cmp.core.time.nowLocalDateTime
 import cn.wait.orbit.cmp.core.time.isLegacyUpdatedAtMs
 import cn.wait.orbit.cmp.core.time.normalizeUpdatedAtMs
@@ -824,19 +824,18 @@ class OrbitRepository(
         ReminderPlatform.cancelAll()
         if (!settings.notificationEnabled) return
         val now = Clock.System.now().toEpochMilliseconds()
-        activeTasks.filter { !it.done }.forEach { task ->
-            task.reminders.filter { !it.notified && it.remindAt > now }.forEach { reminder ->
-                ReminderPlatform.schedule(
-                    ReminderSchedule(
-                        reminderId = reminder.id,
-                        taskId = task.id,
-                        atMillis = reminder.remindAt,
-                        title = task.title,
-                        body = if (reminder.isConstant) "持续提醒" else "提醒时间到",
-                        intervalMs = if (reminder.isConstant) reminder.intervalMs ?: 0L else 0L,
-                    ),
-                )
-            }
+        // 第四十六轮：只遍历带提醒任务的 REMINDER 倒排候选，不再每次任务变更后全表扫描。
+        pendingReminders(now).forEach { (task, reminder) ->
+            ReminderPlatform.schedule(
+                ReminderSchedule(
+                    reminderId = reminder.id,
+                    taskId = task.id,
+                    atMillis = reminder.remindAt,
+                    title = task.title,
+                    body = if (reminder.isConstant) "持续提醒" else "提醒时间到",
+                    intervalMs = if (reminder.isConstant) reminder.intervalMs ?: 0L else 0L,
+                ),
+            )
         }
     }
 
@@ -1519,32 +1518,75 @@ class OrbitRepository(
         val memo = taskListMemo
         if (memo != null && memo.key == key) return memo.value
         val source = if (spec.projectId != null) allActiveTasks else activeTasks
+        fun memoEmpty(): List<Task> {
+            val empty = emptyList<Task>()
+            taskListMemo = TaskListMemo(key, empty)
+            return empty
+        }
+        var allowedIds: LongHashSet? = null
         if (options.keyword.isNotBlank() && spec.projectId == null) {
-            // 关键词过滤先走搜索倒排候选剪枝（结果精确校验仍在 TaskQuery 内，
-            // 倒排 posting 只保证超集；未命中可 O(查询长度) 提前返回空列表）。
+            // 关键词倒排先判（未命中 O(查询长度) 早退），避免为结构化视图先构建大候选集。
             val candidates = ensureSearchIndex(activeTasks).candidates(options.keyword.lowercase())
-            if (candidates is SearchCandidates.None) {
-                val empty = emptyList<Task>()
-                taskListMemo = TaskListMemo(key, empty)
-                return empty
-            }
-            val value =
-                taskListCache.getOrPut(key) {
-                    if (candidates is SearchCandidates.Ids) {
-                        TaskQuery.filterWithCandidates(source, spec, options, projectIds, candidates.ids)
-                    } else {
-                        TaskQuery.filter(source, spec, options, projectIds)
+            if (candidates is SearchCandidates.None) return memoEmpty()
+            if (candidates is SearchCandidates.Ids) allowedIds = candidates.ids
+        }
+        if (spec.projectId == null) {
+            // 第四十六轮：结构化视图/页内筛选/保存条件走过滤倒排候选剪枝；未命中
+            // 直接返回空，命中与关键词候选求交集（精确匹配仍在 TaskQuery 内）。
+            val listCandidates =
+                ensureFilterIndex(activeTasks).listCandidates(spec, options, projectIds, todayLocal().epochDay())
+            if (listCandidates is SearchCandidates.None) return memoEmpty()
+            if (listCandidates is SearchCandidates.Ids) {
+                val currentIds = allowedIds
+                if (currentIds == null) {
+                    allowedIds = listCandidates.ids
+                } else {
+                    when (
+                        val merged =
+                            TaskFilterIndex.intersect(SearchCandidates.Ids(currentIds), listCandidates)
+                    ) {
+                        SearchCandidates.None -> return memoEmpty()
+                        is SearchCandidates.Ids -> allowedIds = merged.ids
+                        SearchCandidates.Sequential -> Unit
                     }
                 }
-            taskListMemo = TaskListMemo(key, value)
-            return value
+            }
         }
+        val allowed = allowedIds
         val value =
             taskListCache.getOrPut(key) {
-                TaskQuery.filter(source, spec, options, projectIds)
+                if (allowed != null) {
+                    // 命中候选足够小（< 源表 1/4）时只收集候选任务进精确过滤（O(k log k) + 排序），
+                    // 避免每次 revision 重算仍遍历全表做成员判定；大候选维持原全表趟序。
+                    if (allowed.size * 4 < source.size) {
+                        TaskQuery.filter(tasksAllowedInOrder(source, allowed), spec, options, projectIds)
+                    } else {
+                        TaskQuery.filterWithCandidates(source, spec, options, projectIds, allowed)
+                    }
+                } else {
+                    TaskQuery.filter(source, spec, options, projectIds)
+                }
             }
         taskListMemo = TaskListMemo(key, value)
         return value
+    }
+
+    /** 候选 id 按源表顺序收集任务（小候选 O(k log k)，避免命中路径退化为全表扫描）。 */
+    private fun tasksAllowedInOrder(
+        source: List<Task>,
+        allowed: LongHashSet,
+    ): List<Task> {
+        val order = activeOrderOf(source)
+        val indices = ArrayList<Int>(minOf(allowed.size, source.size))
+        allowed.forEach { id ->
+            val index = order[id] ?: return@forEach
+            indices += index
+        }
+        if (indices.isEmpty()) return emptyList()
+        if (indices.size > 1) indices.sort()
+        val out = ArrayList<Task>(indices.size)
+        for (index in indices) out += source[index]
+        return out
     }
 
     /** 统计聚合（增量累加器 + 单槽快路径 + 有界摘要缓存，口径与 [StatsCalc.aggregate] 一致）。 */
@@ -1667,6 +1709,180 @@ class OrbitRepository(
         }
     }
 
+    /**
+     * 候选集精确校验并保持 active 顺序（第四十六轮）：Ids 只校验候选 id 对应的
+     * active 任务（O(k)），Sequential 维持全表谓词扫描；结果顺序与旧 active.filter 一致。
+     */
+    private fun activeTasksMatching(
+        active: List<Task>,
+        candidates: SearchCandidates,
+        predicate: (Task) -> Boolean,
+    ): List<Task> =
+        when (candidates) {
+            SearchCandidates.None -> emptyList()
+            SearchCandidates.Sequential -> {
+                val out = ArrayList<Task>()
+                for (task in active) if (predicate(task)) out += task
+                out
+            }
+            is SearchCandidates.Ids -> {
+                val order = activeOrderOf(active)
+                // 用下标集合排序（原始盒子数量只与候选数相关），避免按 Map<Long,Int> 每次
+                // 比较做两次装箱查找；同时保持与旧 active.filter 相同的源列表顺序。
+                val indices = ArrayList<Int>(minOf(candidates.ids.size, active.size))
+                candidates.ids.forEach { id ->
+                    val index = order[id] ?: return@forEach
+                    if (predicate(active[index])) indices += index
+                }
+                if (indices.isEmpty()) return emptyList()
+                if (indices.size > 1) indices.sort()
+                val out = ArrayList<Task>(indices.size)
+                for (index in indices) out += active[index]
+                out
+            }
+        }
+
+    /** 某本地日到期的活跃任务（日历选中日/时间轴/日内列表）：截止日 posting 候选 + 精确校验。 */
+    fun tasksDueOn(day: Int): List<Task> {
+        val current = derived()
+        val active = current.activeTasks
+        return activeTasksMatching(active, ensureFilterIndex(active).dueOn(day)) { it.dueDate == day }
+    }
+
+    /** 区间 [start, end] 内到期的活跃任务（月历/周档/议程分组）：区间 posting 并集 + 精确校验。 */
+    fun tasksDueBetween(
+        start: Int,
+        end: Int,
+    ): List<Task> {
+        if (end < start) return emptyList()
+        val current = derived()
+        val active = current.activeTasks
+        return activeTasksMatching(active, ensureFilterIndex(active).dueBetween(start, end)) { task ->
+            val due = task.dueDate
+            due != null && due in start..end
+        }
+    }
+
+    /** 日历某日时间轴候选：截止日或开始日落在该日的活跃任务（并集 posting + 精确校验）。 */
+    fun tasksForCalendarDay(day: Int): List<Task> {
+        val current = derived()
+        val active = current.activeTasks
+        return activeTasksMatching(active, ensureFilterIndex(active).calendarDay(day)) { it.dueDate == day || it.startDate == day }
+    }
+
+    /** Logbook 完成历史（按 active 顺序）：DONE/项目/完成日 posting 候选 + 精确过滤。 */
+    fun logbookTasks(
+        todayDay: Int,
+        rangeDays: Int? = null,
+        projectId: Long? = null,
+    ): List<Task> {
+        val current = derived()
+        val active = current.activeTasks
+        val index = ensureFilterIndex(active)
+        val since = rangeDays?.let { todayDay - it.coerceAtLeast(1) + 1 }
+        val constraints = ArrayList<SearchCandidates>()
+        // 先算更可能命中的约束：项目/完成日区间未命中直接 None 早退，避免无谓构建
+        // DONE 大 posting 候选集；已有 Ids 约束时 DONE 不再是必需（精确谓词兜底）。
+        if (projectId != null) {
+            val projectCandidates = index.candidateIds(FilterPostingKey.project(projectId))
+            if (projectCandidates is SearchCandidates.None) return emptyList()
+            constraints += projectCandidates
+        }
+        if (since != null) {
+            val rangeCandidates = index.doneBetween(since, Int.MAX_VALUE)
+            if (rangeCandidates is SearchCandidates.None) return emptyList()
+            constraints += rangeCandidates
+        }
+        if (constraints.none { it is SearchCandidates.Ids }) {
+            constraints += index.candidateIds(FilterPostingKey.DONE)
+        }
+        return activeTasksMatching(active, index.combineAnd(constraints)) { task ->
+            task.done &&
+                !task.inTrash &&
+                (projectId == null || task.projectId == projectId) &&
+                (since == null || (task.doneAt ?: task.createdAt) >= since)
+        }
+    }
+
+    /** 自定义条件候选（结构化倒排 + 关键词倒排求交集）；未命中 None。 */
+    private fun conditionCandidates(
+        active: List<Task>,
+        conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions,
+        today: Int,
+    ): SearchCandidates {
+        var candidates = ensureFilterIndex(active).conditionsCandidates(conditions, today)
+        if (conditions.keyword.isNotBlank()) {
+            candidates =
+                TaskFilterIndex.intersect(
+                    candidates,
+                    ensureSearchIndex(active).candidates(conditions.keyword.lowercase()),
+                )
+        }
+        return candidates
+    }
+
+    /** 保存筛选器 / 自定义条件任务（按 active 顺序）：条件倒排候选 + 精确匹配。 */
+    fun savedFilterTasks(
+        conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions,
+        today: Int = todayLocal().epochDay(),
+    ): List<Task> {
+        val current = derived()
+        val active = current.activeTasks
+        val candidates = conditionCandidates(active, conditions, today)
+        return activeTasksMatching(active, candidates) { TaskQuery.matchesConditions(it, conditions, today) }
+    }
+
+    /** 保存筛选器命中数（列表行内计数）：与 [savedFilterTasks] 同候选剪枝，不建结果列表。 */
+    fun savedFilterCount(
+        conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions,
+        today: Int = todayLocal().epochDay(),
+    ): Int {
+        val current = derived()
+        val active = current.activeTasks
+        return when (val candidates = conditionCandidates(active, conditions, today)) {
+            SearchCandidates.None -> 0
+            SearchCandidates.Sequential -> {
+                var count = 0
+                for (task in active) if (TaskQuery.matchesConditions(task, conditions, today)) count++
+                count
+            }
+            is SearchCandidates.Ids -> {
+                val order = activeOrderOf(active)
+                var count = 0
+                candidates.ids.forEach { id ->
+                    val index = order[id] ?: return@forEach
+                    if (TaskQuery.matchesConditions(active[index], conditions, today)) count++
+                }
+                count
+            }
+        }
+    }
+
+    /**
+     * 周回顾三组候选（逾期/无日期/停滞）：前三类走过滤倒排候选 + 精确校验，组内保持
+     * active 顺序（与 [collectWeeklyReview] 逐项一致）；projectId 非空保留项目范围路径。
+     */
+    fun weeklyReview(
+        today: Int = todayLocal().epochDay(),
+        projectId: Long? = null,
+    ): WeeklyReviewBuckets {
+        if (projectId != null) {
+            val scoped = derived().allActiveTasks.filter { it.projectId == projectId }
+            return collectWeeklyReview(scoped, today)
+        }
+        val current = derived()
+        val active = current.activeTasks
+        val index = ensureFilterIndex(active)
+        val overdue = activeTasksMatching(active, index.openOverdue(today)) { !it.done && it.dueDate != null && it.dueDate < today }
+        val undated = activeTasksMatching(active, index.openNoDue()) { !it.done && it.dueDate == null }
+        val stalledThreshold = today - REVIEW_STALL_DAYS
+        val stalled =
+            activeTasksMatching(active, index.stalledOpenCandidates(stalledThreshold)) { task ->
+                !task.done && epochDayOfMillis(task.updatedAt) <= stalledThreshold
+            }
+        return WeeklyReviewBuckets(overdue, undated, stalled)
+    }
+
     /** 诊断/记分板：当前派生 activeTasks 的 id → 下标定位表（验证 O(1) 写索引）。 */
     internal fun activePositionsSnapshot(): Map<Long, Int> = derived().activePositions()
 
@@ -1746,15 +1962,49 @@ class OrbitRepository(
         return taskId
     }
 
+    /**
+     * 批量按 id 原地替换（第四十六轮）：源定位表取下标 + 单次数组拷贝，
+     * 替代逐个 id 全表 map 扫描（批量勾选/改期/批量写统一入口）。
+     */
+    private fun replaceTasksById(
+        d: OrbitData,
+        ids: Collection<Long>,
+        transform: (Task) -> Task,
+    ): OrbitData {
+        if (ids.isEmpty()) return d
+        val tasks = d.tasks
+        val positions = sourcePositionsOf(tasks)
+        val indices = ArrayList<Int>(ids.size)
+        val seen = HashSet<Long>(ids.size * 2)
+        for (id in ids) {
+            if (!seen.add(id)) continue
+            val index = positions[id] ?: continue
+            if (index in tasks.indices && tasks[index].id == id) indices += index
+        }
+        if (indices.isEmpty()) return d
+        val next = ArrayList<Task>(tasks.size)
+        next.addAll(tasks)
+        var changed = false
+        for (index in indices) {
+            val current = next[index]
+            val updated = transform(current)
+            if (updated !== current) {
+                next[index] = updated
+                changed = true
+            }
+        }
+        if (!changed) return d
+        sourcePositionsCache = SourcePositions(next, positions)
+        return d.copy(tasks = next)
+    }
+
     /** 批量写：一次 mutation 落全部选中任务（撤销为单次快照回滚）。 */
     fun batchUpdate(ids: Collection<Long>, block: (Task) -> Task) {
         if (ids.isEmpty()) return
         val idSet = ids.toHashSet()
         val now = nowEpochMillis()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id in idSet) block(task).copy(updatedAt = now) else task
-            })
+            replaceTasksById(d, idSet) { task -> block(task).copy(updatedAt = now) }
         }
     }
 
@@ -2205,7 +2455,7 @@ class OrbitRepository(
     }
 
     fun setDue(id: Long, epochDay: Int?, timeMinutes: Int? = null) {
-        updateTask(id, if (epochDay == null) "清除了截止日期" else "截止日期：${epochDay}") {
+        updateTask(id, if (epochDay == null) "清除了截止日期" else "截止日期：$epochDay") {
             it.copy(dueDate = epochDay, dueTime = timeMinutes)
         }
     }
@@ -2243,7 +2493,7 @@ class OrbitRepository(
         val order = orderedIds.withIndex().associate { it.value to it.index }
         if (order.isEmpty()) return
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task -> order[task.id]?.let { task.copy(position = it) } ?: task })
+            replaceTasksById(d, orderedIds) { task -> order[task.id]?.let { task.copy(position = it) } ?: task }
         }
     }
 
@@ -2379,7 +2629,7 @@ class OrbitRepository(
         )
         val spawnPosition = nextTaskPosition()
         mutate { d ->
-            val base = d.copy(tasks = d.tasks.map { if (it.id == taskId) updated else it }, nextId = next)
+            val base = (updateTaskInData(d, taskId) { updated } ?: d).copy(nextId = next)
             if (becomesDone) {
                 toggleDoneIn(base, taskId, today, now, spawnPosition).first
             } else {
@@ -2398,21 +2648,18 @@ class OrbitRepository(
         val now = Clock.System.now().toEpochMilliseconds()
         val clean = title.trim()
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map {
-                    if (it.id == taskId) {
-                        val added = Subtask(id, clean, position = it.subtasks.size, parentId = parentId)
-                        // 对齐 core：新增子任务不重算 percent_done（只在勾选/转独立时重算）。
-                        appendTaskActivity(
-                            it.copy(subtasks = it.subtasks + added, updatedAt = now),
-                            "subtask_add",
-                            activityField("target", clean),
-                            now,
-                        )
-                    } else it
-                },
-                nextId = next,
-            )
+            val updated =
+                updateTaskInData(d, taskId) { task ->
+                    val added = Subtask(id, clean, position = task.subtasks.size, parentId = parentId)
+                    // 对齐 core：新增子任务不重算 percent_done（只在勾选/转独立时重算）。
+                    appendTaskActivity(
+                        task.copy(subtasks = task.subtasks + added, updatedAt = now),
+                        "subtask_add",
+                        activityField("target", clean),
+                        now,
+                    )
+                } ?: d
+            updated.copy(nextId = next)
         }
     }
 
@@ -2480,24 +2727,20 @@ class OrbitRepository(
             activities = listOf(Activity(now, "create", "由子任务「${subtask.title}」转为独立任务", now)),
         )
         mutate { d ->
-            d.copy(
-                tasks = listOf(promoted) + d.tasks.map { task ->
-                    if (task.id != taskId) task
-                    else {
-                        val remaining = task.subtasks.filterNot { it.id in subtreeIds }
-                        task.copy(
-                            subtasks = remaining,
-                            percentDone = percentOf(remaining),
-                            updatedAt = now,
-                            activities = appendActivity(
-                                task.activities,
-                                Activity(now + 1, "subtask_promote", "将子任务「${subtask.title}」转为独立任务", now),
-                            ),
-                        )
-                    }
-                },
-                nextId = next,
-            )
+            val updated =
+                updateTaskInData(d, taskId) { task ->
+                    val remaining = task.subtasks.filterNot { it.id in subtreeIds }
+                    task.copy(
+                        subtasks = remaining,
+                        percentDone = percentOf(remaining),
+                        updatedAt = now,
+                        activities = appendActivity(
+                            task.activities,
+                            Activity(now + 1, "subtask_promote", "将子任务「${subtask.title}」转为独立任务", now),
+                        ),
+                    )
+                } ?: d
+            updated.copy(tasks = listOf(promoted) + updated.tasks, nextId = next)
         }
         return newTaskId
     }
@@ -2506,25 +2749,22 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id != taskId) task
-                else {
-                    val source = task.subtasks.firstOrNull { it.id == subtaskId }
-                    val subs = task.subtasks.map { if (it.id == subtaskId) it.copy(done = !it.done) else it }
-                    val updated =
-                        task.copy(subtasks = subs, percentDone = percentOf(subs), updatedAt = now)
-                    if (source == null) {
-                        updated
-                    } else {
-                        appendTaskActivity(
-                            updated,
-                            if (source.done) "subtask_undone" else "subtask_done",
-                            activityField("target", source.title),
-                            now,
-                        )
-                    }
+            updateTaskInData(d, taskId) { task ->
+                val source = task.subtasks.firstOrNull { it.id == subtaskId }
+                val subs = task.subtasks.map { if (it.id == subtaskId) it.copy(done = !it.done) else it }
+                val updated =
+                    task.copy(subtasks = subs, percentDone = percentOf(subs), updatedAt = now)
+                if (source == null) {
+                    updated
+                } else {
+                    appendTaskActivity(
+                        updated,
+                        if (source.done) "subtask_undone" else "subtask_done",
+                        activityField("target", source.title),
+                        now,
+                    )
                 }
-            })
+            } ?: d
         }
     }
 
@@ -2532,31 +2772,28 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id != taskId) task
-                else {
-                    // 级联删除子树（Flutter 删除确认会提示「其下 N 个子任务一并删除」）。
-                    val toRemove = mutableSetOf(subtaskId)
-                    var grown = true
-                    while (grown) {
-                        grown = task.subtasks.any { it.parentId in toRemove && toRemove.add(it.id) }
-                    }
-                    val source = task.subtasks.firstOrNull { it.id == subtaskId }
-                    val subs = task.subtasks.filterNot { it.id in toRemove }
-                    // 对齐 core：删除子任务不重算 percent_done（可能暂时过期，随下次勾选修正）。
-                    val updated = task.copy(subtasks = subs, updatedAt = now)
-                    if (source == null) {
-                        updated
-                    } else {
-                        appendTaskActivity(
-                            updated,
-                            "subtask_delete",
-                            activityField("target", source.title),
-                            now,
-                        )
-                    }
+            updateTaskInData(d, taskId) { task ->
+                // 级联删除子树（Flutter 删除确认会提示「其下 N 个子任务一并删除」）。
+                val toRemove = mutableSetOf(subtaskId)
+                var grown = true
+                while (grown) {
+                    grown = task.subtasks.any { it.parentId in toRemove && toRemove.add(it.id) }
                 }
-            })
+                val source = task.subtasks.firstOrNull { it.id == subtaskId }
+                val subs = task.subtasks.filterNot { it.id in toRemove }
+                // 对齐 core：删除子任务不重算 percent_done（可能暂时过期，随下次勾选修正）。
+                val updated = task.copy(subtasks = subs, updatedAt = now)
+                if (source == null) {
+                    updated
+                } else {
+                    appendTaskActivity(
+                        updated,
+                        "subtask_delete",
+                        activityField("target", source.title),
+                        now,
+                    )
+                }
+            } ?: d
         }
     }
 
@@ -2570,24 +2807,19 @@ class OrbitRepository(
         val at = Clock.System.now().toEpochMilliseconds()
         val clean = content.trim()
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map {
-                    if (it.id == taskId) {
-                        appendTaskActivity(
-                            it.copy(
-                                comments = it.comments + Comment(id, clean, at),
-                                updatedAt = at,
-                            ),
-                            "comment_add",
-                            activityField("target", clean.take(40)),
-                            at,
-                        )
-                    } else {
-                        it
-                    }
-                },
-                nextId = next,
-            )
+            val updated =
+                updateTaskInData(d, taskId) { task ->
+                    appendTaskActivity(
+                        task.copy(
+                            comments = task.comments + Comment(id, clean, at),
+                            updatedAt = at,
+                        ),
+                        "comment_add",
+                        activityField("target", clean.take(40)),
+                        at,
+                    )
+                } ?: d
+            updated.copy(nextId = next)
         }
     }
 
@@ -2595,28 +2827,24 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
-            d.copy(tasks = d.tasks.map {
-                if (it.id == taskId) {
-                    val source = it.comments.firstOrNull { c -> c.id == commentId }
-                    val updated =
-                        it.copy(
-                            comments = it.comments.filterNot { c -> c.id == commentId },
-                            updatedAt = now,
-                        )
-                    if (source == null) {
-                        updated
-                    } else {
-                        appendTaskActivity(
-                            updated,
-                            "comment_delete",
-                            activityField("target", source.content.take(40)),
-                            now,
-                        )
-                    }
+            updateTaskInData(d, taskId) { task ->
+                val source = task.comments.firstOrNull { c -> c.id == commentId }
+                val updated =
+                    task.copy(
+                        comments = task.comments.filterNot { c -> c.id == commentId },
+                        updatedAt = now,
+                    )
+                if (source == null) {
+                    updated
                 } else {
-                    it
+                    appendTaskActivity(
+                        updated,
+                        "comment_delete",
+                        activityField("target", source.content.take(40)),
+                        now,
+                    )
                 }
-            })
+            } ?: d
         }
     }
 
@@ -2627,29 +2855,24 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map {
-                    if (it.id == taskId) {
-                        appendTaskActivity(
-                            it.copy(
-                                reminders = it.reminders + Reminder(
-                                    id = id,
-                                    remindAt = remindAt,
-                                    intervalMs = interval,
-                                    isConstant = isConstant,
-                                ),
-                                updatedAt = now,
+            val updated =
+                updateTaskInData(d, taskId) { task ->
+                    appendTaskActivity(
+                        task.copy(
+                            reminders = task.reminders + Reminder(
+                                id = id,
+                                remindAt = remindAt,
+                                intervalMs = interval,
+                                isConstant = isConstant,
                             ),
-                            "reminder_add",
-                            activityField("target", formatReminderAt(remindAt)),
-                            now,
-                        )
-                    } else {
-                        it
-                    }
-                },
-                nextId = next,
-            )
+                            updatedAt = now,
+                        ),
+                        "reminder_add",
+                        activityField("target", formatReminderAt(remindAt)),
+                        now,
+                    )
+                } ?: d
+            updated.copy(nextId = next)
         }
         val title = task(taskId)?.title ?: "任务提醒"
         ReminderPlatform.schedule(
@@ -2669,8 +2892,8 @@ class OrbitRepository(
         val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
         val now = nowEpochMillis()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id != taskId) task else task.copy(
+            updateTaskInData(d, taskId) { task ->
+                task.copy(
                     reminders = task.reminders.map {
                         if (it.id == reminderId) {
                             it.copy(
@@ -2685,7 +2908,7 @@ class OrbitRepository(
                     },
                     updatedAt = now,
                 )
-            })
+            } ?: d
         }
         val title = task(taskId)?.title ?: "任务提醒"
         ReminderPlatform.cancel(reminderId)
@@ -2705,8 +2928,8 @@ class OrbitRepository(
         val interval = ConstantInterval.normalize(intervalMs ?: source.intervalMs)
         val now = nowEpochMillis()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id != taskId) task else task.copy(
+            updateTaskInData(d, taskId) { task ->
+                task.copy(
                     reminders = task.reminders.map {
                         if (it.id == reminderId) {
                             it.copy(isConstant = isConstant, intervalMs = interval)
@@ -2716,7 +2939,7 @@ class OrbitRepository(
                     },
                     updatedAt = now,
                 )
-            })
+            } ?: d
         }
         val title = task(taskId)?.title ?: "任务提醒"
         ReminderPlatform.cancel(reminderId)
@@ -2735,81 +2958,74 @@ class OrbitRepository(
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
-            d.copy(tasks = d.tasks.map {
-                if (it.id == taskId) {
-                    val source = it.reminders.firstOrNull { r -> r.id == reminderId }
-                    val updated =
-                        it.copy(
-                            reminders = it.reminders.filterNot { r -> r.id == reminderId },
-                            updatedAt = now,
-                        )
-                    if (source == null) {
-                        updated
-                    } else {
-                        appendTaskActivity(
-                            updated,
-                            "reminder_delete",
-                            activityField("target", formatReminderAt(source.remindAt)),
-                            now,
-                        )
-                    }
+            updateTaskInData(d, taskId) { task ->
+                val source = task.reminders.firstOrNull { r -> r.id == reminderId }
+                val updated =
+                    task.copy(
+                        reminders = task.reminders.filterNot { r -> r.id == reminderId },
+                        updatedAt = now,
+                    )
+                if (source == null) {
+                    updated
                 } else {
-                    it
+                    appendTaskActivity(
+                        updated,
+                        "reminder_delete",
+                        activityField("target", formatReminderAt(source.remindAt)),
+                        now,
+                    )
                 }
-            })
+            } ?: d
         }
         ReminderPlatform.cancel(reminderId)
     }
 
     // ── 任务关联（单向可见：A→B 只在 A 侧展示，对齐 Flutter 出边查询） ──
 
-    fun relationsOf(taskId: Long): List<TaskRelation> =
-        data.relations.filter { it.taskId == taskId && it.deletedAt == null }
+    private class RelationIndexHolder(
+        val source: List<TaskRelation>,
+        val index: RelationIndex,
+    )
 
-    /** 出边计数（行内徽标用）：按快照身份缓存，列表滚动不重复遍历关系表。 */
-    private var relationCountSnapshot: OrbitData? = null
-    private var relationCounts: Map<Long, Int> = emptyMap()
+    @Volatile
+    private var relationIndexHolder: RelationIndexHolder? = null
 
-    fun relationCount(taskId: Long): Int {
-        if (relationCountSnapshot !== data) {
-            relationCounts = data.relations
-                .filter { it.deletedAt == null }
-                .groupingBy { it.taskId }
-                .eachCount()
-            relationCountSnapshot = data
-        }
-        return relationCounts[taskId] ?: 0
+    /** 出边索引按关系表引用缓存（第四十六轮）：详情/行内徽标查询 O(1)，不扫关系表。 */
+    private fun relationIndex(): RelationIndex {
+        val source = data.relations
+        val holder = relationIndexHolder
+        if (holder != null && holder.source === source) return holder.index
+        val built = RelationIndex(source)
+        relationIndexHolder = RelationIndexHolder(source, built)
+        return built
     }
+
+    fun relationsOf(taskId: Long): List<TaskRelation> = relationIndex().of(taskId)
+
+    /** 出边计数（行内徽标用）：走缓存索引 O(1)。 */
+    fun relationCount(taskId: Long): Int = relationIndex().count(taskId)
 
     /** 新建 A→B 关系；拒绝自关联与同向重复（与 Flutter UI 口径一致）。 */
     fun addRelation(taskId: Long, otherTaskId: Long, relationType: String = "relates_to"): Boolean {
         if (taskId == otherTaskId) return false
         if (task(taskId) == null || task(otherTaskId) == null) return false
-        if (data.relations.any {
-                it.taskId == taskId && it.otherTaskId == otherTaskId && it.deletedAt == null
-            }
-        ) {
-            return false
-        }
+        if (relationsOf(taskId).any { it.otherTaskId == otherTaskId }) return false
         val today = todayLocal().epochDay()
         val now = Clock.System.now().toEpochMilliseconds()
         val otherTitle = task(otherTaskId)?.title ?: "#$otherTaskId"
         var next = data.nextId
         val id = next++
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map { task ->
-                    if (task.id != taskId) {
-                        task
-                    } else {
-                        appendTaskActivity(
-                            task.copy(updatedAt = now),
-                            "link_add",
-                            activityField("target", otherTitle),
-                            now,
-                        )
-                    }
-                },
+            val updatedTasks =
+                updateTaskInData(d, taskId) { task ->
+                    appendTaskActivity(
+                        task.copy(updatedAt = now),
+                        "link_add",
+                        activityField("target", otherTitle),
+                        now,
+                    )
+                } ?: d
+            updatedTasks.copy(
                 relations = d.relations + TaskRelation(
                     id = id,
                     uuid = "relation-$id-$now",
@@ -2832,19 +3048,16 @@ class OrbitRepository(
         val relation = data.relations.firstOrNull { it.id == relationId } ?: return
         val otherTitle = task(relation.otherTaskId)?.title ?: "#${relation.otherTaskId}"
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map { task ->
-                    if (task.id != relation.taskId) {
-                        task
-                    } else {
-                        appendTaskActivity(
-                            task.copy(updatedAt = now),
-                            "link_remove",
-                            activityField("target", otherTitle),
-                            now,
-                        )
-                    }
-                },
+            val updatedTasks =
+                updateTaskInData(d, relation.taskId) { task ->
+                    appendTaskActivity(
+                        task.copy(updatedAt = now),
+                        "link_remove",
+                        activityField("target", otherTitle),
+                        now,
+                    )
+                } ?: d
+            updatedTasks.copy(
                 relations = d.relations.map {
                     if (it.id == relationId) it.copy(deletedAt = today, updatedAt = now) else it
                 },
@@ -3196,15 +3409,19 @@ class OrbitRepository(
         if (applied.isEmpty()) return ApplyResult(emptyList())
         val now = nowEpochMillis()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { t ->
-                val slot = byId[t.id] ?: return@map t
-                t.copy(
-                    myDayDate = plan.dayEpochDay,
-                    startDate = plan.dayEpochDay,
-                    startTime = slot.startMinute,
-                    updatedAt = now,
-                )
-            })
+            replaceTasksById(d, byId.keys) { t ->
+                val slot = byId[t.id]
+                if (slot == null) {
+                    t
+                } else {
+                    t.copy(
+                        myDayDate = plan.dayEpochDay,
+                        startDate = plan.dayEpochDay,
+                        startTime = slot.startMinute,
+                        updatedAt = now,
+                    )
+                }
+            }
         }
         return ApplyResult(applied)
     }
@@ -3215,15 +3432,19 @@ class OrbitRepository(
         val byId = applied.associateBy { it.taskId }
         val now = nowEpochMillis()
         mutate { d ->
-            d.copy(tasks = d.tasks.map { t ->
-                val prev = byId[t.id] ?: return@map t
-                t.copy(
-                    startDate = prev.prevStartDate,
-                    startTime = prev.prevStartTime,
-                    myDayDate = prev.prevMyDayDate,
-                    updatedAt = now,
-                )
-            })
+            replaceTasksById(d, byId.keys) { t ->
+                val prev = byId[t.id]
+                if (prev == null) {
+                    t
+                } else {
+                    t.copy(
+                        startDate = prev.prevStartDate,
+                        startTime = prev.prevStartTime,
+                        myDayDate = prev.prevMyDayDate,
+                        updatedAt = now,
+                    )
+                }
+            }
         }
     }
 
@@ -3386,13 +3607,28 @@ class OrbitRepository(
             }
             is SearchCandidates.Ids -> {
                 val ids = candidates.ids
-                index.forEachTaskInOrder(active) { i, task ->
-                    if (task.id in ids) {
-                        val doc = index.docAt(i, task)
-                        if (taskHits.size < SEARCH_LIMIT && doc.matches(qLower)) taskHits += task
-                        if (task.comments.isNotEmpty()) collectComments(task, doc, i)
+                val order = activeOrderOf(active)
+                // 第四十六轮：命中查询只校验候选 id（O(k)），不再遍历整表做成员判定；
+                // 按 (updatedAt 倒序, active 下标升序) 排序与旧桶序遍历逐项一致。
+                val matched = ArrayList<Task>(minOf(ids.size, SEARCH_LIMIT + 8))
+                ids.forEach { id ->
+                    val activeIndex = order[id] ?: return@forEach
+                    val task = active[activeIndex]
+                    if (index.docAt(activeIndex, task).matches(qLower)) matched += task
+                }
+                if (matched.isNotEmpty()) {
+                    if (matched.size > 1) {
+                        matched.sortWith(
+                            compareByDescending<Task> { it.updatedAt }
+                                .thenBy { order[it.id] ?: Int.MAX_VALUE },
+                        )
                     }
-                    true
+                    for (i in 0 until minOf(matched.size, SEARCH_LIMIT)) taskHits += matched[i]
+                }
+                ids.forEach { id ->
+                    val activeIndex = order[id] ?: return@forEach
+                    val task = active[activeIndex]
+                    if (task.comments.isNotEmpty()) collectComments(task, index.docAt(activeIndex, task), activeIndex)
                 }
             }
         }
@@ -3432,24 +3668,19 @@ class OrbitRepository(
             createdAt = now,
         )
         mutate { d ->
-            d.copy(
-                tasks = d.tasks.map {
-                    if (it.id == taskId) {
-                        appendTaskActivity(
-                            it.copy(
-                                attachments = it.attachments + attachment,
-                                updatedAt = now,
-                            ),
-                            "attachment_add",
-                            activityField("target", fileName),
-                            now,
-                        )
-                    } else {
-                        it
-                    }
-                },
-                nextId = next,
-            )
+            val updated =
+                updateTaskInData(d, taskId) { task ->
+                    appendTaskActivity(
+                        task.copy(
+                            attachments = task.attachments + attachment,
+                            updatedAt = now,
+                        ),
+                        "attachment_add",
+                        activityField("target", fileName),
+                        now,
+                    )
+                } ?: d
+            updated.copy(nextId = next)
         }
         return true
     }
@@ -3457,61 +3688,91 @@ class OrbitRepository(
     fun deleteAttachment(taskId: Long, attachmentId: Long) {
         val now = Clock.System.now().toEpochMilliseconds()
         mutate { d ->
-            d.copy(tasks = d.tasks.map {
-                if (it.id == taskId) {
-                    val source = it.attachments.firstOrNull { a -> a.id == attachmentId }
-                    val updated =
-                        it.copy(
-                            attachments = it.attachments.filterNot { a -> a.id == attachmentId },
-                            updatedAt = now,
-                        )
-                    if (source == null) {
-                        updated
-                    } else {
-                        appendTaskActivity(
-                            updated,
-                            "attachment_delete",
-                            activityField("target", source.fileName),
-                            now,
-                        )
-                    }
+            updateTaskInData(d, taskId) { task ->
+                val source = task.attachments.firstOrNull { a -> a.id == attachmentId }
+                val updated =
+                    task.copy(
+                        attachments = task.attachments.filterNot { a -> a.id == attachmentId },
+                        updatedAt = now,
+                    )
+                if (source == null) {
+                    updated
                 } else {
-                    it
+                    appendTaskActivity(
+                        updated,
+                        "attachment_delete",
+                        activityField("target", source.fileName),
+                        now,
+                    )
                 }
-            })
+            } ?: d
         }
     }
 
     // ── 提醒调度 ──────────────────────────────────────────
 
+    /**
+     * 未完成任务的提醒条目（第四十六轮）：REMINDER 倒排候选只含带提醒任务，
+     * 无提醒任务整库 O(1) 返回；候选内按 active 顺序（与旧 flatMap 扫描顺序一致）。
+     */
+    private fun openReminderPairs(predicate: (Reminder) -> Boolean): List<Pair<Task, Reminder>> {
+        val current = derived()
+        val active = current.activeTasks
+        val candidates = ensureFilterIndex(active).reminderCandidates()
+        val out = ArrayList<Pair<Task, Reminder>>()
+        when (candidates) {
+            SearchCandidates.None -> Unit
+            SearchCandidates.Sequential -> {
+                for (task in active) {
+                    if (task.done || task.reminders.isEmpty()) continue
+                    for (reminder in task.reminders) if (predicate(reminder)) out += task to reminder
+                }
+            }
+            is SearchCandidates.Ids -> {
+                val order = activeOrderOf(active)
+                val hits = ArrayList<Pair<Int, Task>>(minOf(candidates.ids.size, 64))
+                candidates.ids.forEach { id ->
+                    val index = order[id] ?: return@forEach
+                    val task = active[index]
+                    if (task.done || task.reminders.isEmpty()) return@forEach
+                    hits += index to task
+                }
+                if (hits.size > 1) hits.sortBy { it.first }
+                for ((_, task) in hits) {
+                    for (reminder in task.reminders) if (predicate(reminder)) out += task to reminder
+                }
+            }
+        }
+        return out
+    }
+
     /** 到期且未通知的 (task, reminder) 对；按时间升序。已完成任务不再提醒（对齐 core）。 */
-    fun dueReminders(now: Long): List<Pair<Task, cn.wait.orbit.cmp.data.model.Reminder>> =
-        activeTasks.flatMap { task ->
-            if (task.done) return@flatMap emptyList()
-            task.reminders.filter { !it.notified && it.remindAt <= now }.map { task to it }
-        }.sortedBy { it.second.remindAt }
+    fun dueReminders(now: Long): List<Pair<Task, Reminder>> =
+        openReminderPairs { !it.notified && it.remindAt <= now }.sortedBy { it.second.remindAt }
+
+    /** 未来未通知的 (task, reminder) 对（启动恢复与系统闹钟重排用）；REMINDER 候选剪枝。 */
+    fun pendingReminders(now: Long): List<Pair<Task, Reminder>> =
+        openReminderPairs { !it.notified && it.remindAt > now }
 
     /** 标记已触发；持续提醒自动排下一次，否则置 notified。 */
     fun markReminderNotified(taskId: Long, reminderId: Long, now: Long = Clock.System.now().toEpochMilliseconds()) {
         val source = task(taskId)?.reminders?.firstOrNull { it.id == reminderId }
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id != taskId) task else {
-                    val reminders = task.reminders.map { reminder ->
-                        if (reminder.id != reminderId) {
-                            reminder
-                        } else if (reminder.isConstant && (reminder.intervalMs ?: 0) > 0) {
-                            reminder.copy(
-                                remindAt = now + ConstantInterval.normalize(reminder.intervalMs),
-                                notified = false,
-                            )
-                        } else {
-                            reminder.copy(notified = true)
-                        }
+            updateTaskInData(d, taskId) { task ->
+                val reminders = task.reminders.map { reminder ->
+                    if (reminder.id != reminderId) {
+                        reminder
+                    } else if (reminder.isConstant && (reminder.intervalMs ?: 0) > 0) {
+                        reminder.copy(
+                            remindAt = now + ConstantInterval.normalize(reminder.intervalMs),
+                            notified = false,
+                        )
+                    } else {
+                        reminder.copy(notified = true)
                     }
-                    task.copy(reminders = reminders)
                 }
-            })
+                task.copy(reminders = reminders)
+            } ?: d
         }
         val title = task(taskId)?.title ?: "任务提醒"
         if (source?.isConstant == true) {
@@ -3540,13 +3801,13 @@ class OrbitRepository(
         val reminder = current.reminders.firstOrNull { it.id == reminderId } ?: return
         val at = baseMillis + minutes * 60_000L
         mutate { d ->
-            d.copy(tasks = d.tasks.map { task ->
-                if (task.id != taskId) task else task.copy(
+            updateTaskInData(d, taskId) { task ->
+                task.copy(
                     reminders = task.reminders.map {
                         if (it.id == reminderId) it.copy(remindAt = at, notified = false) else it
                     },
                 )
-            })
+            } ?: d
         }
         logNotification("snooze", taskId, current.title)
         ReminderPlatform.schedule(
@@ -4346,8 +4607,8 @@ class OrbitRepository(
                     updatedAt = now,
                 )
                 mutate { d ->
-                    d.copy(
-                        tasks = d.tasks.map { if (it.id == local.id) restored else it },
+                    val updated = updateTaskInData(d, local.id) { restored } ?: d
+                    updated.copy(
                         syncConflicts = d.syncConflicts.map {
                             if (it.id == id) it.copy(resolution = "restored", resolvedAt = now) else it
                         },

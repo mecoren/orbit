@@ -31,7 +31,6 @@ import cn.wait.orbit.cmp.core.time.startOfWeek
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
-import cn.wait.orbit.cmp.data.collectWeeklyReview
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
@@ -63,9 +62,12 @@ fun WeeklyReviewSheet(
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val nextMonday = dateFromEpochDay(today).startOfWeek().toEpochDays().toInt() + 7
-    val scoped = (if (projectId != null) state.repo.allActiveTasks else state.repo.activeTasks)
-        .filter { projectId == null || it.projectId == projectId }
-    val buckets = remember(scoped, today) { collectWeeklyReview(scoped, today) }
+    // 第四十六轮：逾期/无日期/停滞倒排候选 + 精确校验；remember 按修订号键控，
+    // 不再每次重组重新 filter 全量 activeTasks（旧 scoped 新列表还会让 remember 失效）。
+    val buckets =
+        remember(state.repo.tasksRevision, state.repo.projectsRevision, projectId, today) {
+            state.repo.weeklyReview(today, projectId)
+        }
     var step by remember { mutableStateOf(0) }
     var handled by remember { mutableStateOf(emptySet<Long>()) }
 
