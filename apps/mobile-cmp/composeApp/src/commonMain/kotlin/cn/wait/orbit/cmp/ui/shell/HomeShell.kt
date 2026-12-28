@@ -196,11 +196,16 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                     val pagerState = rememberPagerState(
                         initialPage = bottomModules.indexOf(state.activeModule).coerceAtLeast(0),
                     ) { bottomModules.size.coerceAtLeast(1) }
+                    val reduceMotion = cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion.current
                     // 点击底栏切换模块时弹簧动画到目标页；滑动落定后再回写模块选中态。
-                    LaunchedEffect(state.activeModule, bottomModules) {
+                    LaunchedEffect(state.activeModule, bottomModules, reduceMotion) {
                         val target = bottomModules.indexOf(state.activeModule)
                         if (target >= 0 && pagerState.currentPage != target) {
-                            pagerState.springAnimateToPage(target)
+                            if (reduceMotion) {
+                                pagerState.scrollToPage(target)
+                            } else {
+                                pagerState.springAnimateToPage(target)
+                            }
                         }
                     }
                     if (pagerMode) {

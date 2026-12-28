@@ -31,7 +31,7 @@ const allFiles = [
   path.join(ROOT, "composeApp", "src", "iosMain", "kotlin"),
   path.join(ROOT, "desktopApp", "src", "main", "kotlin"),
 ].flatMap(walk);
-const counts = { hex: 0, white: 0, black: 0, duration: 0, println: 0, todo: 0, material: 0 };
+const counts = { hex: 0, white: 0, black: 0, duration: 0, println: 0, todo: 0, material: 0, haptic: 0 };
 const hits = [];
 for (const file of files) {
   const rel = path.relative(ROOT, file).split(path.sep).join("/");
@@ -68,17 +68,22 @@ for (const file of allFiles) {
       counts.material++;
       hits.push(`${rel}:${i + 1} Material 组件：${line.trim()}`);
     }
+    // 第四十六轮：触感一律经 HapticPolicy/performOrbitHaptic（禁止 UI 裸 HapticFeedbackType / performHapticFeedback）。
+    if (/HapticFeedbackType\.|performHapticFeedback\(/.test(line) && !rel.endsWith("data/HapticPolicy.kt")) {
+      counts.haptic++;
+      hits.push(`${rel}:${i + 1} 裸触感：${line.trim()}`);
+    }
   });
 }
 
-const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0 };
+const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0, haptic: 0 };
 const failures = [];
 for (const key of Object.keys(limits)) {
   if (counts[key] > limits[key]) {
     failures.push(`${key}=${counts[key]} > ${limits[key]}`);
   }
 }
-console.log(`[style-check] files=${files.length}/${allFiles.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration} println=${counts.println} todo=${counts.todo} material=${counts.material}`);
+console.log(`[style-check] files=${files.length}/${allFiles.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration} println=${counts.println} todo=${counts.todo} material=${counts.material} haptic=${counts.haptic}`);
 for (const hit of hits.slice(0, 20)) console.log(`  ${hit}`);
 if (failures.length) {
   console.error(`[style-check] FAIL：\n  ${failures.join("\n  ")}`);

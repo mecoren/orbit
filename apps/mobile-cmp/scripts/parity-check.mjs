@@ -678,6 +678,32 @@ check('第四十六轮阶段二：拼音/首字母搜索 + 列表键盘工作流
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round46FeatureTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round46FeatureUiTest.kt')));
 
+const r46OrbitMotion = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitMotion.kt');
+const r46OrbitComponents = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+const r46MonthGrid = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMonthGrid.kt');
+const r46Palette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+const r46Overlay = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt');
+const r46HomeShell = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
+const r46Calendar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/CalendarScreen.kt');
+const r46StyleCheck = readFileSync(join(appRoot, 'scripts/style-check.mjs'), 'utf8');
+check('第四十六轮阶段三：动效减弱合规 + a11y 语义 + 空态/反馈一致 + 裸触感门禁',
+  r46OrbitMotion.includes('fun <T> orbitTransition(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitStrikethrough.kt').includes('LocalOrbitReduceMotion.current') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt').includes('orbitTransition') &&
+  r46OrbitComponents.includes('orbitTransition<Color>') && r46OrbitComponents.includes('mergeDescendants = true') &&
+  r46OrbitComponents.includes('compact: Boolean = false') &&
+  r46MonthGrid.includes('this.selected = isSelected') && r46MonthGrid.includes('contentDescription = "${year}年${month}月${day}日"') &&
+  r46Palette.includes('this.selected = selected') && r46Palette.includes('bringIntoViewRequester(bringIntoView)') &&
+  r46Overlay.includes('LiveRegionMode.Polite') && r46Overlay.includes('minHeight = 48.dp') &&
+  r46Overlay.includes('EnterTransition.None') &&
+  r46HomeShell.includes('pagerState.scrollToPage(target)') &&
+  r46Calendar.includes('agendaListState.scrollToItem') && r46Calendar.includes('goToYear(') &&
+  r46TaskList.includes('EnterTransition.None') && r46TaskList.includes('OrbitMotion.dragLiftScale') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt').includes('OrbitMotion.dragLiftScale') &&
+  r46StyleCheck.includes('counts.haptic') && r46StyleCheck.includes('裸触感') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round46ExpressionTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round46ExpressionUiTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

@@ -121,3 +121,15 @@ fun orbitSpring(
     } else {
         spring(dampingRatio = dampingRatio, stiffness = stiffness)
     }
+
+/** 通用值过渡规格（颜色等非 Float 目标；减弱动态时落 snap()）。 */
+@Composable
+fun <T> orbitTransition(
+    durationMillis: Int,
+    easing: Easing = OrbitMotion.standard,
+): AnimationSpec<T> =
+    if (LocalOrbitReduceMotion.current || durationMillis <= 0) {
+        snap()
+    } else {
+        tween(durationMillis = durationMillis, easing = easing)
+    }

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -110,11 +111,12 @@ fun SwipeTaskRow(
             OrbitCardEdge.SINGLE -> RoundedCornerShape(14.dp)
         }
         Box(modifier = Modifier.fillMaxWidth()) {
-            // 动作层常驻两侧：行体滑动即揭示，避免逐帧改宽度触发重组。
+            // 动作层常驻两侧：行体滑动即揭示，避免逐帧改宽度触发重组；隐藏动作文案不进无障碍树。
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clip(actionShape),
+                    .clip(actionShape)
+                    .clearAndSetSemantics { },
             ) {
                 Box(
                     modifier = Modifier

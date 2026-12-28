@@ -1,7 +1,6 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,7 +19,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion
 import cn.wait.orbit.cmp.core.theme.OrbitMotion
+import cn.wait.orbit.cmp.core.theme.orbitTween
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -54,6 +55,8 @@ fun OrbitStrikethroughText(
     highlightQueries: List<String> = emptyList(),
 ) {
     val progress = remember { Animatable(if (done) 1f else 0f) }
+    val reduceMotion = LocalOrbitReduceMotion.current
+    val spec = orbitTween(OrbitMotion.strikethrough, OrbitMotion.standard)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val annotated = remember(text, highlightQuery, highlightQueries, highlightColor) {
         val ranges =
@@ -76,11 +79,12 @@ fun OrbitStrikethroughText(
             }
         }
     }
-    LaunchedEffect(done) {
-        progress.animateTo(
-            targetValue = if (done) 1f else 0f,
-            animationSpec = tween(OrbitMotion.strikethrough, easing = OrbitMotion.standard),
-        )
+    LaunchedEffect(done, reduceMotion) {
+        if (reduceMotion) {
+            progress.snapTo(if (done) 1f else 0f)
+        } else {
+            progress.animateTo(targetValue = if (done) 1f else 0f, animationSpec = spec)
+        }
     }
     Text(
         text = annotated,

@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,7 +58,9 @@ import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.OrbitHapticAction
 import cn.wait.orbit.cmp.data.planProjectIndent
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -584,7 +585,7 @@ private fun ProjectRow(
                 .combinedClickable(
                     onClick = { latestClick() },
                     onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        performOrbitHaptic(haptics, OrbitHapticAction.LONG_PRESS)
                         latestLongPress()
                     },
                 )
@@ -645,7 +646,7 @@ private fun ProjectRow(
                         detectDragGestures(
                             onDragStart = {
                                 dragging = true
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                performOrbitHaptic(haptics, OrbitHapticAction.DRAG_START)
                             },
                             onDragCancel = {
                                 dragging = false

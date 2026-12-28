@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,10 +44,13 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.EisenhowerQuadrant
+import cn.wait.orbit.cmp.data.OrbitHapticAction
 import cn.wait.orbit.cmp.data.groupEisenhower
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.nextWindowLimit
+import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
@@ -239,10 +243,10 @@ private fun QuadrantCell(
                 .weight(1f),
         ) {
             if (tasks.isEmpty()) {
-                Text(
-                    "没有任务",
-                    color = colors.secondaryText,
-                    fontSize = 12.sp,
+                OrbitEmptyState(
+                    icon = OrbitIconName.layoutGrid,
+                    title = "没有任务",
+                    compact = true,
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
@@ -302,6 +306,7 @@ private fun QuadrantRow(
     onToggleSelect: (Long) -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val completionFlash = rememberCompletionFlash(task.done)
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
@@ -398,6 +403,7 @@ private fun QuadrantRow(
                 .size(32.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button) {
+                    performOrbitHaptic(haptics, if (favorite) OrbitHapticAction.FAVORITE_OFF else OrbitHapticAction.FAVORITE_ON)
                     state.undoable(if (favorite) "已取消收藏" else "已收藏") {
                         state.repo.toggleFavorite(task.id)
                     }

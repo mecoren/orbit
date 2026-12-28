@@ -25,6 +25,8 @@ class Round45ExpressionTest {
                 OrbitHapticAction.SWIPE_THRESHOLD to OrbitHapticKind.CONFIRM,
                 OrbitHapticAction.SWIPE_COMMIT to OrbitHapticKind.CONFIRM,
                 OrbitHapticAction.DELETE_CONFIRM to OrbitHapticKind.CONFIRM,
+                OrbitHapticAction.LONG_PRESS to OrbitHapticKind.CONFIRM,
+                OrbitHapticAction.PRESS to OrbitHapticKind.CONFIRM,
             )
         assertEquals(OrbitHapticAction.entries.toSet(), expected.keys, "新增动作必须补齐触感策略")
         for ((action, kind) in expected) {
