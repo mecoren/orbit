@@ -1,8 +1,9 @@
-//! 设置页共享原语（A4）：分区卡标题/脚注、68px 设置行、标题列、只读信息行、
+//! 设置页共享原语（A4）：分组标题/脚注、68px 设置行、标题列、只读信息行、
 //! 分节小标题与空态行。
 //!
-//! 设置页各分区不再各自拼装行结构；间距/字号/分隔线口径集中在这里，
-//! 后续新增设置项直接复用（与 Argus `pages/settings/cards.rs` 同语言）。
+//! 布局按 Arke `settings_panel/rows.rs` 口径（卡外分组标题 + 卡内 min-h 行 +
+//! 左侧 20px 图标列）；设置页各分区不再各自拼装行结构，间距/字号/分隔线
+//! 口径集中在这里，后续新增设置项直接复用。
 
 use std::cell::RefCell;
 
@@ -12,12 +13,11 @@ use gpui_kit::*;
 use crate::theme::Palette;
 
 use super::tokens::{
-    FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    FONT_SM, FONT_TINY, FONT_XS, ICON_MD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    SPACE_XXS,
 };
 use super::widgets;
 
-/// 分区卡标题字号（任务规格 18；tokens 无 18 档）。
-pub(crate) const SECTION_TITLE_SIZE: f32 = 18.0;
 /// 行标题列宽。
 pub(crate) const LABEL_WIDTH: f32 = 132.0;
 
@@ -322,59 +322,88 @@ fn located_tint_for_title(title: &str) -> Option<f32> {
     })
 }
 
-/// 分区卡标题块：18px 标题 + 12px 说明。
-pub fn card_header(p: &Palette, title: &'static str, description: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .px(px(SPACE_XL))
-        .pt(px(SPACE_XL))
-        .pb(px(SPACE_LG))
-        .gap(px(SPACE_XS))
-        .child(
-            div()
-                .text_size(crate::theme::font(SECTION_TITLE_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.ink)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .child(description),
-        )
+/// 侧导航选中项底色（Arke `selection()`：主文字 10% 叠在纸面上）。
+pub fn nav_selection(p: &Palette) -> Hsla {
+    if p.dark {
+        crate::theme::mix(p.layer, p.ink, 0.10)
+    } else {
+        crate::theme::mix(p.card(), p.ink, 0.10)
+    }
 }
 
-/// 分区卡标题块（带「未接入」状态胶囊）。
-pub fn card_header_with_badge(p: &Palette, title: &'static str, description: &'static str) -> Div {
+/// Arke 分组标题（卡片外）：13px 半粗 muted + 可选 12px faint 说明。
+///
+/// 与 Argus `rows.rs` 的 `group_with` 同口径：`pt 16 / pb 8 / px 4`，
+/// 卡片本体由调用方接在后面；说明为空时不占行。
+pub fn group_header(
+    p: &Palette,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+) -> Div {
+    let title: SharedString = title.into();
+    let description: SharedString = description.into();
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_XXS))
+        .pt(px(SPACE_XL))
+        .pb(px(SPACE_MD))
+        .px(px(SPACE_XS))
+        .child(
+            div()
+                .text_size(crate::theme::font(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(title),
+        );
+    if !description.is_empty() {
+        block = block.child(
+            div()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.faint)
+                .child(description),
+        );
+    }
+    block
+}
+
+/// 分组块 = 卡外分组标题 + 卡片本体（Arke `group_with` 同口径）。
+pub fn group_box(
+    p: &Palette,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    body: impl IntoElement,
+) -> Div {
     div()
         .flex()
         .flex_col()
-        .px(px(SPACE_XL))
-        .pt(px(SPACE_XL))
-        .pb(px(SPACE_LG))
-        .gap(px(SPACE_XS))
-        .child(
+        .w_full()
+        .child(group_header(p, title, description))
+        .child(body)
+}
+
+/// 设置分区卡：页内说明行 + 卡片本体。
+///
+/// 分区名由页面标题行（H1 24px）给出，卡内不再重复 18px 标题；说明降为
+/// H1 下方 13px muted 一行（Arke 页面无描述字段，说明只留在分组注释位）。
+pub fn section_card(
+    p: &Palette,
+    description: impl Into<SharedString>,
+    body: impl IntoElement,
+) -> Div {
+    let description: SharedString = description.into();
+    let mut root = div().flex().flex_col().w_full();
+    if !description.is_empty() {
+        root = root.child(
             div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .child(
-                    div()
-                        .text_size(crate::theme::font(SECTION_TITLE_SIZE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink)
-                        .child(title),
-                )
-                .child(widgets::pill("未接入", p.warn.opacity(0.16), p.warn)),
-        )
-        .child(
-            div()
-                .text_size(crate::theme::font(FONT_XS))
+                .px(px(SPACE_XS))
+                .pb(px(SPACE_MD))
+                .text_size(crate::theme::font(13.))
                 .text_color(p.muted)
                 .child(description),
-        )
+        );
+    }
+    root.child(body)
 }
 
 /// 卡脚注：分隔线 + 11px faint 说明。
@@ -389,14 +418,17 @@ pub fn card_footer(p: &Palette, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// 68px 行容器（最后一行不画分隔线）。
+/// 行容器（Arke `row_with` 口径：min-h ≥ 68、px 16、py 12，末行不画分隔线）。
+///
+/// 用 `min_h` 而非定高：说明换行或自带输入框的行可以自然撑高，不再被裁切。
 pub fn row_frame(p: &Palette, last: bool) -> Div {
     let mut row = div()
         .flex()
         .items_center()
         .gap(px(SPACE_XL))
-        .h(px(crate::theme::settings_row_height()))
-        .px(px(SPACE_XL));
+        .min_h(px(crate::theme::settings_row_height()))
+        .px(px(SPACE_XL))
+        .py(px(SPACE_LG));
     if !last {
         row = row.border_b_1().border_color(p.stroke);
     }
@@ -434,7 +466,7 @@ pub fn label_cell(p: &Palette, title: impl Into<SharedString>) -> Div {
         .h_full()
         .flex()
         .items_center()
-        .gap(px(SPACE_MD));
+        .gap(px(SPACE_XL));
     // 深链定位高亮：整行底色延伸到行首（左移 16px 覆盖行内边距）并向右延伸，
     // 由卡片 `overflow_hidden` 裁到卡缘；同级尾部控件在其后绘制，保持可点。
     if let Some(tint) = located_tint_for_title(title.as_ref()) {
@@ -467,7 +499,8 @@ pub fn label_cell(p: &Palette, title: impl Into<SharedString>) -> Div {
             .flex()
             .items_center()
             .justify_center()
-            .child(widgets::icon(icon, 20., p.ink)),
+            // Arke `row_icon`：20px 图标列内放 16px muted 图标，不抢正文墨色。
+            .child(widgets::icon(icon, ICON_MD, p.muted)),
     )
     .child(column)
 }

@@ -37,10 +37,9 @@ use crate::service;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::settings::{
-    LABEL_WIDTH, LOCATED_DURATION_SECS, LocatedScope, SECTION_TITLE_SIZE, SETTINGS_SECTIONS,
-    card_footer, card_header, card_header_with_badge, empty_row, info_row, label_cell,
-    located_tint, message_line, row_frame, search_settings, section_subtitle, setting_meta,
-    warning_line,
+    LABEL_WIDTH, LOCATED_DURATION_SECS, LocatedScope, SETTINGS_SECTIONS, card_footer, empty_row,
+    group_box, group_header, info_row, label_cell, located_tint, message_line, nav_selection,
+    row_frame, search_settings, section_card, section_subtitle, setting_meta, warning_line,
 };
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -71,10 +70,10 @@ struct PendingRestore {
     label: String,
 }
 
-/// 左栏宽度（任务规格：180px）。
-const NAV_WIDTH: f32 = 184.0;
-/// 右侧内容区最大宽度。
-const CONTENT_MAX_WIDTH: f32 = 720.0;
+/// 左栏宽度（Arke `nav_w = width_for_text(208)` 同口径）。
+const NAV_WIDTH: f32 = 208.0;
+/// 右侧内容区最大宽度（Arke `page_max_w = 1000`）。
+const CONTENT_MAX_WIDTH: f32 = 1000.0;
 /// 分段选择器单段高度。
 const SEGMENT_HEIGHT: f32 = 26.0;
 
@@ -1138,13 +1137,13 @@ impl SettingsPage {
                 .items_center()
                 .w_full()
                 .gap(px(SPACE_MD))
-                .child(widgets::icon(icons::SEARCH, ICON_LG, p.accent))
+                .child(widgets::icon(icons::SEARCH, ICON_LG, p.muted))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(crate::theme::font(SECTION_TITLE_SIZE))
+                        .text_size(crate::theme::font(FONT_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.ink)
                         .child(format!("搜索设置「{query}」")),
@@ -1230,12 +1229,12 @@ impl SettingsPage {
                     }))
                     .child(
                         div()
-                            .w(px(ICON_XL))
+                            .w(px(20.))
                             .flex_shrink_0()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(widgets::icon(icon, ICON_XL, p.ink)),
+                            .child(widgets::icon(icon, ICON_MD, p.muted)),
                     )
                     .child(
                         div()
@@ -1274,15 +1273,11 @@ impl SettingsPage {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .gap(px(SPACE_XS))
-                    .child(
-                        div()
-                            .px(px(SPACE_XS))
-                            .text_size(crate::theme::font(FONT_SM))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.muted)
-                            .child(SETTINGS_SECTIONS[section_index as usize]),
-                    )
+                    .child(group_header(
+                        p,
+                        SETTINGS_SECTIONS[section_index as usize],
+                        "",
+                    ))
                     .child(widgets::card(p).child(body)),
             );
         }
@@ -4540,11 +4535,7 @@ impl SettingsPage {
     }
 
     fn conflicts_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = widgets::card(p).child(card_header(
-            p,
-            "冲突记录",
-            "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
-        ));
+        let mut card = widgets::card(p);
 
         // 筛选：待处理 / 全部（Tauri 冲突页签同语义）。列表分页截断时
         // 角标取 core 权威计数（count_conflicts），不再按当前页长度冒充总数。
@@ -4931,7 +4922,12 @@ impl SettingsPage {
                     })),
             );
         }
-        card.child(footer).into_any_element()
+        section_card(
+            p,
+            "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
+            card.child(footer),
+        )
+        .into_any_element()
     }
 
     /// 内容区按分区分发渲染。
@@ -4985,18 +4981,28 @@ impl SettingsPage {
             .unwrap_or("等待数据");
 
         let mut card = widgets::card(p)
-            .child(card_header(
+            .child(info_row(
                 p,
-                "日历",
-                "任务日期的语义底座：节假日的放假日与调休补班日由 orbit-core 缓存，日历视图按同一份数据渲染。",
+                "内置节假日",
+                SharedString::from(format!(
+                    "{} 条（{} 年，无需联网）",
+                    self.holiday_builtin,
+                    orbit_core::api::holiday_api::HOLIDAY_BUILTIN_YEAR
+                )),
+                false,
             ))
-            .child(info_row(p, "内置节假日", SharedString::from(format!(
-                "{} 条（{} 年，无需联网）",
-                self.holiday_builtin,
-                orbit_core::api::holiday_api::HOLIDAY_BUILTIN_YEAR
-            )), false))
-            .child(info_row(p, "上次更新", SharedString::from(last_update), false))
-            .child(info_row(p, "上次尝试", SharedString::from(last_attempt), false))
+            .child(info_row(
+                p,
+                "上次更新",
+                SharedString::from(last_update),
+                false,
+            ))
+            .child(info_row(
+                p,
+                "上次尝试",
+                SharedString::from(last_attempt),
+                false,
+            ))
             .child(info_row(
                 p,
                 "连续失败",
@@ -5326,7 +5332,12 @@ impl SettingsPage {
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
         }
-        card.into_any_element()
+        section_card(
+            p,
+            "任务日期的语义底座：节假日的放假日与调休补班日由 orbit-core 缓存，日历视图按同一份数据渲染。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 快捷键分区：与 React 版「设置 → 快捷键」同一张只读清单（三组）。
@@ -5336,11 +5347,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut card = widgets::card(p).child(card_header(
-            p,
-            "模板",
-            "任务模板存于 orbit-core 的 todo_templates 表；模板是自包含 JSON（标题 / 备注 / 优先级 / 截止偏移 / 子任务），不引用项目与标签 id。",
-        ));
+        let mut card = widgets::card(p);
         card = card.child(
             row_frame(p, false)
                 .child(
@@ -5476,7 +5483,11 @@ impl SettingsPage {
             card = card.child(message_line(p, message));
         }
 
-        let mut root = div().flex().flex_col().gap(px(SPACE_XL)).child(card);
+        let mut root = div().flex().flex_col().child(section_card(
+            p,
+            "任务模板存于 orbit-core 的 todo_templates 表；模板是自包含 JSON（标题 / 备注 / 优先级 / 截止偏移 / 子任务），不引用项目与标签 id。",
+            card,
+        ));
         if self.template_editor_open {
             root = root.child(self.template_editor_card(p, window, cx));
         }
@@ -5498,16 +5509,7 @@ impl SettingsPage {
             5 => "5",
             _ => "0",
         };
-        widgets::card(p)
-            .child(card_header(
-                p,
-                if self.template_editing_id.is_some() {
-                    "编辑模板"
-                } else {
-                    "新建模板"
-                },
-                "只保存有值字段；空字符串不会写进 payload。",
-            ))
+        let card = widgets::card(p)
             .child(self.input_row(p, "名称", &self.template_name, false, window, cx))
             .child(self.input_row(p, "标题", &self.template_title, false, window, cx))
             .child(
@@ -5603,18 +5605,23 @@ impl SettingsPage {
                                 )),
                             ),
                     ),
-            )
-            .into_any_element()
+            );
+        group_box(
+            p,
+            if self.template_editing_id.is_some() {
+                "编辑模板"
+            } else {
+                "新建模板"
+            },
+            "只保存有值字段；空字符串不会写进 payload。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 通知分区：`notification_log` 最近 50 条 + 清空。
     fn notifications_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = widgets::card(p).child(card_header(
-            p,
-            "通知",
-            "提醒到期 / 贪睡 / 完成与启动跳过的轨迹记录在本地通知日志里，只留在本机，不上报。\
-             Windows 关机后仍由系统计划通知提醒；macOS/Linux 仅在应用运行时提醒。",
-        ));
+        let mut card = widgets::card(p);
         if self.notifications.is_empty() {
             card = card.child(empty_row(
                 p,
@@ -5719,18 +5726,19 @@ impl SettingsPage {
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
         }
-        card.into_any_element()
+        section_card(
+            p,
+            "提醒到期 / 贪睡 / 完成与启动跳过的轨迹记录在本地通知日志里，只留在本机，不上报。Windows 关机后仍由系统计划通知提醒；macOS/Linux 仅在应用运行时提醒。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 测试数据分区（DEV-only 内容；与 Tauri 独立 test-data 分类对齐）。
     fn test_data_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         #[cfg(not(debug_assertions))]
         let _ = cx;
-        let card = widgets::card(p).child(card_header(
-            p,
-            "测试数据",
-            "开发构建专用的示例数据播种与清除入口；生产构建不编译该能力。",
-        ));
+        let card = widgets::card(p);
         #[cfg(debug_assertions)]
         let card = card.child(self.dev_seed_section(p, cx));
         #[cfg(not(debug_assertions))]
@@ -5743,16 +5751,17 @@ impl SettingsPage {
                     .child("生产构建不提供测试数据播种入口"),
             ),
         );
-        card.into_any_element()
+        section_card(
+            p,
+            "开发构建专用的示例数据播种与清除入口；生产构建不编译该能力。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 诊断分区：core 诊断快照（库体积 / 表行数 / 墓碑 / 附件缓存）。
     fn diagnostics_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = widgets::card(p).child(card_header(
-            p,
-            "诊断",
-            "排障用的只读快照：库体积、各同步表活行数、墓碑行数与附件缓存占用。全部在本机计算，不上报。",
-        ));
+        let mut card = widgets::card(p);
         card = card.child(
             row_frame(p, false)
                 .child(
@@ -6142,7 +6151,12 @@ impl SettingsPage {
         if let Some(message) = &self.section_message {
             card = card.child(message_line(p, message));
         }
-        card.into_any_element()
+        section_card(
+            p,
+            "排障用的只读快照：库体积、各同步表活行数、墓碑行数与附件缓存占用。全部在本机计算，不上报。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// DEV-only 测试数据播种区：300 / 1,200 / 5,000 三档 + 清除。
@@ -6426,11 +6440,7 @@ impl SettingsPage {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|| "（无法定位设置文件）".to_string());
 
-        let mut card = widgets::card(p).child(card_header(
-            p,
-            "外观",
-            "浅色使用飞书配色，深色使用 Linear 配色；字号与字重会立即写入本机设置。",
-        ));
+        let mut card = widgets::card(p);
         card = card
             .child(segmented_row(
                 p,
@@ -6510,7 +6520,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(card_footer(p, format!("设置文件：{settings_path}")));
-        card.into_any_element()
+        section_card(
+            p,
+            "浅色使用飞书配色，深色使用 Linear 配色；字号与字重会立即写入本机设置。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 数据分区：只读信息 + 打开数据目录。
@@ -6780,12 +6795,7 @@ impl SettingsPage {
             .as_ref()
             .map_or(0, |hashes| hashes.len());
 
-        widgets::card(p)
-            .child(card_header(
-                p,
-                "数据",
-                "本地数据目录、数据库规模与回收站策略；全部数据只保存在这台机器上。",
-            ))
+        let card = widgets::card(p)
             .child(
                 row_frame(p, false).child(label_cell(p, "数据目录")).child(
                     div()
@@ -7411,8 +7421,13 @@ impl SettingsPage {
             ))
             .when_some(self.section_message.clone(), |card, message| {
                 card.child(message_line(p, &message))
-            })
-            .into_any_element()
+            });
+        section_card(
+            p,
+            "本地数据目录、数据库规模与回收站策略；全部数据只保存在这台机器上。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 待办分区：视图 / 排序 / 隐藏已完成（真实读写）。
@@ -7464,12 +7479,7 @@ impl SettingsPage {
             _ => "300000",
         };
 
-        widgets::card(p)
-            .child(card_header(
-                p,
-                "待办",
-                "默认视图、排序、完成态过滤与提醒节奏；都会立即保存到本机。",
-            ))
+        let card = widgets::card(p)
             .child(segmented_row(
                 p,
                 "默认视图",
@@ -7676,8 +7686,13 @@ impl SettingsPage {
             .child(card_footer(
                 p,
                 "回收站保留与每日摘要存 core cfg_kv（本机设置，不随云同步）；预览与提醒节奏存本机 settings.json。",
-            ))
-            .into_any_element()
+            ));
+        section_card(
+            p,
+            "默认视图、排序、完成态过滤与提醒节奏；都会立即保存到本机。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 安全分区：未设置 → 首次启用加密；已设置 → 修改 / 清除主密码。
@@ -7697,7 +7712,7 @@ impl SettingsPage {
         } else {
             "当前为明文库（未设置主密码）：数据仍只保存在本机。"
         };
-        let mut card = widgets::card(p).child(card_header(p, "安全", status));
+        let mut card = widgets::card(p);
         card = card.child(
             row_frame(p, false).child(label_cell(p, "主密码")).child(
                 div()
@@ -7890,7 +7905,7 @@ impl SettingsPage {
                 ),
             );
         }
-        card.into_any_element()
+        section_card(p, status, card).into_any_element()
     }
 
     /// 破坏性确认剩余冷静秒数（0 = 可执行）。
@@ -7987,7 +8002,7 @@ impl SettingsPage {
             })
             .unwrap_or_else(|| "尚未保存同步配置".to_string());
 
-        let mut card = widgets::card(p).child(card_header(p, "同步", status));
+        let mut card = widgets::card(p);
         // 同步账本（`sync_state.json` 只读诊断）：折叠卡，展开才读取。
         let ledger_open = self.sync_ledger_open;
         card = card.child(
@@ -8844,7 +8859,7 @@ impl SettingsPage {
         if let Some(warning) = &self.sync_warning {
             card = card.child(warning_line(p, warning));
         }
-        card.into_any_element()
+        section_card(p, status, card).into_any_element()
     }
 
     /// 备份分区：自动备份偏好 + 本地全量备份列表 + 导出/恢复。
@@ -8855,11 +8870,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let schedule = self.backup_schedule_key();
-        let mut card = widgets::card(p).child(card_header(
-            p,
-            "备份",
-            "全量备份包含业务数据与附件清单；定时备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
-        ));
+        let mut card = widgets::card(p);
         card = card.child(segmented_row(
             p,
             "自动备份",
@@ -9599,7 +9610,12 @@ impl SettingsPage {
         if let Some(message) = &self.sync_message {
             card = card.child(message_line(p, message));
         }
-        card.into_any_element()
+        section_card(
+            p,
+            "全量备份包含业务数据与附件清单；定时备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
+            card,
+        )
+        .into_any_element()
     }
 
     /// 外观分区：字体家族输入行（空 = 系统默认；回车/应用生效，清除恢复默认）。
@@ -9725,11 +9741,6 @@ impl SettingsPage {
     /// 更新日志与桌面 Tauri / 移动端的「关于」读同一份 core 数据源，壳层不维护日志常量。
     fn about_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut card = widgets::card(p)
-            .child(card_header(
-                p,
-                "关于",
-                "循迹（Orbit）本地优先任务管理：数据留在本机，无账号、无遥测。",
-            ))
             .child(info_row(
                 p,
                 "应用",
@@ -9970,10 +9981,14 @@ impl SettingsPage {
             }
         }
 
-        card.child(card_footer(
+        section_card(
             p,
-            "版本信息取自应用清单；更新日志与移动端同源，应用不上报任何遥测数据。",
-        ))
+            "循迹（Orbit）本地优先任务管理：数据留在本机，无账号、无遥测。",
+            card.child(card_footer(
+                p,
+                "版本信息取自应用清单；更新日志与移动端同源，应用不上报任何遥测数据。",
+            )),
+        )
         .into_any_element()
     }
 
@@ -10736,54 +10751,112 @@ impl Render for SettingsPage {
             .as_ref()
             .map(|message| render_error_banner(&palette, message));
         let current = self.section;
-
-        let nav = div()
+        let search_focused = self
+            .section_search
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let search_filled = !query.is_empty();
+        // Arke 搜索框：移到内容区顶部、与内容列同宽；空态 wash 底透明描边，
+        // 已输入转 stroke_strong，聚焦转白底 + 强调描边。
+        let search_field = div()
+            .w_full()
+            .h(px(32.))
             .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .w(px(NAV_WIDTH))
-            .h_full()
-            .bg(palette.layer)
-            .border_r_1()
-            .border_color(palette.stroke)
-            .p(px(SPACE_MD))
-            .gap(px(SPACE_XXS))
+            .items_center()
+            .gap(px(SPACE_SM))
+            .pl(px(SPACE_LG))
+            .pr(px(SPACE_XS))
+            .rounded(px(crate::theme::radius_control()))
+            .border_1()
+            .border_color(if search_focused {
+                palette.accent
+            } else if search_filled {
+                palette.stroke_strong
+            } else {
+                palette.stroke.opacity(0.)
+            })
+            .bg(if search_focused {
+                palette.control
+            } else {
+                palette.hover
+            })
+            .child(widgets::icon(
+                icons::SEARCH,
+                ICON_MD,
+                if search_filled {
+                    palette.muted
+                } else {
+                    palette.faint
+                },
+            ))
             .child(
-                div()
-                    .px(px(SPACE_LG))
-                    .pt(px(SPACE_MD))
-                    .pb(px(SPACE_LG))
-                    .text_size(crate::theme::font(SECTION_TITLE_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.ink)
-                    .child("设置"),
+                div().flex_1().min_w_0().child(
+                    crate::ui::field::input(&self.section_search)
+                        .appearance(false)
+                        .bordered(false)
+                        .accessibility_id("settings-search-input")
+                        .aria_label("搜索设置"),
+                ),
             )
-            .child(
-                div()
-                    .mx(px(SPACE_SM))
-                    .mb(px(SPACE_SM))
-                    .child(crate::ui::field::field(
+            .when(search_filled, |row| {
+                row.child(
+                    widgets::icon_button(
                         &palette,
-                        crate::ui::field::input(&self.section_search)
-                            .appearance(false)
-                            .bordered(false),
-                        crate::ui::field::FieldKind::Boxed,
-                        self.section_search
-                            .read(cx)
-                            .focus_handle(cx)
-                            .is_focused(window),
+                        "settings-search-clear-input",
+                        icons::X,
+                        24.,
+                        false,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| this.clear_section_search(window, cx),
                     )),
-            )
-            .children(SettingsSection::ALL.iter().map(|section| {
-                let section = *section;
-                let active = section == current;
-                // 同步冲突未处理数徽标（进设置即预载，不必先点开分区）。
-                let badge = (section == SettingsSection::SyncConflicts).then(|| {
-                    self.conflicts
-                        .iter()
-                        .filter(|conflict| conflict.resolution == "unresolved")
-                        .count()
-                });
+                )
+            });
+        let search_row = div()
+            .flex_none()
+            .w_full()
+            .px(px(SPACE_XXXL))
+            .pt(px(SPACE_XL))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .child(search_field),
+            );
+        let page_title = div()
+            .w_full()
+            .pb(px(SPACE_MD))
+            .text_size(crate::theme::font(FONT_TITLE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(palette.ink)
+            .child(current.label());
+
+        // Arke 左导航：无标题、无页脚，仅分区行 + 关于前一条分隔线。
+        let mut nav_items: Vec<AnyElement> = Vec::new();
+        for section in SettingsSection::ALL {
+            if section == SettingsSection::About {
+                nav_items.push(
+                    div()
+                        .flex_none()
+                        .h(px(1.))
+                        .mx(px(SPACE_LG))
+                        .my(px(SPACE_XS))
+                        .bg(palette.stroke)
+                        .into_any_element(),
+                );
+            }
+            let active = section == current;
+            // 同步冲突未处理数徽标（进设置即预载，不必先点开分区）。
+            let badge = (section == SettingsSection::SyncConflicts).then(|| {
+                self.conflicts
+                    .iter()
+                    .filter(|conflict| conflict.resolution == "unresolved")
+                    .count()
+            });
+            nav_items.push(
                 nav_item(
                     &palette,
                     section,
@@ -10793,16 +10866,20 @@ impl Render for SettingsPage {
                         this.select_section(section, cx)
                     }),
                 )
-            }))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .px(px(SPACE_LG))
-                    .py(px(SPACE_MD))
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(palette.faint)
-                    .child("改动自动保存 · 本地优先"),
+                .into_any_element(),
             );
+        }
+        let nav = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .w(px(NAV_WIDTH))
+            .h_full()
+            .border_r_1()
+            .border_color(palette.stroke)
+            .p(px(SPACE_MD))
+            .gap(px(SPACE_XXS))
+            .children(nav_items);
 
         let content = crate::ui::scrollbar::scrolled(
             &self.scroll,
@@ -10818,24 +10895,20 @@ impl Render for SettingsPage {
                 .h_full()
                 .track_scroll(&self.scroll)
                 .overflow_y_scroll()
+                .items_center()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .items_center()
                         .w_full()
-                        .py(px(SPACE_XXL))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .w_full()
-                                .max_w(px(CONTENT_MAX_WIDTH))
-                                .px(px(SPACE_XXL))
-                                .gap(px(SPACE_XL))
-                                .children(error_banner)
-                                .child(section_content),
-                        ),
+                        .max_w(px(CONTENT_MAX_WIDTH))
+                        .px(px(SPACE_XXXL))
+                        .pt(px(SPACE_XXXL))
+                        .pb(px(SPACE_XXXL))
+                        .gap(px(SPACE_MD))
+                        .children(error_banner)
+                        .when(query.is_empty(), |column| column.child(page_title))
+                        .child(section_content),
                 ),
         )
         .flex()
@@ -10851,11 +10924,19 @@ impl Render for SettingsPage {
             .w_full()
             .h_full()
             .child(nav)
-            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(search_row)
+                    .child(content),
+            )
     }
 }
 
-/// 左侧导航项：44px 行高，选中态 accent 软底 + accent 文字 + 左侧无竖条（与移动端设置页同语言）。
 /// 冲突表名 → 中文（未收录回落原始表名，不隐藏信息）。
 fn conflict_table_label(table: &str) -> &str {
     match table {
@@ -10881,24 +10962,16 @@ fn nav_item(
     badge: Option<usize>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let active_bg = if p.dark {
-        crate::theme::mix(p.layer, p.ink, 0.07)
-    } else {
-        p.card()
-    };
+    // Arke `nav_category`：32px 行高、px 12、圆角 8、14px 字号；选中态为
+    // 10% 墨色底 + ink 文字/图标，空闲为 muted 文字 + faint 图标，无描边。
+    let active_bg = nav_selection(p);
     let mut item = div()
         .flex()
         .items_center()
         .gap(px(SPACE_MD))
-        .h(px(44.))
-        .px(px(SPACE_MD))
+        .h(px(32.))
+        .px(px(SPACE_LG))
         .rounded(px(crate::theme::radius_control()))
-        .border_1()
-        .border_color(if active {
-            p.stroke
-        } else {
-            p.stroke.opacity(0.)
-        })
         .cursor_pointer()
         .text_size(crate::theme::font(FONT_SM));
     if active {
@@ -10907,9 +10980,9 @@ fn nav_item(
             .text_color(p.ink)
             .font_weight(FontWeight::MEDIUM);
     } else {
-        item = item.text_color(p.ink);
+        item = item.text_color(p.muted);
     }
-    let icon_color = if active { p.ink } else { p.muted };
+    let icon_color = if active { p.ink } else { p.faint };
     let hover_bg = if active { active_bg } else { p.hover };
     item.child(widgets::icon(section.icon(), ICON_MD, icon_color))
         .child(div().flex_1().min_w_0().truncate().child(section.label()))
@@ -10919,7 +10992,7 @@ fn nav_item(
         .id(section.id())
         .role(Role::Button)
         .aria_label(section.label())
-        .hover(|style| style.bg(hover_bg))
+        .hover(move |style| style.bg(hover_bg).text_color(p.ink))
         .on_click(on_click)
 }
 
@@ -11392,11 +11465,7 @@ fn template_summary(payload: &str) -> String {
 /// 分区内的小标题（表格/列表前的分组说明）。
 /// 快捷键分区：与 `?` 帮助面板共用 `logic::SHORTCUT_GROUPS`（Tauri 同一张表）。
 fn shortcuts_card(p: &Palette) -> AnyElement {
-    let mut card = widgets::card(p).child(card_header(
-        p,
-        "快捷键",
-        "全局命令与列表导航键位一览；任意页面按 ? 可随时呼出速查面板。",
-    ));
+    let mut card = widgets::card(p);
     for (title, items) in crate::logic::SHORTCUT_GROUPS {
         card = card.child(section_subtitle(p, title));
         for (key, action) in *items {
@@ -11413,13 +11482,17 @@ fn shortcuts_card(p: &Palette) -> AnyElement {
             );
         }
     }
-    card.child(card_footer(
+    section_card(
         p,
-        format!(
-            "键位来源与 ? 帮助面板同一张表；改键需先改 logic::SHORTCUT_GROUPS。\n{}",
-            crate::hotkey::platform_support_note()
-        ),
-    ))
+        "全局命令与列表导航键位一览；任意页面按 ? 可随时呼出速查面板。",
+        card.child(card_footer(
+            p,
+            format!(
+                "键位来源与 ? 帮助面板同一张表；改键需先改 logic::SHORTCUT_GROUPS。\n{}",
+                crate::hotkey::platform_support_note()
+            ),
+        )),
+    )
     .into_any_element()
 }
 
@@ -11431,11 +11504,17 @@ fn placeholder_card(
     lines: &[&'static str],
     react_entry: &'static str,
 ) -> AnyElement {
-    let mut card = widgets::card(p).child(card_header_with_badge(p, title, description));
+    let mut card = widgets::card(p);
     for line in lines {
         card = card.child(note_line(p, line));
     }
-    card.child(card_footer(p, react_entry)).into_any_element()
+    group_box(
+        p,
+        title,
+        description,
+        card.child(card_footer(p, react_entry)),
+    )
+    .into_any_element()
 }
 
 /// 占位卡正文条目：小圆点 + muted 文案。

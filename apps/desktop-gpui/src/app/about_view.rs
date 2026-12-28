@@ -1,70 +1,76 @@
-//! 关于页：信息 / 更新日志 / 开源许可 / 开源组件。
+//! 关于页：应用信息 / 更新日志 / 开源许可 / 开源组件。
 //!
 //! 拆自 `app.rs`（R5）：只搬运渲染，版本与日志数据来自 orbit-core。
+//! 布局对照 Arke `settings_panel/about.rs`：208px 左导航（无标题、32px 行高、
+//! 10% 墨色选中底）+ 居中内容列（max-w 1000、24 边距、H1 24px 置顶）；
+//! 应用信息页为左图右文的品牌头块 + 卡外分组标题 + 设置页同源行原语。
 
 use super::*;
+
+/// 关于页左导航宽度（Arke `nav_w = width_for_text(208)`）。
+const ABOUT_NAV_WIDTH: f32 = 208.0;
+/// 关于页内容列最大宽度（Arke `page_max_w = 1000`）。
+const ABOUT_CONTENT_MAX_WIDTH: f32 = 1000.0;
 
 impl OrbitApp {
     pub(super) fn about_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current(cx);
-        let mut nav = div()
-            .w(px(theme::NAV_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .p(px(8.))
-            .border_r_1()
-            .border_color(p.stroke)
-            .child(
-                div()
-                    .px(px(8.))
-                    .pt(px(8.))
-                    .pb(px(12.))
-                    .text_size(crate::theme::font(FONT_XXL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child("关于"),
-            );
+        // 左导航：Arke `nav_category` 同款 32px 行 / 14px 字号 / 10% 墨色选中底。
+        let mut nav_items: Vec<AnyElement> = Vec::new();
         for tab in AboutTab::ALL {
             let selected = self.about_tab == tab;
+            let active_bg = crate::ui::settings::nav_selection(&p);
+            let hover_bg = if selected { active_bg } else { p.hover };
             let mut row = div()
                 .id(("about-tab", tab as usize))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(SPACE_MD))
                 .h(px(32.))
-                .px(px(8.))
-                .rounded(px(crate::theme::radius_menu()))
-                .text_size(crate::theme::font(FONT_XS))
+                .px(px(SPACE_LG))
+                .rounded(px(crate::theme::radius_control()))
+                .text_size(crate::theme::font(FONT_SM))
                 .cursor_pointer()
-                .hover(|style| style.bg(p.hover))
+                .hover(move |style| style.bg(hover_bg).text_color(p.ink))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.about_tab = tab;
                     cx.notify();
                 }))
                 .child(widgets::icon(
                     tab.icon(),
-                    ICON_SM,
-                    if selected { p.accent } else { p.muted },
+                    ICON_MD,
+                    if selected { p.ink } else { p.faint },
                 ))
                 .child(tab.label());
             row = if selected {
-                row.bg(p.accent_soft()).text_color(p.accent)
+                row.bg(active_bg)
+                    .text_color(p.ink)
+                    .font_weight(FontWeight::MEDIUM)
             } else {
-                row.text_color(p.ink)
+                row.text_color(p.muted)
             };
-            nav = nav.child(row);
+            nav_items.push(row.into_any_element());
         }
+        let nav = div()
+            .w(px(ABOUT_NAV_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XXS))
+            .p(px(SPACE_MD))
+            .border_r_1()
+            .border_color(p.stroke)
+            .children(nav_items);
 
         let content: AnyElement = match self.about_tab {
-            AboutTab::Info => self.about_info(&p),
+            AboutTab::Info => self.about_info(&p, cx),
             AboutTab::Changelog => Self::about_changelog(&p),
             AboutTab::Licenses => Self::about_licenses(&p),
             AboutTab::Components => self.about_components(&p, cx),
         };
 
+        // 内容区：居中列 max-w 1000，H1 24px 置顶（与设置页同一排版语言）。
         div()
             .flex()
             .flex_1()
@@ -85,9 +91,28 @@ impl OrbitApp {
                         .h_full()
                         .track_scroll(&self.about_scroll)
                         .overflow_y_scroll()
-                        .px(px(24.))
-                        .py(px(24.))
-                        .child(content),
+                        .items_center()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .max_w(px(ABOUT_CONTENT_MAX_WIDTH))
+                                .px(px(SPACE_XXXL))
+                                .pt(px(SPACE_XXXL))
+                                .pb(px(SPACE_XXXL))
+                                .gap(px(SPACE_MD))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .pb(px(SPACE_MD))
+                                        .text_size(crate::theme::font(FONT_TITLE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.ink)
+                                        .child(self.about_tab.label()),
+                                )
+                                .child(content),
+                        ),
                 )
                 .flex()
                 .flex_col()
@@ -97,50 +122,171 @@ impl OrbitApp {
             )
             .into_any_element()
     }
-    /// 关于 → 应用信息：品牌块 + 信息行 + 产品能力。
-    pub(super) fn about_info(&self, p: &Palette) -> AnyElement {
+
+    /// 关于 → 应用信息：Arke 式品牌头块（图标左、文字右）+ 信息行 + 产品能力。
+    pub(super) fn about_info(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         // 用已在内存的加密状态，避免每帧对主密码文件做一次磁盘 stat。
         let encrypted = self.encrypted;
+        let db_mode = if encrypted {
+            "加密（SQLCipher）"
+        } else {
+            "明文（SQLite）"
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XL))
+            .pt(px(SPACE_XS))
+            .pb(px(SPACE_MD))
+            .px(px(SPACE_XS))
+            .child(img(APP_ICON).size(px(64.)).flex_none())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_XXS))
+                    .child(
+                        div()
+                            .font_family(theme::fonts::display())
+                            .text_size(crate::theme::font(FONT_XL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child("循迹"),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(13.))
+                            .text_color(p.muted)
+                            .child("桌面优先 · 本地优先 · 端到端加密"),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(13.))
+                            .text_color(p.muted)
+                            .child(format!(
+                                "版本 v{VERSION} · {}",
+                                crate::about_data::ENGINE_LABEL
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(SPACE_LG))
+                            .pt(px(SPACE_XS))
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child("MIT License · © 2026 Orbit Authors")
+                            .child(
+                                div()
+                                    .id("about-source-link")
+                                    .cursor_pointer()
+                                    .text_color(p.accent)
+                                    .hover(|style| style.text_color(p.accent_ink))
+                                    .child("源码仓库")
+                                    .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                        cx.open_url("https://github.com/mecoren/orbit");
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("about-licenses-link")
+                                    .cursor_pointer()
+                                    .text_color(p.accent)
+                                    .hover(|style| style.text_color(p.accent_ink))
+                                    .child("开源许可")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.about_tab = AboutTab::Licenses;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+
         let rows = [
-            ("应用名称", "循迹（Orbit）".to_string()),
-            ("版本号", format!("v{VERSION}")),
+            (
+                "应用名称",
+                "循迹（Orbit）".to_string(),
+                "icons/info.svg",
+                "应用展示名称",
+            ),
+            (
+                "版本号",
+                format!("v{VERSION}"),
+                "icons/info.svg",
+                "当前构建版本",
+            ),
             (
                 "数据库模式",
-                if encrypted {
-                    "加密（SQLCipher）".to_string()
-                } else {
-                    "明文（SQLite）".to_string()
-                },
+                db_mode.to_string(),
+                "icons/database.svg",
+                "本机数据加密状态",
             ),
-            ("技术栈", crate::about_data::TECH_STACK_LABEL.to_string()),
-            ("界面框架", "GPUI Kit 组件 + 自绘原语".to_string()),
+            (
+                "技术栈",
+                crate::about_data::TECH_STACK_LABEL.to_string(),
+                "icons/layers.svg",
+                "核心与界面运行时",
+            ),
+            (
+                "界面框架",
+                "GPUI Kit 组件 + 自绘原语".to_string(),
+                "icons/layout.svg",
+                "桌面壳渲染层",
+            ),
         ];
-        let last = rows.len() - 1;
-        let mut info = widgets::card(p).w_full().max_w(px(640.));
-        for (index, (label, value)) in rows.into_iter().enumerate() {
-            let mut row = div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.))
-                .h(px(44.))
-                .px(px(16.))
-                .text_size(crate::theme::font(FONT_XS));
-            if index != last {
-                row = row.border_b_1().border_color(p.stroke);
-            }
+        let last = rows.len().saturating_sub(1);
+        let mut info = widgets::card(p).w_full();
+        for (index, (label, value, icon, desc)) in rows.into_iter().enumerate() {
             info = info.child(
-                row.child(div().text_color(p.muted).child(label)).child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.ink)
-                        .child(value),
-                ),
+                crate::ui::settings::row_frame(p, index == last)
+                    .child(
+                        div()
+                            .w(px(20.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(widgets::icon(icon, ICON_MD, p.muted)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(SPACE_XXS))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(desc),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w(px(420.))
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_SM))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink)
+                            .child(value),
+                    ),
             );
         }
 
-        let mut features: Vec<AnyElement> = Vec::new();
-        for (icon, title, desc) in [
+        let features = [
             (
                 icons::LIST,
                 "本地优先",
@@ -161,22 +307,31 @@ impl OrbitApp {
                 "云同步与备份",
                 "WebDAV / S3 / 阿里云 OSS 加密同步，本地全量备份与恢复。",
             ),
-        ] {
-            features.push(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(10.))
-                    .py(px(8.))
-                    .child(widgets::icon(icon, 16., p.accent))
+        ];
+        let last_feature = features.len().saturating_sub(1);
+        let mut feature_card = widgets::card(p).w_full();
+        for (index, (icon, title, desc)) in features.into_iter().enumerate() {
+            feature_card = feature_card.child(
+                crate::ui::settings::row_frame(p, index == last_feature)
                     .child(
                         div()
+                            .w(px(20.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(widgets::icon(icon, ICON_MD, p.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(px(SPACE_XXS))
                             .child(
                                 div()
-                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_size(crate::theme::font(FONT_SM))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.ink)
                                     .child(title),
@@ -187,85 +342,53 @@ impl OrbitApp {
                                     .text_color(p.muted)
                                     .child(desc),
                             ),
-                    )
-                    .into_any_element(),
+                    ),
             );
         }
 
         div()
             .flex()
             .flex_col()
-            .items_center()
-            .gap(px(8.))
             .w_full()
-            .child(img(APP_ICON).size(px(80.)))
-            .child(
-                div()
-                    .font_family(theme::fonts::display())
-                    .text_size(crate::theme::font(p.page_title_size()))
-                    .font_weight(p.page_title_weight())
-                    .text_color(p.ink)
-                    .child("循迹"),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child("桌面优先 · 本地优先 · 端到端加密"),
-            )
-            .child(widgets::pill(
-                format!("v{VERSION}"),
-                p.accent.opacity(0.12),
-                p.accent,
+            .gap(px(SPACE_MD))
+            .child(header)
+            .child(info)
+            .child(crate::ui::settings::group_box(
+                p,
+                "产品能力",
+                "",
+                feature_card,
             ))
-            .child(
-                div()
-                    .mt(px(16.))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(info)
-                    .child(
-                        widgets::card(p)
-                            .w_full()
-                            .max_w(px(640.))
-                            .p(px(16.))
-                            .flex()
-                            .flex_col()
-                            .children(features),
-                    ),
-            )
             .into_any_element()
     }
+
     /// 关于 → 更新日志：core `models::changelog` 全量（与桌面/移动同源）。
     pub(super) fn about_changelog(p: &Palette) -> AnyElement {
         // core 的版本表是编译期常量：进程内缓存一份，滚动时不再逐帧深拷贝。
         static VERSIONS: std::sync::OnceLock<Vec<orbit_core::models::changelog::ChangelogVersion>> =
             std::sync::OnceLock::new();
         let versions = VERSIONS.get_or_init(orbit_core::models::changelog::all);
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .w_full()
-            .max_w(px(760.));
+        let mut list = div().flex().flex_col().gap(px(SPACE_LG)).w_full().child(
+            div()
+                .text_size(crate::theme::font(13.))
+                .text_color(p.muted)
+                .child(format!("版本迭代记录（共 {} 个版本）", versions.len())),
+        );
         for version in versions.iter() {
             let mut card = widgets::card(p)
                 .w_full()
-                .p(px(16.))
+                .p(px(SPACE_XL))
                 .flex()
                 .flex_col()
-                .gap(px(6.));
+                .gap(px(SPACE_SM));
             card = card.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(SPACE_MD))
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_LG))
+                            .text_size(crate::theme::font(FONT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(format!("v{}", version.version)),
@@ -296,13 +419,14 @@ impl OrbitApp {
                     div()
                         .flex()
                         .items_start()
-                        .gap(px(8.))
-                        .py(px(2.))
+                        .gap(px(SPACE_MD))
+                        .py(px(SPACE_XXS))
                         .child(widgets::pill(label, color.opacity(0.12), color))
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(crate::theme::font(FONT_XS))
+                                .min_w_0()
+                                .text_size(crate::theme::font(13.))
                                 .text_color(p.ink)
                                 .child(change.description.clone()),
                         ),
@@ -312,17 +436,19 @@ impl OrbitApp {
         }
         list.into_any_element()
     }
+
     /// 关于 → 开源许可：GPUI 壳实际依赖的许可清单。
     pub(super) fn about_licenses(p: &Palette) -> AnyElement {
-        let mut card = widgets::card(p).w_full().max_w(px(760.));
+        let mut card = widgets::card(p).w_full();
         let last = crate::about_data::LICENSES.len().saturating_sub(1);
         for (index, row) in crate::about_data::LICENSES.iter().enumerate() {
             let mut item = div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .h(px(48.))
-                .px(px(16.))
+                .gap(px(SPACE_LG))
+                .min_h(px(64.))
+                .px(px(SPACE_XL))
+                .py(px(SPACE_LG))
                 .hover(|style| style.bg(p.hover))
                 .cursor_pointer()
                 .id(("license", index))
@@ -330,43 +456,39 @@ impl OrbitApp {
                 .child(
                     div()
                         .flex()
-                        .flex_col()
+                        .flex_1()
                         .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_XXS))
                         .child(
                             div()
-                                .text_size(crate::theme::font(FONT_XS))
+                                .text_size(crate::theme::font(FONT_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.ink)
                                 .child(row.name),
                         )
                         .child(
                             div()
-                                .text_size(crate::theme::font(FONT_TINY))
+                                .text_size(crate::theme::font(FONT_XS))
                                 .text_color(p.accent)
                                 .child(row.homepage.trim_start_matches("https://").to_string()),
                         ),
                 )
-                .child(div().flex_1());
+                .child(widgets::pill(row.license, p.hover_strong, p.muted));
             if index != last {
                 item = item.border_b_1().border_color(p.stroke);
             }
-            card = card.child(item.child(widgets::pill(row.license, p.control, p.muted)));
+            card = card.child(item);
         }
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(SPACE_SM))
             .w_full()
             .child(
                 div()
-                    .text_size(crate::theme::font(FONT_LG))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child("开源许可"),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
+                    .text_size(crate::theme::font(13.))
                     .text_color(p.muted)
                     .child(
                         "循迹基于以下开源项目构建，感谢原作者们的贡献。单击条目可打开项目主页。",
@@ -375,6 +497,7 @@ impl OrbitApp {
             .child(card)
             .into_any_element()
     }
+
     /// 关于 → 开源组件：GPUI 壳的 Rust 直接依赖（版本 / 许可 / 用途），
     /// 带名称/用途筛选与名称排序（Tauri 组件页同能力）。
     pub(super) fn about_components(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -395,7 +518,7 @@ impl OrbitApp {
                 a.name.cmp(b.name)
             }
         });
-        let mut card = widgets::card(p).w_full().max_w(px(760.));
+        let mut card = widgets::card(p).w_full();
         let last = rows.len().saturating_sub(1);
         for (index, row) in rows.iter().enumerate() {
             // F23：行可展开详情（主页 + 打开/复制链接）；筛选/排序后按名称记录展开态。
@@ -407,9 +530,10 @@ impl OrbitApp {
                 .id(("component-row", index))
                 .flex()
                 .items_start()
-                .gap(px(12.))
-                .py(px(10.))
-                .px(px(16.))
+                .gap(px(SPACE_XL))
+                .min_h(px(64.))
+                .px(px(SPACE_XL))
+                .py(px(SPACE_LG))
                 .cursor_pointer()
                 .hover(move |style| style.bg(p.hover))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -426,20 +550,20 @@ impl OrbitApp {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap(px(SPACE_XXS))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
+                                .gap(px(SPACE_MD))
                                 .child(
                                     div()
-                                        .text_size(crate::theme::font(FONT_XS))
+                                        .text_size(crate::theme::font(FONT_SM))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.ink)
                                         .child(row.name),
                                 )
-                                .child(widgets::pill(row.version, p.control, p.muted)),
+                                .child(widgets::pill(row.version, p.hover_strong, p.muted)),
                         )
                         .child(
                             div()
@@ -448,7 +572,7 @@ impl OrbitApp {
                                 .child(row.description),
                         ),
                 )
-                .child(widgets::pill(row.license, p.control, p.muted))
+                .child(widgets::pill(row.license, p.hover_strong, p.muted))
                 .child(widgets::glyph(
                     if expanded {
                         icons::CHEVRON_DOWN
@@ -464,7 +588,7 @@ impl OrbitApp {
                     .items_center()
                     .gap(px(SPACE_MD))
                     .px(px(40.))
-                    .pb(px(10.))
+                    .pb(px(SPACE_LG))
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.muted)
                     .child("主页");
@@ -517,7 +641,7 @@ impl OrbitApp {
         if rows.is_empty() {
             card = card.child(
                 div()
-                    .py(px(24.))
+                    .py(px(SPACE_XXXL))
                     .flex()
                     .justify_center()
                     .text_size(crate::theme::font(FONT_XS))
@@ -528,21 +652,14 @@ impl OrbitApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(SPACE_SM))
             .w_full()
             .child(
                 div()
-                    .text_size(crate::theme::font(FONT_LG))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child("开源组件"),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
+                    .text_size(crate::theme::font(13.))
                     .text_color(p.muted)
                     .child(format!(
-                        "桌面壳共 {} 个 Rust 直接依赖。",
+                        "桌面壳共 {} 个 Rust 直接依赖，点击条目展开主页。",
                         crate::about_data::COMPONENTS.len()
                     )),
             )
@@ -550,14 +667,15 @@ impl OrbitApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(SPACE_SM))
+                    .gap(px(SPACE_MD))
                     .child(
                         div()
-                            .w(px(240.))
-                            .h(px(30.))
+                            .w(px(260.))
+                            .h(px(32.))
                             .rounded(px(crate::theme::radius_control()))
                             .border_1()
                             .border_color(p.stroke)
+                            .bg(p.control)
                             .px(px(SPACE_SM))
                             .child(
                                 crate::ui::field::input(&self.components_filter)
@@ -574,7 +692,7 @@ impl OrbitApp {
                             } else {
                                 "名称 A→Z"
                             },
-                            ButtonKind::Ghost,
+                            ButtonKind::Secondary,
                         )
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _window, cx| {
