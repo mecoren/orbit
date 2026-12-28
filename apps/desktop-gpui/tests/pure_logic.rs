@@ -5836,3 +5836,40 @@ fn logbook_total_hint_only_shows_when_filtered_without_duplicate_wording() {
     assert!(!hint.contains("累计完成"));
     assert!(!hint.contains("共 "));
 }
+
+/// 分隔条预览纯几何：侧栏向右拖变宽、详情栏向左拖变宽；预览线对准目标面板边缘，
+/// 目标宽度按各自合规区间钳制（详情栏还受视口 45% 上限收紧）。
+#[test]
+fn split_preview_advance_clamps_width_and_anchors_guide_line() {
+    use orbit_gpui::ui::splitter::{SplitPreview, SplitSide};
+
+    // 侧栏：从 248 起向右拖 100 → 348，预览线 x = 宽度。
+    let sidebar = SplitPreview::start(SplitSide::Sidebar, 244., 248., 1280.);
+    let moved = sidebar.advance(344., 1280.);
+    assert_eq!((moved.width, moved.line_x), (348., 348.));
+    // 钳制：拖过右上限 / 左下限。
+    assert_eq!(sidebar.advance(2000., 1280.).width, theme::NAV_MAX_WIDTH);
+    assert_eq!(sidebar.advance(-2000., 1280.).width, theme::NAV_MIN_WIDTH);
+
+    // 详情栏：从 348 起向左拖 100 → 448；预览线贴视口右缘内缩纸面间距后的卡片左缘。
+    let gap = f32::from(theme::paper_gap());
+    let details = SplitPreview::start(SplitSide::Details, 800., 348., 1280.);
+    assert_eq!(details.line_x, 1280. - gap - 348.);
+    let moved = details.advance(700., 1280.);
+    assert_eq!(moved.width, 448.);
+    assert_eq!(moved.line_x, 1280. - gap - 448.);
+    // 向右拖变窄 → 钳到下限 280；1920 宽视口向左拖满 → 钳到 640。
+    assert_eq!(
+        details.advance(2000., 1280.).width,
+        theme::DETAILS_MIN_WIDTH
+    );
+    assert_eq!(
+        details.advance(-2000., 1920.).width,
+        theme::DETAILS_MAX_WIDTH
+    );
+    // 窄视口：按 45% 视口上限收紧（900 * 0.45 = 405）。
+    let narrow = SplitPreview::start(SplitSide::Details, 600., 348., 900.);
+    let widened = narrow.advance(-2000., 900.);
+    assert_eq!(widened.width, 900. * theme::DETAILS_WINDOW_SHARE);
+    assert_eq!(widened.line_x, 900. - gap - widened.width);
+}

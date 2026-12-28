@@ -13,7 +13,8 @@
 //! - [`tooltip`] 12px 系统提示浮层；
 //! - [`scrollbar`] Argus 自绘滚动条（10px 槽 / 4px 拇指 / 轨道按压连翻）；
 //! - [`shell`] 窗口按钮、页签、导航行、状态栏片段；
-//! - [`skeleton`] 加载骨架（呼吸脉动块 + 读屏「加载中」）。
+//! - [`skeleton`] 加载骨架（呼吸脉动块 + 读屏「加载中」）；
+//! - [`splitter`] 分隔条调宽（全局指针跟踪面 + 拖拽预览线）。
 
 pub mod field;
 pub mod flip;
@@ -30,6 +31,7 @@ pub mod shell;
 pub mod skeleton;
 pub mod smooth_scroll;
 pub mod spinner;
+pub mod splitter;
 pub mod toast;
 pub mod toggle;
 pub mod tokens;

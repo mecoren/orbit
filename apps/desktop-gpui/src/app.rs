@@ -41,6 +41,7 @@ use crate::ui::menu::{MenuAnchor, MenuHost, MenuIconButton, MenuItem as OrbitMen
 use crate::ui::motion;
 use crate::ui::select::SelectHost;
 use crate::ui::shell;
+use crate::ui::splitter;
 use crate::ui::tokens::*;
 use crate::ui::tooltip::TooltipHost;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -86,6 +87,7 @@ mod menus;
 mod navigation;
 mod queries;
 mod sidebar;
+mod splitter_drag;
 mod writes;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -782,14 +784,16 @@ pub struct OrbitApp {
     details_open: bool,
     /// 详情面板宽度（Argus 可拖 248–520；默认 348，落盘 settings.json）。
     details_width: f32,
-    /// 详情面板拖拽起点：(按下时指针 x, 起始宽度)。
-    details_drag: Option<(f32, f32)>,
+    /// 详情栏拖拽提交帧标记：`todo_surface` 据此把宽度过渡时长压成 0，
+    /// 避免松手后再走 250ms 动画逐帧整页重排（渲染时用后即清）。
+    details_snap: bool,
+    /// 分隔条调宽预览视图（侧栏 / 详情栏共用）：拖拽期间只重绘它的预览线，
+    /// 不 notify 宿主，侧栏 / Chrome / 详情等缓存子视图保持上帧 prepaint。
+    resize_guide: Entity<splitter::ResizeGuide>,
     /// 详情分隔条键盘焦点（←/→/Home/End 调宽）。
     details_resize_focus: FocusHandle,
     /// 侧栏展开宽度（150–320；默认 184，落盘 settings.json）。
     sidebar_width: f32,
-    /// 侧栏拖拽起点：(按下时指针 x, 起始宽度)。
-    sidebar_drag: Option<(f32, f32)>,
     /// 侧栏分隔条键盘焦点（←/→/Home/End 调宽）。
     sidebar_resize_focus: FocusHandle,
     /// 项目拖拽落点（悬停项目 id / 意图 / 上下半区）；None = 未拖拽。
@@ -1379,6 +1383,7 @@ impl OrbitApp {
         let view_options_focus = cx.focus_handle();
         let details_resize_focus = cx.focus_handle();
         let sidebar_resize_focus = cx.focus_handle();
+        let resize_guide = cx.new(|_| splitter::ResizeGuide::new());
         let sidebar_width = prefs
             .sidebar_width
             .map(theme::clamp_nav_width)
@@ -1529,10 +1534,10 @@ impl OrbitApp {
             // 任务预览块默认隐藏：点击任务才展开，再次点击同一任务收回。
             details_open: false,
             details_width: details_width_initial,
-            details_drag: None,
+            details_snap: false,
+            resize_guide,
             details_resize_focus,
             sidebar_width,
-            sidebar_drag: None,
             sidebar_resize_focus,
             project_drag_hover: None,
             ungrouped_drag_hover: None,
@@ -4824,8 +4829,8 @@ impl Render for OrbitApp {
                     view.cached(gpui::StyleRefinement::default().size_full())
                         .into_any_element()
                 };
-                // A8：宽度过渡（250ms；内容即时切换，容器宽度插值），
-                // 展开态右缘 5px 可拖宽（双击复位 184）。
+                // A8：展开态右缘 8px 热区可拖宽（双击复位默认宽）；拖拽期间只画
+                // 预览线（ui::splitter），松手一次性落位，避免逐帧整页重排。
                 let target = if collapsed {
                     theme::NAV_RAIL
                 } else {
@@ -4835,7 +4840,11 @@ impl Render for OrbitApp {
                 sidebar_box = sidebar_box.child(sidebar);
                 if !collapsed {
                     let resize_focused = self.sidebar_resize_focus.is_focused(window);
-                    let resizing = self.sidebar_drag.is_some();
+                    let resizing = self
+                        .split_preview(cx)
+                        .is_some_and(|preview| preview.side == splitter::SplitSide::Sidebar);
+                    let app_weak = cx.entity().downgrade();
+                    let resize_focus = self.sidebar_resize_focus.clone();
                     sidebar_box = sidebar_box.child(
                         div()
                             .id("sidebar-resize")
@@ -4867,42 +4876,24 @@ impl Render for OrbitApp {
                                         })
                                     }),
                             )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                                    window.focus(&this.sidebar_resize_focus, cx);
-                                    this.sidebar_drag =
-                                        Some((f32::from(event.position.x), this.sidebar_width));
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .on_mouse_move(cx.listener(
-                                |this, event: &MouseMoveEvent, _window, cx| {
-                                    let Some((start_x, start_width)) = this.sidebar_drag else {
+                            // 拖拽跟踪挂全局鼠标监听（见 ui::splitter）：握把只有 8px
+                            // 宽，按命中盒派发 move 会在指针略快时丢事件。
+                            .child(splitter::drag_surface(
+                                resize_focus,
+                                move |pointer, window, cx| {
+                                    let Some(app) = app_weak.upgrade() else {
                                         return;
                                     };
-                                    let next = theme::clamp_nav_width(
-                                        start_width + f32::from(event.position.x) - start_x,
-                                    );
-                                    if (next - this.sidebar_width).abs() > 0.5 {
-                                        this.sidebar_width = next;
-                                        cx.notify();
-                                    }
+                                    app.update(cx, |this, cx| {
+                                        this.on_split_pointer(
+                                            splitter::SplitSide::Sidebar,
+                                            pointer,
+                                            window,
+                                            cx,
+                                        )
+                                    });
                                 },
                             ))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                                    this.end_sidebar_drag(cx)
-                                }),
-                            )
-                            .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
-                                if event.click_count() == 2 {
-                                    this.sidebar_width = theme::NAV_WIDTH;
-                                    this.sidebar_drag = Some((0., theme::NAV_WIDTH));
-                                    this.end_sidebar_drag(cx);
-                                }
-                            }))
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                                 let next = match event.keystroke.key.as_str() {
                                     "left" => Some(this.sidebar_width - theme::NAV_KEY_STEP),
@@ -5135,6 +5126,8 @@ impl Render for OrbitApp {
             );
         }
         root_children.push(shell_body);
+        // 调宽预览线（拖拽期间才渲染）：只通知本视图重绘，不唤醒宿主观察者链。
+        root_children.push(self.resize_guide.clone().into_any_element());
         if self.phase == Phase::Ready
             && let Some(options) = self.view_options_overlay(&p, window, cx)
         {
@@ -5338,9 +5331,7 @@ impl Render for OrbitApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                    // 指针在调宽热区外松手时也要清拖状态并落盘（热区自身收不到 mouse_up）。
-                    this.end_details_drag(cx);
-                    this.end_sidebar_drag(cx);
+                    // 分隔条调宽的松手收尾由 ui::splitter 的全局监听负责（不依赖命中盒）。
                     if let Some(view) = this.table_view.clone() {
                         view.update(cx, |view, cx| view.end_column_resize(cx));
                     }

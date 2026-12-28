@@ -37,10 +37,16 @@ impl OrbitApp {
             self.sidebar_width
         };
         let overlay = theme::details_overlay_mode(viewport_width, nav_width, self.details_width);
+        // 拖拽期间宽度不变（只动预览线）；松手提交帧由 `details_snap` 让目标宽度
+        // 直落终态——否则松手后还要播 250ms 宽度过渡，逐帧整页重排拖慢收尾。
+        let snap = std::mem::take(&mut self.details_snap);
+        let dragging = self
+            .split_preview(cx)
+            .is_some_and(|preview| preview.side == splitter::SplitSide::Details);
         let details_width = gpui_kit::base::motion::transition(
             "details-panel-width",
             details_target,
-            if self.details_drag.is_some() {
+            if snap || dragging {
                 motion::transition_ms(0, |t| t)
             } else {
                 motion::transition_slow()
@@ -48,7 +54,13 @@ impl OrbitApp {
             window,
             cx,
         );
-        let mut row = div().relative().flex().flex_1().min_w_0().min_h_0().w_full();
+        let mut row = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .w_full();
         if details_target > 0. || details_width > 0.5 {
             // R2：开合进度驱动 24px 滑入/淡入；关闭期间保留绘制直到宽度归零。
             // 分母取当前生效目标（视口钳制后的值），否则窄窗下拖宽过会永久半透明/错位。
@@ -135,7 +147,11 @@ impl OrbitApp {
             .child(inner);
         let focused = self.details_resize_focus.is_focused(window);
         // 独立卡片外框：内容裁进圆角纸面卡，握把挂在不裁剪的外层上才能跨在左缘外。
-        let resizing = self.details_drag.is_some();
+        let resizing = self
+            .split_preview(cx)
+            .is_some_and(|preview| preview.side == splitter::SplitSide::Details);
+        let app_weak = cx.entity().downgrade();
+        let resize_focus = self.details_resize_focus.clone();
         let grip = div()
             .absolute()
             .top(relative(0.5))
@@ -188,38 +204,24 @@ impl OrbitApp {
                     .when(focused, |style| style.bg(p.accent.opacity(0.12)))
                     .cursor(CursorStyle::ResizeLeftRight)
                     .child(grip)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            window.focus(&this.details_resize_focus, cx);
-                            this.details_drag =
-                                Some((f32::from(event.position.x), this.details_width));
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        let Some((start_x, start_width)) = this.details_drag else {
-                            return;
-                        };
-                        let next = theme::clamp_details_width(
-                            start_width + start_x - f32::from(event.position.x),
-                            f32::from(window.viewport_size().width),
-                        );
-                        if (next - this.details_width).abs() > 0.5 {
-                            this.details_width = next;
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_details_drag(cx)),
-                    )
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        if event.click_count() == 2 {
-                            this.details_width = this.default_details_width_for(window);
-                            this.end_details_drag(cx);
-                        }
-                    }))
+                    // 拖拽跟踪挂全局鼠标监听（见 ui::splitter）：指针离开 12px 热区
+                    // 后仍持续跟随，松手才一次性提交宽度。
+                    .child(splitter::drag_surface(
+                        resize_focus,
+                        move |pointer, window, cx| {
+                            let Some(app) = app_weak.upgrade() else {
+                                return;
+                            };
+                            app.update(cx, |this, cx| {
+                                this.on_split_pointer(
+                                    splitter::SplitSide::Details,
+                                    pointer,
+                                    window,
+                                    cx,
+                                )
+                            });
+                        },
+                    ))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let next = match event.keystroke.key.as_str() {
                             "left" => Some(this.details_width + 16.),
@@ -243,7 +245,7 @@ impl OrbitApp {
             .into_any_element()
     }
     /// 双击分离条复位：按当前窗口内容宽 22% 重算默认宽度（Arke 口径）。
-    fn default_details_width_for(&self, window: &Window) -> f32 {
+    pub(super) fn default_details_width_for(&self, window: &Window) -> f32 {
         let viewport = f32::from(window.viewport_size().width);
         let nav = if self.prefs.sidebar_collapsed.unwrap_or(viewport < 1024.) {
             theme::NAV_RAIL
@@ -252,13 +254,6 @@ impl OrbitApp {
         };
         let content = (viewport - nav - f32::from(theme::paper_gap())).max(0.);
         theme::clamp_details_width(theme::default_details_width(content), viewport)
-    }
-    /// 结束详情拖拽并落盘宽度；无拖拽时是空操作。
-    pub(super) fn end_details_drag(&mut self, cx: &mut Context<Self>) {
-        if self.details_drag.take().is_some() {
-            self.persist_details_width();
-            cx.notify();
-        }
     }
     pub(super) fn persist_details_width(&self) {
         let mut settings = settings::load();

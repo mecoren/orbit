@@ -8,11 +8,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, FocusHandle, IntoElement, KeyUpEvent, PlatformInput, Render, TestAppContext, Window,
-    div, point, px,
+    App, Context, FocusHandle, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, Render, TestAppContext, Window, div, point, px,
 };
 use orbit_gpui::theme::Palette;
 use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuItem};
+use orbit_gpui::ui::splitter::{self, ResizeGuide, SplitPointer, SplitPreview, SplitSide};
 use orbit_gpui::ui::widgets::{self, ButtonKind};
 
 struct CounterView {
@@ -273,4 +274,420 @@ fn fractional_scale_factors_keep_primitives_drawable(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
         let _ = view.read(cx);
     });
+}
+
+// ───────────────────────── 分隔条拖拽 ─────────────────────────
+
+fn dispatch_pointer_move(window: &mut Window, x: f32, y: f32, pressed: bool, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: pressed.then_some(MouseButton::Left),
+            modifiers: Default::default(),
+        }),
+        cx,
+    );
+}
+
+fn dispatch_pointer_down(window: &mut Window, x: f32, y: f32, click_count: usize, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(x), px(y)),
+            modifiers: Default::default(),
+            click_count,
+            first_mouse: false,
+        }),
+        cx,
+    );
+}
+
+fn dispatch_pointer_up(window: &mut Window, x: f32, y: f32, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: point(px(x), px(y)),
+            modifiers: Default::default(),
+            click_count: 1,
+        }),
+        cx,
+    );
+}
+
+/// 侧栏调宽最小演示视图：把真实 `ui::splitter` 原语按生产接线串起来
+/// （握把内嵌 `drag_surface`、`ResizeGuide` 收预览线、松手才提交宽度）。
+struct SplitterDemo {
+    sidebar_focus: FocusHandle,
+    details_focus: FocusHandle,
+    guide: gpui::Entity<ResizeGuide>,
+    width: Rc<Cell<f32>>,
+    details_width: Rc<Cell<f32>>,
+    resets: Rc<Cell<usize>>,
+    sidebar_downs: Rc<Cell<usize>>,
+    content_hovers: Rc<Cell<usize>>,
+    content_downs: Rc<Cell<usize>>,
+}
+
+impl SplitterDemo {
+    fn handle_pointer(
+        &mut self,
+        side: SplitSide,
+        pointer: SplitPointer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = f32::from(window.viewport_size().width);
+        match pointer {
+            SplitPointer::Press { click_count, .. } if click_count >= 2 => {
+                self.resets.set(self.resets.get() + 1);
+                match side {
+                    SplitSide::Sidebar => self.width.set(orbit_gpui::theme::NAV_WIDTH),
+                    SplitSide::Details => self.details_width.set(348.),
+                }
+                self.guide.update(cx, |guide, cx| guide.set(None, cx));
+                cx.notify();
+            }
+            SplitPointer::Press { x, .. } => {
+                let start = match side {
+                    SplitSide::Sidebar => self.width.get(),
+                    SplitSide::Details => self.details_width.get(),
+                };
+                let preview = SplitPreview::start(side, x, start, viewport);
+                self.guide
+                    .update(cx, |guide, cx| guide.set(Some(preview), cx));
+            }
+            SplitPointer::Move { x } => {
+                let Some(preview) = self.guide.read(cx).preview() else {
+                    return;
+                };
+                if preview.side != side {
+                    return;
+                }
+                let next = preview.advance(x, viewport);
+                self.guide.update(cx, |guide, cx| guide.set(Some(next), cx));
+            }
+            SplitPointer::Release => {
+                // 与生产同序：两条握把共用一份预览态，先核对 side 再 take。
+                let Some(current) = self.guide.read(cx).preview() else {
+                    return;
+                };
+                if current.side != side {
+                    return;
+                }
+                let Some(preview) = self.guide.update(cx, |guide, cx| guide.take(cx)) else {
+                    return;
+                };
+                if (preview.width - preview.start_width).abs() < 0.5 {
+                    return;
+                }
+                match side {
+                    SplitSide::Sidebar => self.width.set(preview.width),
+                    SplitSide::Details => self.details_width.set(preview.width),
+                }
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl Render for SplitterDemo {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.width.get();
+        let details_width = self.details_width.get();
+        let sidebar_focus = self.sidebar_focus.clone();
+        let details_focus = self.details_focus.clone();
+        let app_sidebar = cx.entity().downgrade();
+        let app_details = cx.entity().downgrade();
+        let sidebar_downs = self.sidebar_downs.clone();
+        let content_hovers = self.content_hovers.clone();
+        let content_downs = self.content_downs.clone();
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .size_full()
+            .child(
+                // 侧栏盒：宽度只在松手提交后变化；握把贴右缘 8px 热区（同生产布局）。
+                div()
+                    .relative()
+                    .h_full()
+                    .w(px(width))
+                    .flex_shrink_0()
+                    .child(
+                        // 握把正下方的「侧栏行」：按下握把不得穿透到它。
+                        div()
+                            .id("demo-sidebar-row")
+                            .absolute()
+                            .inset_0()
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                sidebar_downs.set(sidebar_downs.get() + 1);
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("demo-handle")
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(8.))
+                            .track_focus(&self.sidebar_focus)
+                            .child(splitter::drag_surface(
+                                sidebar_focus,
+                                move |pointer, window, cx| {
+                                    let Some(view) = app_sidebar.upgrade() else {
+                                        return;
+                                    };
+                                    view.update(cx, |this, cx| {
+                                        this.handle_pointer(
+                                            SplitSide::Sidebar,
+                                            pointer,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                },
+                            )),
+                    ),
+            )
+            .child(
+                // 内容区：拖拽期间被预览遮罩 occlude，不收到悬停/按下。
+                div()
+                    .id("demo-content")
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_move(move |_: &MouseMoveEvent, _, _| {
+                        content_hovers.set(content_hovers.get() + 1);
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        content_downs.set(content_downs.get() + 1);
+                    }),
+            )
+            .child(
+                // 详情盒（画在内容区之后，与生产布局同序）：左侧 12px 热区跨在边缘上。
+                div()
+                    .relative()
+                    .h_full()
+                    .w(px(details_width))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("demo-details-handle")
+                            .absolute()
+                            .left(px(-6.))
+                            .top_0()
+                            .bottom_0()
+                            .w(px(12.))
+                            .track_focus(&self.details_focus)
+                            .child(splitter::drag_surface(
+                                details_focus,
+                                move |pointer, window, cx| {
+                                    let Some(view) = app_details.upgrade() else {
+                                        return;
+                                    };
+                                    view.update(cx, |this, cx| {
+                                        this.handle_pointer(
+                                            SplitSide::Details,
+                                            pointer,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                },
+                            )),
+                    ),
+            )
+            .child(self.guide.clone())
+    }
+}
+
+/// 分隔条：指针跳出 8px 握把仍持续跟随、拖拽中内容区被遮罩隔离、松手一次性提交；
+/// 单击不改宽度，双击复位默认宽。
+#[gpui::test]
+fn splitter_drag_tracks_pointer_outside_handle_and_commits_on_release(cx: &mut TestAppContext) {
+    let width = Rc::new(Cell::new(orbit_gpui::theme::NAV_WIDTH));
+    let details_width = Rc::new(Cell::new(348.0_f32));
+    let resets = Rc::new(Cell::new(0usize));
+    let sidebar_downs = Rc::new(Cell::new(0usize));
+    let content_hovers = Rc::new(Cell::new(0usize));
+    let content_downs = Rc::new(Cell::new(0usize));
+    let (view, cx) = cx.add_window_view(|_, cx| SplitterDemo {
+        sidebar_focus: cx.focus_handle(),
+        details_focus: cx.focus_handle(),
+        guide: cx.new(|_| ResizeGuide::new()),
+        width: width.clone(),
+        details_width: details_width.clone(),
+        resets: resets.clone(),
+        sidebar_downs: sidebar_downs.clone(),
+        content_hovers: content_hovers.clone(),
+        content_downs: content_downs.clone(),
+    });
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        window.draw(cx).clear(cx);
+        let viewport = window.viewport_size();
+        assert!(
+            viewport.width > px(900.) && viewport.height > px(120.),
+            "测试窗口过小：{viewport:?}"
+        );
+    });
+    let preview_state = |cx: &mut gpui::VisualTestContext| -> Option<(f32, f32)> {
+        cx.update(|_, cx| {
+            view.read(cx)
+                .guide
+                .read(cx)
+                .preview()
+                .map(|preview| (preview.width, preview.line_x))
+        })
+    };
+
+    // 未拖拽时内容区悬停可正常触发（对照组，证明下面的 0 不是监听没接上）。
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 300., 90., false, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(content_hovers.get() > 0, "未拖拽时内容区悬停应正常触发");
+    content_hovers.set(0);
+
+    // 握把当前在 [240, 248]：按下左键 → 预览线落在当前边界，布局宽度不变。
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 244., 90., false, cx);
+        window.draw(cx).clear(cx);
+        dispatch_pointer_down(window, 244., 90., 1, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        preview_state(cx),
+        Some((248., 248.)),
+        "按下后预览线应落在当前边界"
+    );
+    assert_eq!(width.get(), 248., "拖拽期间不得提前改布局宽度");
+    assert_eq!(sidebar_downs.get(), 0, "握把按下不得穿透到下层侧栏行");
+    assert!(
+        cx.update(|window, cx| view.read(cx).sidebar_focus.is_focused(window)),
+        "按下握把应拿到键盘焦点"
+    );
+
+    // 指针一步跳出 8px 握把 100px（旧写法在这里丢事件）：预览必须跟随。
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 344., 90., true, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        preview_state(cx),
+        Some((348., 348.)),
+        "指针离开握把后预览线仍应跟随"
+    );
+    assert_eq!(width.get(), 248., "预览期间布局宽度保持不变");
+    assert_eq!(content_hovers.get(), 0, "拖拽中预览遮罩应挡住内容区悬停");
+    assert_eq!(content_downs.get(), 0, "拖拽中预览遮罩应挡住内容区点击");
+
+    // 继续拖过左右边界：目标宽度钳到合法区间。
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 40., 90., true, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        preview_state(cx),
+        Some((180., 180.)),
+        "向左拖应钳到下限 180"
+    );
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 600., 90., true, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        preview_state(cx),
+        Some((420., 420.)),
+        "向右拖应钳到上限 420"
+    );
+
+    // 在握把外松手：一次性提交最终宽度并清掉预览线。
+    cx.update(|window, cx| {
+        dispatch_pointer_up(window, 600., 90., cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(preview_state(cx), None, "松手后预览线应消失");
+    assert_eq!(width.get(), 420., "松手时应提交最终宽度");
+    assert_eq!(sidebar_downs.get(), 0, "整段拖拽不得误触下层控件");
+
+    // 松手后遮罩撤掉：内容区悬停恢复。
+    let hovers_before = content_hovers.get();
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 500., 90., false, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        content_hovers.get() > hovers_before,
+        "松手后内容区悬停应恢复"
+    );
+
+    // 单击（按下即松开、未移动）：不改宽度、也不当作复位。
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 416., 90., false, cx);
+        window.draw(cx).clear(cx);
+        dispatch_pointer_down(window, 416., 90., 1, cx);
+        window.draw(cx).clear(cx);
+        dispatch_pointer_up(window, 416., 90., cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(preview_state(cx), None);
+    assert_eq!(width.get(), 420., "单击不应改变宽度");
+
+    // 双击握把：复位到默认宽（248）。
+    cx.update(|window, cx| {
+        dispatch_pointer_down(window, 416., 90., 2, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(resets.get(), 1, "双击应触发一次复位");
+    assert_eq!(
+        width.get(),
+        orbit_gpui::theme::NAV_WIDTH,
+        "双击应复位到默认宽"
+    );
+    assert_eq!(preview_state(cx), None);
+
+    // 握把左侧空白处点一下：下层侧栏行监听正常（对照组，证明穿透断言非空转）。
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 100., 90., false, cx);
+        window.draw(cx).clear(cx);
+        dispatch_pointer_down(window, 100., 90., 1, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(sidebar_downs.get(), 1, "握把外的点击应正常落到侧栏行");
+
+    // 详情握把（在元素树里画于侧栏握把之后）：它的全局 MouseUp 监听先于侧栏握把
+    // 执行，不得吞掉侧栏的预览；自身拖拽同样在指针离开 12px 热区后继续跟随。
+    let vw = cx.update(|window, _| f32::from(window.viewport_size().width));
+    let gap = f32::from(orbit_gpui::theme::paper_gap());
+    let border_x = vw - 348.;
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, border_x, 90., false, cx);
+        window.draw(cx).clear(cx);
+        dispatch_pointer_down(window, border_x, 90., 1, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        preview_state(cx),
+        Some((348., vw - gap - 348.)),
+        "详情握把按下后预览线应在卡片左缘"
+    );
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, border_x - 80., 90., true, cx);
+        window.draw(cx).clear(cx);
+    });
+    let expected = orbit_gpui::theme::clamp_details_width(348. + 80., vw);
+    assert_eq!(
+        preview_state(cx),
+        Some((expected, vw - gap - expected)),
+        "详情栏向左拖应实时推进预览线"
+    );
+    assert_eq!(details_width.get(), 348., "详情预览期间宽度不变");
+    cx.update(|window, cx| {
+        dispatch_pointer_up(window, border_x - 80., 90., cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(preview_state(cx), None, "详情松手后预览线应消失");
+    assert_eq!(details_width.get(), expected, "详情松手应提交宽度");
 }
