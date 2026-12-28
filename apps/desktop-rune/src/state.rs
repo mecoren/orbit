@@ -3189,6 +3189,50 @@ impl State {
         });
     }
 
+    /// 批量复制写路径：逐条复用 core 复制（字段/子任务克隆、完成态重置），全部
+    /// 成功后一次装载详情包并 upsert 回快照；并发写序号校验同批量恢复。
+    fn spawn_tasks_duplicate(&mut self, source_ids: Vec<i64>) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        let (Some(rt), Some(tx), Some(w)) = (self.rt.clone(), self.tx.clone(), self.waker.clone())
+        else {
+            return;
+        };
+        if self.sync_on_change
+            && self
+                .settings_data
+                .as_ref()
+                .is_some_and(|data| data.sync_config.is_some())
+        {
+            self.sync_change_at = Some(self.anim_t + 2.0);
+        }
+        self.busy = true;
+        self.last_reload_started = Some(std::time::Instant::now());
+        let seq = self.write_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.write_gen.clone();
+        service::kick(&rt, &tx, &w, async move {
+            let mut created = Vec::with_capacity(source_ids.len());
+            for id in source_ids {
+                match service::duplicate_task(&pool, id).await {
+                    Ok(new_id) => created.push(new_id),
+                    Err(e) => return Msg::Error(e),
+                }
+            }
+            if generation.load(Ordering::SeqCst) != seq {
+                return Msg::ReloadNeeded;
+            }
+            let mut details = Vec::with_capacity(created.len());
+            for id in created {
+                match service::load_detail(&pool, id).await {
+                    Ok(data) => details.push(data),
+                    Err(e) => return Msg::Error(e),
+                }
+            }
+            Msg::TasksCreated(details)
+        });
+    }
+
     fn task(&self, id: i64) -> Option<&orbit_core::models::business::TodoTaskListItem> {
         let snapshot = self.snapshot.as_ref()?;
         snapshot
@@ -11126,6 +11170,18 @@ impl State {
             }
             Ok(())
         });
+    }
+
+    /// 批量复制：单次异步批处理（不逐条 reload），成功后清空多选并退出多选态。
+    pub fn batch_duplicate(&mut self) {
+        let ids = self.multi_ids_ordered();
+        if ids.is_empty() || self.pool.is_none() {
+            return;
+        }
+        self.multi.clear();
+        self.multi_anchor = None;
+        self.multi_mode = false;
+        self.spawn_tasks_duplicate(ids);
     }
 
     /// 批量删除：先弹确认（对齐 Tauri list/table 批量删除确认），确认后走 5s 撤销。

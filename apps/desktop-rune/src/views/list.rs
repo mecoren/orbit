@@ -507,6 +507,12 @@ pub fn batch_bar(s: &State, p: &Palette) -> Option<El> {
         ))
         .child(batch_button(
             p,
+            "batch-duplicate",
+            "复制",
+            |s: &mut State| s.batch_duplicate(),
+        ))
+        .child(batch_button(
+            p,
             "batch-delete",
             "删除",
             |s: &mut State| s.batch_delete(),

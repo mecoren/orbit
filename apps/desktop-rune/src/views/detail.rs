@@ -82,6 +82,15 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .child(widgets::icon_button_small(
             s,
             p,
+            "detail-duplicate",
+            &icons::COPY,
+            "复制任务",
+            false,
+            move |s: &mut State| s.duplicate_task(id),
+        ))
+        .child(widgets::icon_button_small(
+            s,
+            p,
             "detail-delete",
             &icons::TRASH_2,
             "删除",

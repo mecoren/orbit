@@ -5281,6 +5281,7 @@ mod tests {
             "batch-status",
             "batch-myday",
             "batch-project-btn",
+            "batch-duplicate",
             "batch-cancel",
         ] {
             assert!(rt.find(key).is_some(), "批量条缺少 {key}");
@@ -6316,6 +6317,10 @@ mod tests {
         let mut rt = Runtime::new(state, app::view, (1280.0, 1600.0), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("detail-project-项目45").is_some());
+        assert!(
+            rt.find("detail-duplicate").is_some(),
+            "详情头部应提供复制任务动作"
+        );
     }
 
     #[test]
