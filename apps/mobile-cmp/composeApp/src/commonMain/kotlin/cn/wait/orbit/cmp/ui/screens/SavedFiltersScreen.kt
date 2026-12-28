@@ -35,7 +35,6 @@ import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
-import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.model.SavedFilter
 import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
@@ -61,7 +60,6 @@ import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
-import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 
@@ -69,10 +67,10 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 @Composable
 fun SavedFiltersScreen(state: OrbitAppState) {
     val today = todayLocal().epochDay()
-    val filterCounts = remember(state.repo.tasksRevision, state.repo.savedFilters, today) {
-        val active = state.repo.activeTasks
+    val filterCounts = remember(state.repo.tasksRevision, state.repo.projectsRevision, state.repo.savedFilters, today) {
+        // 第四十六轮：条件倒排候选剪枝 + 精确校验，不再每个筛选器全表扫描。
         state.repo.savedFilters.associate { filter ->
-            filter.id to active.count { TaskQuery.matchesConditions(it, filter.conditions, today) }
+            filter.id to state.repo.savedFilterCount(filter.conditions, today)
         }
     }
 
@@ -162,8 +160,8 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                             }, size = 16.dp)
                         }
                         if (expandedId == filter.id) {
-                            val matched = remember(filter.id, state.repo.tasksRevision, state.repo.savedFilters, today) {
-                                state.repo.activeTasks.filter { TaskQuery.matchesConditions(it, filter.conditions, today) }
+                            val matched = remember(filter.id, state.repo.tasksRevision, state.repo.projectsRevision, state.repo.savedFilters, today) {
+                                state.repo.savedFilterTasks(filter.conditions, today)
                             }
                             OrbitDivider(Modifier.padding(top = 10.dp))
                             Text(
@@ -230,7 +228,7 @@ fun conditionSummary(c: TaskFilterConditions): String {
     c.dueUntilMs?.let { parts += "截止早于 ${filterDateText(it)}" }
     c.createdFromMs?.let { parts += "创建晚于 ${filterDateText(it)}" }
     c.doneFromMs?.let { parts += "完成晚于 ${filterDateText(it)}" }
-    c.dueWithinDays?.let { parts += "截止 ${it} 天内" }
+    c.dueWithinDays?.let { parts += "截止 $it 天内" }
     return parts.ifEmpty { listOf("所有任务") }.joinToString(" · ")
 }
 

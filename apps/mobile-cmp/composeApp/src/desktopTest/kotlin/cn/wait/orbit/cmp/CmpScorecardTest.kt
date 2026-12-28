@@ -3,18 +3,23 @@ package cn.wait.orbit.cmp
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
+import cn.wait.orbit.cmp.data.RelationIndex
 import cn.wait.orbit.cmp.data.SearchIndex
 import cn.wait.orbit.cmp.data.SearchQuery
 import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.data.TaskFilterIndex
 import cn.wait.orbit.cmp.data.TaskQuery
+import cn.wait.orbit.cmp.data.filterLogbook
+import cn.wait.orbit.cmp.data.groupTasksByDay
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.QuickView
 import cn.wait.orbit.cmp.data.model.Task
 import cn.wait.orbit.cmp.data.model.TaskDraft
+import cn.wait.orbit.cmp.data.model.TaskFilterConditions
 import cn.wait.orbit.cmp.data.model.TaskListOptions
 import cn.wait.orbit.cmp.data.model.TaskListSpec
+import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
@@ -99,7 +104,13 @@ class CmpScorecardTest {
                 id = i.toLong(),
                 uuid = "score-$i",
                 title = "性能任务 $i",
-                description = if (i % 5 == 0) "记分板样本描述 $i" else "",
+                description =
+                    when {
+                        // 第四十六轮：唯一稀有词任务（搜索命中候选路径的命中基准）。
+                        i == count / 2 -> "记分板样本描述 $i 稀有点检专属"
+                        i % 5 == 0 -> "记分板样本描述 $i"
+                        else -> ""
+                    },
                 projectId = (i % 8).toLong(),
                 priority = i % 6,
                 status = if (i % 3 == 0) TaskStatus.DONE else TaskStatus.PENDING,
@@ -442,6 +453,241 @@ class CmpScorecardTest {
             }
         runBlocking { summaryRepo.flush() }
         metrics["todaySummaryAfterEditMs"] = round3(median(summaryAfterEdit))
+
+        // 第四十六轮：搜索命中候选 id 路径（稀有词）vs 旧全表桶序校验（命中档 ≥1000×）。
+        val rareQuery = "稀有点检专属"
+        val rareLower = rareQuery.lowercase()
+        val rareScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var hits = 0
+                baselineIndex.forEachTaskInOrder(activeForSearch) { i, task ->
+                    if (baselineIndex.docAt(i, task).matches(rareLower)) hits++
+                    true
+                }
+                assertTrue(hits >= 1, "稀有词基线应命中唯一任务")
+            }
+        val rareScanMedian = median(rareScanTimes)
+        metrics["searchHitScanMs"] = round3(rareScanMedian)
+        repeat(5) { searchRepo.search(rareQuery) }
+        assertTrue(searchRepo.search(rareQuery).tasks.isNotEmpty())
+        val searchHitBatch = 200
+        val searchHitSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(searchHitBatch) { searchRepo.search(rareQuery) }
+                (System.nanoTime() - start) / 1_000_000.0 / searchHitBatch
+            }
+        val searchHitMedian = median(searchHitSamples)
+        metrics["searchHitMs"] = round6(searchHitMedian)
+        metrics["searchHitSpeedup"] =
+            if (searchHitMedian > 0.0) round3(rareScanMedian / searchHitMedian) else 0.0
+
+        // 列表结构化未命中（收藏视图空集）：倒排缺失 O(1) vs 旧全表过滤。
+        val favoriteMissSpec = TaskListSpec(title = "收藏", quickView = QuickView.FAVORITE)
+        val missOptions = TaskListOptions(hideCompleted = true)
+        val listMissScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                TaskQuery.filter(activeForSearch, favoriteMissSpec, missOptions, emptySet())
+            }
+        val listMissScanMedian = median(listMissScanTimes)
+        metrics["listStructuredMissScanMs"] = round3(listMissScanMedian)
+        // 预热过滤倒排（若尚未构建）；每轮换 title 避开单槽/LRU 命中。
+        searchRepo.taskList(favoriteMissSpec.copy(title = "收藏-预热"), missOptions, emptySet())
+        val listMissBatch = 500
+        val listMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(listMissBatch) { i ->
+                    val spec = favoriteMissSpec.copy(title = "收藏-$i")
+                    assertTrue(searchRepo.taskList(spec, missOptions, emptySet()).isEmpty())
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / listMissBatch
+            }
+        val listMissMedian = median(listMissSamples)
+        metrics["listStructuredMissMs"] = round6(listMissMedian)
+        metrics["listStructuredMissSpeedup"] =
+            if (listMissMedian > 0.0) round3(listMissScanMedian / listMissMedian) else 0.0
+
+        // 保存筛选器未命中（收藏为空）：条件倒排候选 vs 旧全表 matchesConditions。
+        val missConditions = TaskFilterConditions(favoriteOnly = true)
+        val savedMissScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                activeForSearch.filter { TaskQuery.matchesConditions(it, missConditions, fixedTodayDay) }
+            }
+        val savedMissScanMedian = median(savedMissScanTimes)
+        metrics["savedFilterMissScanMs"] = round3(savedMissScanMedian)
+        assertTrue(searchRepo.savedFilterTasks(missConditions, fixedTodayDay).isEmpty())
+        val savedMissBatch = 500
+        val savedMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(savedMissBatch) { assertTrue(searchRepo.savedFilterCount(missConditions, fixedTodayDay) == 0) }
+                (System.nanoTime() - start) / 1_000_000.0 / savedMissBatch
+            }
+        val savedMissMedian = median(savedMissSamples)
+        metrics["savedFilterMissMs"] = round6(savedMissMedian)
+        metrics["savedFilterMissSpeedup"] =
+            if (savedMissMedian > 0.0) round3(savedMissScanMedian / savedMissMedian) else 0.0
+
+        // 日历区间：空区间倒排缺失 O(1) vs 旧 groupTasksByDay 全表；命中档延迟上限。
+        val calendarMissStart = fixedTodayDay + 500
+        val calendarMissEnd = fixedTodayDay + 530
+        val calendarMissScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                groupTasksByDay(activeForSearch, calendarMissStart, calendarMissEnd)
+            }
+        val calendarMissScanMedian = median(calendarMissScanTimes)
+        metrics["calendarRangeMissScanMs"] = round3(calendarMissScanMedian)
+        assertTrue(searchRepo.tasksDueBetween(calendarMissStart, calendarMissEnd).isEmpty())
+        val calendarMissBatch = 500
+        val calendarMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(calendarMissBatch) { assertTrue(searchRepo.tasksDueBetween(calendarMissStart, calendarMissEnd).isEmpty()) }
+                (System.nanoTime() - start) / 1_000_000.0 / calendarMissBatch
+            }
+        val calendarMissMedian = median(calendarMissSamples)
+        metrics["calendarRangeMissMs"] = round6(calendarMissMedian)
+        metrics["calendarRangeMissSpeedup"] =
+            if (calendarMissMedian > 0.0) round3(calendarMissScanMedian / calendarMissMedian) else 0.0
+        val calendarHitSample = searchRepo.tasksDueBetween(fixedTodayDay - 2, fixedTodayDay + 3)
+        assertTrue(calendarHitSample.isNotEmpty(), "日历命中区间应非空")
+        val calendarHitTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                searchRepo.tasksDueBetween(fixedTodayDay - 2, fixedTodayDay + 3)
+            }
+        metrics["calendarRangeHitMs"] = round3(median(calendarHitTimes))
+
+        // Logbook：不存在项目未命中 O(1) vs 旧 filterLogbook 全表；命中档延迟上限。
+        val logbookMissScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                filterLogbook(activeForSearch, fixedTodayDay, 1, 999_999L)
+            }
+        val logbookMissScanMedian = median(logbookMissScanTimes)
+        metrics["logbookMissScanMs"] = round3(logbookMissScanMedian)
+        assertTrue(searchRepo.logbookTasks(fixedTodayDay, 1, 999_999L).isEmpty())
+        val logbookMissBatch = 500
+        val logbookMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(logbookMissBatch) { assertTrue(searchRepo.logbookTasks(fixedTodayDay, 1, 999_999L).isEmpty()) }
+                (System.nanoTime() - start) / 1_000_000.0 / logbookMissBatch
+            }
+        val logbookMissMedian = median(logbookMissSamples)
+        metrics["logbookMissMs"] = round6(logbookMissMedian)
+        metrics["logbookMissSpeedup"] =
+            if (logbookMissMedian > 0.0) round3(logbookMissScanMedian / logbookMissMedian) else 0.0
+        assertTrue(searchRepo.logbookTasks(fixedTodayDay, 30, null).isNotEmpty(), "Logbook 近 30 天应有完成项")
+        val logbookHitTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                searchRepo.logbookTasks(fixedTodayDay, 30, null)
+            }
+        metrics["logbookHitMs"] = round3(median(logbookHitTimes))
+
+        // 提醒：无提醒任务到期扫描 O(1) vs 旧全表 flatMap；带提醒命中档延迟上限。
+        val reminderNow = epochDayStartMillis(fixedTodayDay) + 86_400_000L
+        val reminderScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                activeForSearch
+                    .flatMap { task ->
+                        if (task.done) return@flatMap emptyList()
+                        task.reminders.filter { !it.notified && it.remindAt <= reminderNow }.map { task to it }
+                    }.sortedBy { it.second.remindAt }
+            }
+        val reminderScanMedian = median(reminderScanTimes)
+        metrics["reminderScanMs"] = round3(reminderScanMedian)
+        assertTrue(searchRepo.dueReminders(reminderNow).isEmpty())
+        val reminderBatch = 500
+        val reminderSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(reminderBatch) { assertTrue(searchRepo.dueReminders(reminderNow).isEmpty()) }
+                (System.nanoTime() - start) / 1_000_000.0 / reminderBatch
+            }
+        val reminderMedian = median(reminderSamples)
+        metrics["reminderLookupMs"] = round6(reminderMedian)
+        metrics["reminderLookupSpeedup"] =
+            if (reminderMedian > 0.0) round3(reminderScanMedian / reminderMedian) else 0.0
+        val reminderHitRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        val reminderSeedId = tasks.first { !it.done && it.id > count / 3 }.id
+        reminderHitRepo.addReminder(reminderSeedId, reminderNow + 60_000L)
+        assertTrue(reminderHitRepo.dueReminders(reminderNow + 120_000L).size == 1)
+        val reminderHitTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                reminderHitRepo.dueReminders(reminderNow + 120_000L)
+            }
+        metrics["reminderHitMs"] = round3(median(reminderHitTimes))
+        runBlocking { reminderHitRepo.flush() }
+
+        // 任务关联出边索引：100k 关系按 id 过滤 vs O(1) 分组表。
+        val relationList =
+            (1L..100_000L).map { rid ->
+                TaskRelation(
+                    id = rid,
+                    uuid = "rel-$rid",
+                    taskId = (rid % 10_000L) + 1L,
+                    otherTaskId = (rid % 10_000L) + 2L,
+                    createdAt = fixedTodayDay,
+                    updatedAt = epochDayStartMillis(fixedTodayDay),
+                )
+            }
+        val relationIndex = RelationIndex(relationList)
+        val relationLookupIds = (0 until 100).map { ((it * 97) % 10_000L) + 1L }
+        var relationSink = 0
+        val relationScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var sum = 0
+                for (id in relationLookupIds) {
+                    sum += relationList.filter { it.taskId == id && it.deletedAt == null }.size
+                }
+                relationSink = sum
+                sum
+            }
+        val relationLookupTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                val rounds = 200
+                var sum = 0
+                repeat(rounds) {
+                    var inner = 0
+                    for (id in relationLookupIds) inner += relationIndex.count(id)
+                    sum += inner
+                }
+                relationSink = sum
+                sum.toDouble() / rounds
+            }
+        assertTrue(relationSink > 0)
+        val relationScanMedian = median(relationScanTimes)
+        val relationLookupMedian = median(relationLookupTimes) / 200.0
+        metrics["relationScanMs"] = round3(relationScanMedian)
+        metrics["relationLookupMs"] = round6(relationLookupMedian)
+        metrics["relationLookupSpeedup"] =
+            if (relationLookupMedian > 0.0) round3(relationScanMedian / relationLookupMedian) else 0.0
+
+        // 周回顾延迟（命中档上限观测）。
+        assertTrue(searchRepo.weeklyReview(fixedTodayDay).overdue.isNotEmpty())
+        val reviewTimes =
+            sampleMs(warmups = 1, runs = 3) {
+                searchRepo.weeklyReview(fixedTodayDay)
+            }
+        metrics["weeklyReviewMs"] = round3(median(reviewTimes))
+
+        // 单任务写（评论）200 次：定位表替换替代全表 map。
+        val commentRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        commentRepo.activeTasks
+        commentRepo.taskList(spec, options, emptySet())
+        commentRepo.search("性能任务 1")
+        commentRepo.stats(2026, LocalDate(2026, 12, 24))
+        val commentIds = tasks.filter { !it.done }.drop(30).take(200).map { it.id }
+        commentRepo.addComment(commentIds.first(), "预热评论")
+        val commentSamples = ArrayList<Double>(commentIds.size)
+        for (id in commentIds) {
+            val start = System.nanoTime()
+            commentRepo.addComment(id, "记分板写路径样本")
+            commentSamples += (System.nanoTime() - start) / 1_000_000.0
+        }
+        runBlocking { commentRepo.flush() }
+        metrics["addCommentAvgMs"] = round3(commentSamples.average())
+        metrics["addCommentP95Ms"] = round3(p95(commentSamples))
 
         // 单条勾选 200 次：异步落盘生产档，分别记录主线程变异耗时与单次落盘字节。
         val toggleRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)

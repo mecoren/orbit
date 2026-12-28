@@ -636,6 +636,23 @@ check('第四十五轮阶段三：统一列表项动效 + 完成/按压反馈 3.
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round45ExpressionTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round45ExpressionUiTest.kt')));
 
+// 4.46 第四十六轮：运行时 1000× 4.0 / 功能覆盖 3.0 / UI 表现力 4.0（逐阶段追加锚点）
+const r46FilterIndex = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/TaskFilterIndex.kt');
+const r46Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r46ScorecardBaseline = readFileSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json'), 'utf8');
+check('第四十六轮阶段一：搜索命中/列表/日历/Logbook/周回顾/保存筛选器/提醒/关联候选剪枝与写路径定位替换',
+  r46FilterIndex.includes('fun listCandidates(') && r46FilterIndex.includes('fun conditionsCandidates(') &&
+  r46FilterIndex.includes('fun calendarDay(') && r46FilterIndex.includes('fun dueBetween(') &&
+  r46FilterIndex.includes('fun reminderCandidates(') && r46FilterIndex.includes('fun stalledOpenCandidates(') &&
+  r46Repo.includes('fun tasksDueBetween(') && r46Repo.includes('fun tasksDueOn(') &&
+  r46Repo.includes('fun logbookTasks(') && r46Repo.includes('fun savedFilterTasks(') &&
+  r46Repo.includes('fun savedFilterCount(') && r46Repo.includes('fun weeklyReview(') &&
+  r46Repo.includes('fun pendingReminders(') && r46Repo.includes('fun dueReminders(') &&
+  r46Repo.includes('replaceTasksById(') &&
+  existsSync(join(appRoot, 'composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/RelationIndex.kt')) &&
+  r46ScorecardBaseline.includes('"searchHitSpeedup"') && r46ScorecardBaseline.includes('"relationLookupSpeedup"') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round46RuntimeTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

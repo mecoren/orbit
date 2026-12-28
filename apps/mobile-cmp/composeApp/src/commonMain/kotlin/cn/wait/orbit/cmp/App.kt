@@ -383,23 +383,20 @@ private fun OrbitRoot(repo: OrbitRepository) {
         if (repo.settings.notificationEnabled) {
             // 应用被杀期间由闹钟触发过的提醒：持续档推进到下一次、单次档标记已通知。
             // 不先清掉过期态的话，下面的「只排未来」重排会把它永久卡在已过期未通知。
-            repo.activeTasks.filter { !it.done }.forEach { task ->
-                task.reminders
-                    .filter { !it.notified && it.remindAt <= now }
-                    .forEach { repo.markReminderNotified(task.id, it.id, now) }
+            // 第四十六轮：到期/未来提醒均走 REMINDER 倒排候选，不再两次全表扫描。
+            repo.dueReminders(now).forEach { (task, reminder) ->
+                repo.markReminderNotified(task.id, reminder.id, now)
             }
             ReminderPlatform.rescheduleAll(
-                repo.activeTasks.filter { !it.done }.flatMap { task ->
-                    task.reminders.filter { !it.notified && it.remindAt > now }.map {
-                        ReminderSchedule(
-                            reminderId = it.id,
-                            taskId = task.id,
-                            atMillis = it.remindAt,
-                            title = task.title,
-                            body = if (it.isConstant) "持续提醒" else "提醒时间到",
-                            intervalMs = if (it.isConstant) it.intervalMs ?: 0L else 0L,
-                        )
-                    }
+                repo.pendingReminders(now).map { (task, reminder) ->
+                    ReminderSchedule(
+                        reminderId = reminder.id,
+                        taskId = task.id,
+                        atMillis = reminder.remindAt,
+                        title = task.title,
+                        body = if (reminder.isConstant) "持续提醒" else "提醒时间到",
+                        intervalMs = if (reminder.isConstant) reminder.intervalMs ?: 0L else 0L,
+                    )
                 },
             )
         } else {
