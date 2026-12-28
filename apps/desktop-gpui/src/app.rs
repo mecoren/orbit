@@ -1236,9 +1236,11 @@ struct RowsCache {
     selection: Selection,
     logbook_range: logic::LogbookRange,
     logbook_project: logic::LogbookProject,
-    /// 只影响行构建的偏好子集（hide_done / sort_key / 方向）：侧栏宽、
-    /// 表格列宽、看板分组等变化不再连带重跑 50k 过滤+排序。
-    rows_key: (bool, SortKey, SortDir),
+    /// 只影响行构建的偏好子集（hide_done / sort_key / 方向 / 视图模式）：侧栏宽、
+    /// 表格列宽、看板分组等变化不再连带重跑 50k 过滤+排序。`view_mode` 纳入是因为
+    /// 普通列表双行行高（`list_row_height`）与表格/Logbook（`row_height`）不同，
+    /// 切视图必须让行高数组 `sizes` 随之失效。
+    rows_key: (bool, SortKey, SortDir, ViewMode),
     keyword: String,
     collapsed: HashSet<String>,
     today_zero: i64,

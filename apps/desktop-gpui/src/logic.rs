@@ -1684,6 +1684,14 @@ pub const LOGBOOK_DONE_TIME_WIDTH: f32 = 64.;
 pub const LOGBOOK_META_STRIP_WIDTH: f32 = 34.;
 /// 行尾固定槽宽：两枚 24px 按钮（普通列表为我的一天 + 收藏；Logbook 为恢复 + 更多）。
 pub const ROW_TRAILING_WIDTH: f32 = 48.;
+/// 普通列表双行行的勾选框边长（Tauri 列表行 20px 档）。
+pub const LIST_ROW_CHECKBOX: f32 = 20.;
+/// 普通列表双行行的勾选框槽宽（20px 框 + 12px 间距，标题左沿对齐基准）。
+pub const LIST_ROW_CHECK_SLOT: f32 = 32.;
+/// 普通列表双行行的行尾固定槽宽（两枚 24px 按钮 + 8px 间距，显隐不挤标题）。
+pub const LIST_ROW_TRAILING_WIDTH: f32 = 56.;
+/// 普通列表多选态行左缘优先级竖条宽。
+pub const LIST_PRIORITY_BAR_WIDTH: f32 = 4.;
 
 /// Logbook「完成」列的时刻文案：本地时区 `HH:mm`；缺失或非法时间戳显示 `—`。
 /// 时间戳 0 是合法的 1970 时刻，不能按「缺失」处理。

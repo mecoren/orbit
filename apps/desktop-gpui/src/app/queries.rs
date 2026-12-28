@@ -259,11 +259,12 @@ impl OrbitApp {
         map
     }
     /// 行缓存相关偏好子集（见 [`RowsCache::rows_key`]）。
-    pub(super) fn rows_cache_key(&self) -> (bool, SortKey, SortDir) {
+    pub(super) fn rows_cache_key(&self) -> (bool, SortKey, SortDir, ViewMode) {
         (
             self.prefs.hide_done,
             self.prefs.sort_key,
             self.prefs.effective_sort_dir(),
+            self.prefs.view_mode,
         )
     }
     pub(super) fn visible_rows(&self) -> std::rc::Rc<Vec<ListRow>> {
@@ -454,13 +455,22 @@ impl OrbitApp {
                 _ => None,
             })
             .sum();
+        // 普通列表（非 Logbook）的双行留白行用 list_row_height；表格视图与
+        // Logbook 账本仍走 row_height（几何探针 row=32 基线不变）。
+        let spacious_list = self.prefs.view_mode == ViewMode::List
+            && self.selection.quick_view() != Some(QuickView::Done);
+        let task_row_height = if spacious_list {
+            theme::list_row_height()
+        } else {
+            theme::row_height()
+        };
         let sizes: std::rc::Rc<Vec<Size<Pixels>>> = std::rc::Rc::new(
             rows.iter()
                 .map(|row| {
                     let height = match row {
                         ListRow::Header(_) => theme::group_header_height(),
                         ListRow::DoneDay(_) => theme::logbook_day_height(),
-                        ListRow::Task(_) => theme::row_height(),
+                        ListRow::Task(_) => task_row_height,
                     };
                     size(px(1280.), px(height))
                 })

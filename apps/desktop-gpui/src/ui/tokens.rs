@@ -33,6 +33,8 @@ pub const CONTROL_MEDIUM: f32 = 30.;
 pub const CONTROL_XS: f32 = 24.;
 /// 列表行高（标准 32）。
 pub const ROW_HEIGHT: f32 = 32.;
+/// 普通列表双行留白行高（标准 56，参考 Tauri 列表行 57 同档；密度档见 `theme::list_row_height`）。
+pub const LIST_ROW_HEIGHT: f32 = 56.;
 /// 表格表头高 30。
 pub const TABLE_HEADER_HEIGHT: f32 = 30.;
 /// 紧凑表行高。

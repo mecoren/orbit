@@ -114,11 +114,13 @@ impl OrbitApp {
 
         let mut card = widgets::sheet().min_w_0().child(self.today_strip(&p, cx));
         if logbook {
-            card = card.child(self.logbook_filter_bar(&p, window, cx));
+            // Logbook（已完成）保留「表格账本」列头；普通列表改为双行留白任务行，
+            // 不再渲染列头与固定列（与表格视图形成清晰区分）。
+            card = card
+                .child(self.logbook_filter_bar(&p, window, cx))
+                .child(self.column_header(&p, TableLayout::List));
         }
-        card.child(self.column_header(&p, TableLayout::List))
-            .child(body)
-            .into_any_element()
+        card.child(body).into_any_element()
     }
     /// 批量写同一 patch：一次 runtime 内逐条写库，完成后只 reload 一次。
     /// 批量动作的逆 patch 集合（选中任务的原字段值；快照缺失的任务跳过）。
@@ -1038,7 +1040,12 @@ impl OrbitApp {
                 else {
                     return div().into_any_element();
                 };
-                self.task_row(&p, TableLayout::List, task, now, today_zero, today_end, cx)
+                if self.selection.quick_view() == Some(QuickView::Done) {
+                    // Logbook 账本行：保留既有列式布局（标签/优先级/项目/完成列）。
+                    self.task_row(&p, TableLayout::List, task, now, today_zero, today_end, cx)
+                } else {
+                    self.list_task_row(&p, task, now, today_zero, today_end, cx)
+                }
             }
             None => div().into_any_element(),
         }
@@ -1182,7 +1189,8 @@ impl OrbitApp {
             .w_full()
             .gap(px(8.))
             .h(px(theme::group_header_height()))
-            .px(px(10.))
+            // 与双行列表行同用 list_inset，分组标题左缘与勾选框对齐。
+            .px(px(theme::list_inset()))
             .bg(if overdue {
                 p.danger.opacity(0.08)
             } else {
@@ -1218,13 +1226,18 @@ impl OrbitApp {
                     12.,
                 ));
         }
-        head = head
-            .child(
+        if overdue {
+            // 逾期处置条：警示三角（参考 Tauri / 竞品列表告警条），语义比圆点更明确。
+            head = head.child(widgets::icon(icons::TRIANGLE_ALERT, 13., color));
+        } else {
+            head = head.child(
                 div()
                     .size(px(7.))
                     .rounded(px(crate::theme::radius_pill()))
                     .bg(color),
-            )
+            );
+        }
+        head = head
             .child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))

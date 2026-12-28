@@ -138,11 +138,25 @@ pub fn density() -> Density {
 }
 
 /// 列表任务行高：紧凑 24 / 标准 32 / 宽松 40（Arke 密度档）。
+///
+/// 供表格视图与 Logbook「表格账本」使用；普通列表双行留白行走 [`list_row_height`]。
 pub fn row_height() -> f32 {
     match density() {
         Density::Compact => 24.,
         Density::Standard => crate::ui::tokens::ROW_HEIGHT,
         Density::Spacious => 40.,
+    }
+}
+
+/// 普通列表双行留白任务行高：紧凑 44 / 标准 56 / 宽松 64。
+///
+/// 标题 + 元信息两行需要固定呼吸感；与 `row_height()` 分离，避免表格视图 /
+/// Logbook 账本 / 几何探针 `row=32` 基线被连带改动。
+pub fn list_row_height() -> f32 {
+    match density() {
+        Density::Compact => 44.,
+        Density::Standard => crate::ui::tokens::LIST_ROW_HEIGHT,
+        Density::Spacious => 64.,
     }
 }
 

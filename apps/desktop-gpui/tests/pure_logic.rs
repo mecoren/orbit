@@ -4881,11 +4881,25 @@ fn density_setting_roundtrips_and_scales_metrics() {
         serde_json::from_str(&encoded).expect("deserialize settings");
     assert_eq!(decoded.density, theme::Density::Spacious);
 
+    // 追加 list_row_height：普通列表双行留白行的行高（紧凑 44 / 标准 56 / 宽松 64），
+    // 与表格 / Logbook 的 row_height（24 / 32 / 40）分离，几何探针基线 row=32 不受影响。
     let expected = [
-        (theme::Density::Compact, 24., 24., 28., 60., 8., 2., 6., 12.),
+        (
+            theme::Density::Compact,
+            24.,
+            44.,
+            24.,
+            28.,
+            60.,
+            8.,
+            2.,
+            6.,
+            12.,
+        ),
         (
             theme::Density::Standard,
             32.,
+            56.,
             30.,
             34.,
             68.,
@@ -4897,6 +4911,7 @@ fn density_setting_roundtrips_and_scales_metrics() {
         (
             theme::Density::Spacious,
             40.,
+            64.,
             38.,
             40.,
             76.,
@@ -4906,11 +4921,13 @@ fn density_setting_roundtrips_and_scales_metrics() {
             20.,
         ),
     ];
-    for (density, row, header, logbook, settings_row, card_padding, gap, radius, inset) in expected
+    for (density, row, list_row, header, logbook, settings_row, card_padding, gap, radius, inset) in
+        expected
     {
         theme::set_density(density);
         assert_eq!(theme::density(), density);
         assert_eq!(theme::row_height(), row);
+        assert_eq!(theme::list_row_height(), list_row);
         assert_eq!(theme::group_header_height(), header);
         assert_eq!(theme::logbook_day_height(), logbook);
         assert_eq!(theme::settings_row_height(), settings_row);
@@ -5758,6 +5775,22 @@ fn logbook_shared_column_widths_and_trailing_slot_align_header_and_row() {
         + ROW_TRAILING_WIDTH;
     assert_eq!(logbook_fixed, 486.);
     assert_eq!(LOGBOOK_META_STRIP_WIDTH, 34.);
+}
+
+#[test]
+fn list_view_row_layout_constants_are_stable() {
+    use orbit_gpui::logic::{
+        LIST_PRIORITY_BAR_WIDTH, LIST_ROW_CHECK_SLOT, LIST_ROW_CHECKBOX, LIST_ROW_TRAILING_WIDTH,
+    };
+    // 普通列表双行任务行：20px 勾选框 + 12px 间距 = 32px 槽；行尾固定 56px 槽
+    // （两枚 24px 按钮 + 8px 间距）；多选态左缘优先级竖条宽 4px。
+    assert_eq!(LIST_ROW_CHECKBOX, 20.);
+    assert_eq!(LIST_ROW_CHECK_SLOT, 32.);
+    assert_eq!(LIST_ROW_TRAILING_WIDTH, 56.);
+    assert_eq!(LIST_PRIORITY_BAR_WIDTH, 4.);
+    assert_eq!(LIST_ROW_CHECK_SLOT - LIST_ROW_CHECKBOX, 12.);
+    // 行尾两枚 24px 图标钮 + 8px 间距 = 56px 固定槽。
+    assert_eq!(LIST_ROW_TRAILING_WIDTH, 24. * 2. + 8.);
 }
 
 #[test]

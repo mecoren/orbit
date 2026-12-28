@@ -531,8 +531,31 @@ pub fn highlighted_text(
     size: f32,
     strikethrough: bool,
 ) -> AnyElement {
+    highlighted_text_weight(
+        text,
+        keyword,
+        color,
+        accent,
+        size,
+        strikethrough,
+        FontWeight::NORMAL,
+    )
+}
+
+/// 带基础字重的关键词高亮文本：普通列表双行标题用 medium，命中片段走半粗体，
+/// 搜索时整行标题字重不跳变（未命中时退回普通文本并继承外层字重）。
+#[allow(clippy::too_many_arguments)]
+pub fn highlighted_text_weight(
+    text: &str,
+    keyword: &str,
+    color: Hsla,
+    accent: Hsla,
+    size: f32,
+    strikethrough: bool,
+    weight: FontWeight,
+) -> AnyElement {
     let ranges = crate::logic::highlight_ranges(text, keyword);
-    highlighted_ranges(text, &ranges, color, accent, size, strikethrough)
+    highlighted_ranges_weight(text, &ranges, color, accent, size, strikethrough, weight)
 }
 
 /// 高亮原语：按给定字节区间（升序、落在字符边界）渲染强调片段。
@@ -546,6 +569,27 @@ pub fn highlighted_ranges(
     accent: Hsla,
     size: f32,
     strikethrough: bool,
+) -> AnyElement {
+    highlighted_ranges_weight(
+        text,
+        ranges,
+        color,
+        accent,
+        size,
+        strikethrough,
+        FontWeight::NORMAL,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn highlighted_ranges_weight(
+    text: &str,
+    ranges: &[std::ops::Range<usize>],
+    color: Hsla,
+    accent: Hsla,
+    size: f32,
+    strikethrough: bool,
+    weight: FontWeight,
 ) -> AnyElement {
     let ranges: Vec<std::ops::Range<usize>> = ranges
         .iter()
@@ -567,7 +611,7 @@ pub fn highlighted_ranges(
         font_features: font.features,
         font_fallbacks: font.fallbacks,
         font_size: px(size).into(),
-        font_weight: FontWeight::NORMAL,
+        font_weight: weight,
         font_style: font.style,
         strikethrough: strikethrough.then(gpui_kit::StrikethroughStyle::default),
         ..Default::default()
@@ -788,6 +832,8 @@ pub mod icons {
     pub const CALENDAR_DAYS: &str = "icons/calendar-days.svg";
     pub const CALENDAR_CLOCK: &str = "icons/calendar-clock.svg";
     pub const CALENDAR_RANGE: &str = "icons/calendar-range.svg";
+    pub const TIMER: &str = "icons/timer.svg";
+    pub const TRIANGLE_ALERT: &str = "icons/triangle-alert.svg";
 }
 
 /// 兼容包装：标题栏图标钮（active 时强调色图标，控件面不变）。
