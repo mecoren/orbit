@@ -40,6 +40,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.TaskRow
+import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.sheets.showProjectPicker
 import cn.wait.orbit.cmp.ui.sheets.showTaskActions
@@ -162,7 +163,7 @@ fun LogbookScreen(state: OrbitAppState) {
                     key = { _, task -> "logbook-${task.id}" },
                     contentType = { _, _ -> "logbook-task" },
                 ) { index, task ->
-                    Row(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    Row(modifier = orbitItemMotion().padding(horizontal = 12.dp)) {
                         TaskRow(
                             task = task,
                             repo = repo,

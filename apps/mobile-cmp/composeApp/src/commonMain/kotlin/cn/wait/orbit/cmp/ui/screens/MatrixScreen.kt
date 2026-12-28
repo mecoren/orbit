@@ -4,7 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +41,7 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.EisenhowerQuadrant
 import cn.wait.orbit.cmp.data.groupEisenhower
 import cn.wait.orbit.cmp.data.model.Reminder
@@ -49,6 +51,10 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitItemMotion
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
+import cn.wait.orbit.cmp.ui.components.rememberCompletionFlash
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.dueShortText
@@ -244,10 +250,11 @@ private fun QuadrantCell(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
-                    items(tasks, key = { it.id }) { task ->
+                    items(tasks, key = { it.id }, contentType = { "matrix-row" }) { task ->
                         QuadrantRow(
                             state = state,
                             task = task,
+                            modifier = orbitItemMotion(),
                             today = today,
                             todayDay = todayDay,
                             now = now,
@@ -284,6 +291,7 @@ private fun QuadrantCell(
 private fun QuadrantRow(
     state: OrbitAppState,
     task: Task,
+    modifier: Modifier = Modifier,
     today: LocalDate,
     todayDay: Int,
     now: Long,
@@ -294,6 +302,8 @@ private fun QuadrantRow(
     onToggleSelect: (Long) -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val completionFlash = rememberCompletionFlash(task.done)
     val overdue = !task.done && task.dueDate != null && task.dueDate < todayDay
     val dueLabel = dueShortText(task, today)
     val reminder: Reminder? = task.reminders.minWithOrNull(
@@ -304,12 +314,18 @@ private fun QuadrantRow(
     val showMeta = dueLabel != null || reminder != null || pct in 1..99
     val muted = colors.deactivatedText
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .then(if (selecting && selected) Modifier.background(colors.accent.copy(alpha = 0.10f)) else Modifier)
-            .combinedClickable(
+            .drawBehind {
+                val progress = completionFlash.value
+                if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
+            }
+            .orbitPressHighlight(interaction)
+            .orbitCombinedClickable(
                 onClick = { if (selecting) onToggleSelect(task.id) else onOpen(task.id) },
                 onLongClick = { if (selecting) onToggleSelect(task.id) else onLongPress(task.id) },
+                interactionSource = interaction,
             )
             .semantics {
                 contentDescription =

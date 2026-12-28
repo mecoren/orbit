@@ -3,14 +3,18 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -152,6 +156,43 @@ fun Modifier.orbitPressHighlight(
                 )
             drawRect(brush = brush, size = area)
         }
+}
+
+/**
+ * 统一列表项动效（第四十五轮）：LazyColumn 行淡入/退场 + 位置重排弹簧；减弱动态直接返回原修饰符。
+ * 覆盖看板/表格/搜索/Logbook/回收站/矩阵/主列表，禁止各页手写裸 tween/spring。
+ */
+@Composable
+fun LazyItemScope.orbitItemMotion(modifier: Modifier = Modifier): Modifier =
+    if (LocalOrbitReduceMotion.current) {
+        modifier
+    } else {
+        modifier.animateItem(
+            fadeInSpec = tween(OrbitMotion.normal, easing = OrbitMotion.decelerate),
+            placementSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            fadeOutSpec = tween(OrbitMotion.fast, easing = OrbitMotion.accelerate),
+        )
+    }
+
+/** 完成行强调浅底闪退进度（第四十五轮抽取）：仅未完成→完成翻转播一次；首帧/取消/减弱动态直接终态。 */
+@Composable
+fun rememberCompletionFlash(done: Boolean): Animatable<Float, AnimationVector1D> {
+    val reduceMotion = LocalOrbitReduceMotion.current
+    val flash = remember { Animatable(1f) }
+    var previousDone by remember { mutableStateOf(done) }
+    val spec = orbitTween(OrbitMotion.completionFlash, OrbitMotion.decelerate)
+    LaunchedEffect(done) {
+        if (done != previousDone) {
+            previousDone = done
+            if (done && !reduceMotion) {
+                flash.snapTo(0f)
+                flash.animateTo(1f, spec)
+            } else {
+                flash.snapTo(1f)
+            }
+        }
+    }
+    return flash
 }
 
 /** 骨架屏微光块：减弱动态时退化为静态占位（不启动无限动画）。 */

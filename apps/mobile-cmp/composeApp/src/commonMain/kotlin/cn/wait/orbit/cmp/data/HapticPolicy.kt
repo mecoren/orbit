@@ -1,0 +1,62 @@
+package cn.wait.orbit.cmp.data
+
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+
+/** 触感动作分类（第四十五轮）：纯函数策略，UI 只按动作请求触感，不散落裸 HapticFeedbackType。 */
+enum class OrbitHapticAction {
+    COMPLETE,
+    REOPEN,
+    FAVORITE_ON,
+    FAVORITE_OFF,
+    MY_DAY_ON,
+    MY_DAY_OFF,
+    PRIORITY,
+    DRAG_START,
+    DRAG_DROP,
+    SWIPE_THRESHOLD,
+    SWIPE_COMMIT,
+    DELETE_CONFIRM,
+}
+
+/** 触感语义档：开关/选择成功、关闭/撤回、确认（拖拽/阈值/危险动作）。 */
+enum class OrbitHapticKind {
+    TOGGLE_ON,
+    TOGGLE_OFF,
+    CONFIRM,
+}
+
+object HapticPolicy {
+    fun kindFor(action: OrbitHapticAction): OrbitHapticKind =
+        when (action) {
+            OrbitHapticAction.COMPLETE,
+            OrbitHapticAction.FAVORITE_ON,
+            OrbitHapticAction.MY_DAY_ON,
+            -> OrbitHapticKind.TOGGLE_ON
+            OrbitHapticAction.REOPEN,
+            OrbitHapticAction.FAVORITE_OFF,
+            OrbitHapticAction.MY_DAY_OFF,
+            -> OrbitHapticKind.TOGGLE_OFF
+            OrbitHapticAction.PRIORITY,
+            OrbitHapticAction.DRAG_START,
+            OrbitHapticAction.DRAG_DROP,
+            OrbitHapticAction.SWIPE_THRESHOLD,
+            OrbitHapticAction.SWIPE_COMMIT,
+            OrbitHapticAction.DELETE_CONFIRM,
+            -> OrbitHapticKind.CONFIRM
+        }
+}
+
+/** 统一触感触发（供 UI 调用；减弱动态不影响触感，由系统触感设置兜底）。 */
+fun performOrbitHaptic(
+    haptics: HapticFeedback,
+    action: OrbitHapticAction,
+) {
+    val type =
+        when (HapticPolicy.kindFor(action)) {
+            OrbitHapticKind.TOGGLE_ON -> HapticFeedbackType.ToggleOn
+            OrbitHapticKind.TOGGLE_OFF -> HapticFeedbackType.ToggleOff
+            OrbitHapticKind.CONFIRM -> HapticFeedbackType.LongPress
+        }
+    haptics.performHapticFeedback(type)
+}

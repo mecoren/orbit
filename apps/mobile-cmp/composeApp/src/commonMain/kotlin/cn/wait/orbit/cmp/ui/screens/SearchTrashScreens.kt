@@ -3,6 +3,7 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +51,7 @@ import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.weekdayText
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
+import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.SearchQuery
 import cn.wait.orbit.cmp.data.SearchQuickFilters
 import cn.wait.orbit.cmp.data.model.Task
@@ -60,6 +63,10 @@ import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitHighlightedText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
+import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitItemMotion
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
+import cn.wait.orbit.cmp.ui.components.rememberCompletionFlash
 import cn.wait.orbit.cmp.ui.components.OrbitChip
 import cn.wait.orbit.cmp.ui.components.OrbitDivider
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
@@ -344,20 +351,21 @@ fun SearchScreen(state: OrbitAppState) {
                 // 对齐 Flutter：搜索结果只读（完成/删除进详情做），结果走虚拟化列表。
                 val highlightTerms =
                     if (effectiveQuery.structured) effectiveQuery.highlightTerms else listOf(debounced)
-                items(result.tasks, key = { "st-${it.id}" }) { task ->
+                items(result.tasks, key = { "st-${it.id}" }, contentType = { "search-task" }) { task ->
                     SearchTaskResultRow(
                         task = task,
                         state = state,
                         highlightTerms = highlightTerms,
                         onClick = { state.openTask(task.id) },
+                        modifier = orbitItemMotion(),
                     )
                 }
             }
             if (result.projects.isNotEmpty()) {
                 item(key = "projects-label") { OrbitSectionLabel("项目", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                items(result.projects, key = { "sp-${it.id}" }) { project ->
+                items(result.projects, key = { "sp-${it.id}" }, contentType = { "search-project" }) { project ->
                     Row(
-                        modifier = Modifier
+                        modifier = orbitItemMotion()
                             .fillMaxWidth()
                             .clickable {
                                 state.openTaskList(TaskListSpec(title = project.title, projectId = project.id))
@@ -384,9 +392,9 @@ fun SearchScreen(state: OrbitAppState) {
             }
             if (result.comments.isNotEmpty()) {
                 item(key = "comments-label") { OrbitSectionLabel("评论", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                items(result.comments, key = { "sc-${it.second.id}" }) { (task, comment) ->
+                items(result.comments, key = { "sc-${it.second.id}" }, contentType = { "search-comment" }) { (task, comment) ->
                     Row(
-                        modifier = Modifier
+                        modifier = orbitItemMotion()
                             .fillMaxWidth()
                             .clickable { state.openTask(task.id) }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -427,7 +435,13 @@ fun SearchScreen(state: OrbitAppState) {
  * 均走 `OrbitAppState` 的统一撤销与多步历史；点击行本身进详情。
  */
 @Composable
-private fun SearchTaskResultRow(task: Task, state: OrbitAppState, highlightTerms: List<String>, onClick: () -> Unit) {
+private fun SearchTaskResultRow(
+    task: Task,
+    state: OrbitAppState,
+    highlightTerms: List<String>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = OrbitTheme.colors
     val overlay = LocalOverlay.current
     val today = todayLocal().epochDay()
@@ -435,12 +449,19 @@ private fun SearchTaskResultRow(task: Task, state: OrbitAppState, highlightTerms
     val overdue = !done && task.dueDate != null && task.dueDate < today
     val project = state.repo.project(task.projectId)
     val dueLabel = dueShortText(task, todayLocal())
+    val interaction = remember { MutableInteractionSource() }
+    val completionFlash = rememberCompletionFlash(done)
     val longPress = { showTaskActions(state, overlay, task.id) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .combinedClickable(onClick = onClick, onLongClick = longPress)
+            .drawBehind {
+                val progress = completionFlash.value
+                if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
+            }
+            .orbitPressHighlight(interaction)
+            .orbitCombinedClickable(onClick = onClick, onLongClick = longPress, interactionSource = interaction)
             .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.Center,
     ) {
@@ -605,7 +626,7 @@ fun TrashScreen(state: OrbitAppState) {
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(tasks, key = { it.id }) { task ->
+                items(tasks, key = { it.id }, contentType = { "trash-row" }) { task ->
                     // 右滑恢复（蓝）/ 左滑彻底删除（红，二次确认），与待办列表同手势语言。
                     cn.wait.orbit.cmp.ui.components.SwipeTaskRow(
                         onComplete = {
@@ -616,7 +637,7 @@ fun TrashScreen(state: OrbitAppState) {
                         startLabel = "恢复",
                         startIcon = OrbitIconName.folderOpen,
                         endLabel = "彻底删除",
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)),
+                        modifier = orbitItemMotion().clip(RoundedCornerShape(14.dp)),
                     ) {
                         OrbitCardBox(
                             modifier = Modifier.combinedClickable(

@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -86,6 +85,7 @@ import cn.wait.orbit.cmp.core.theme.orbitTween
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.CompletionFeedback
+import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.core.time.dueDateText
@@ -477,8 +477,9 @@ fun OrbitCheckbox(
                 enabled = enabled,
                 role = Role.Checkbox,
                 onValueChange = {
-                    haptics.performHapticFeedback(
-                        if (checked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                    performOrbitHaptic(
+                        haptics,
+                        if (checked) cn.wait.orbit.cmp.data.OrbitHapticAction.REOPEN else cn.wait.orbit.cmp.data.OrbitHapticAction.COMPLETE,
                     )
                     onClick()
                 },
