@@ -8,20 +8,24 @@ impl OrbitApp {
     pub(super) fn now_ms(&self) -> i64 {
         Local::now().timestamp_millis()
     }
-    pub(super) fn project_map(&self) -> HashMap<i64, (String, Hsla)> {
+    /// 项目名用 SharedString 共享：行渲染热路径按 id 取用时只增引用计数，不再每帧克隆字符串。
+    pub(super) fn project_map(&self) -> HashMap<i64, (SharedString, Hsla)> {
         let mut map = HashMap::new();
         if let Some(snapshot) = &self.snapshot {
             for project in &snapshot.projects {
                 map.insert(
                     project.id,
-                    (project.title.clone(), project_color(&project.hex_color)),
+                    (
+                        SharedString::from(project.title.clone()),
+                        project_color(&project.hex_color),
+                    ),
                 );
             }
         }
         map
     }
     /// 项目映射的共享副本：按 snapshot_rev 缓存，任务行/日历行按 id O(1) 取。
-    pub(super) fn project_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+    pub(super) fn project_map_shared(&self) -> std::rc::Rc<HashMap<i64, (SharedString, Hsla)>> {
         let cached = self
             .project_map_cache
             .borrow()
@@ -36,7 +40,7 @@ impl OrbitApp {
         map
     }
     /// 标签 id →（标题, 染色）共享映射（snapshot_rev 键；行渲染 O(1)）。
-    pub(super) fn label_map_shared(&self) -> std::rc::Rc<HashMap<i64, (String, Hsla)>> {
+    pub(super) fn label_map_shared(&self) -> std::rc::Rc<HashMap<i64, (SharedString, Hsla)>> {
         let cached = self
             .label_map_cache
             .borrow()
@@ -46,7 +50,7 @@ impl OrbitApp {
         if let Some(map) = cached {
             return map;
         }
-        let map: std::rc::Rc<HashMap<i64, (String, Hsla)>> = std::rc::Rc::new(
+        let map: std::rc::Rc<HashMap<i64, (SharedString, Hsla)>> = std::rc::Rc::new(
             self.snapshot
                 .as_ref()
                 .map(|snapshot| {
@@ -56,7 +60,10 @@ impl OrbitApp {
                         .map(|label| {
                             (
                                 label.id,
-                                (label.title.clone(), project_color(&label.hex_color)),
+                                (
+                                    SharedString::from(label.title.clone()),
+                                    project_color(&label.hex_color),
+                                ),
                             )
                         })
                         .collect::<HashMap<_, _>>()
@@ -65,6 +72,28 @@ impl OrbitApp {
         );
         *self.label_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
         map
+    }
+    /// 任务标签展示视图：只收集前 2 枚（`SharedString` 仅增引用计数），同时返回
+    /// 已解析标签总数供「+N」使用；行渲染热路径不再每帧整组克隆标签文本。
+    pub(super) fn task_labels_shared(&self, task_id: i64) -> (Vec<(SharedString, Hsla)>, usize) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return (Vec::new(), 0);
+        };
+        let Some(ids) = snapshot.task_label_index.get(&task_id) else {
+            return (Vec::new(), 0);
+        };
+        let label_map = self.label_map_shared();
+        let mut shown = Vec::new();
+        let mut total = 0usize;
+        for label_id in ids {
+            if let Some(label) = label_map.get(label_id) {
+                total += 1;
+                if shown.len() < 2 {
+                    shown.push(label.clone());
+                }
+            }
+        }
+        (shown, total)
     }
     pub(super) fn selection_label(&self) -> String {
         if let Some((_, name, _)) = &self.active_filter {

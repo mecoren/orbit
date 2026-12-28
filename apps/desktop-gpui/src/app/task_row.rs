@@ -31,18 +31,7 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
-        let all_labels: Vec<(String, Hsla)> = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.task_label_index.get(&id))
-            .filter(|ids| !ids.is_empty())
-            .map(|ids| {
-                let label_map = self.label_map_shared();
-                ids.iter()
-                    .filter_map(|label_id| label_map.get(label_id).cloned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (all_labels, label_total) = self.task_labels_shared(id);
         let reminder = self
             .snapshot
             .as_ref()
@@ -168,14 +157,14 @@ impl OrbitApp {
                     .child(div().min_w_0().truncate().child(label_title.clone())),
             );
         }
-        if all_labels.len() > 2 {
+        if label_total > 2 {
             has_meta = true;
             meta = meta.child(
                 div()
                     .flex_shrink_0()
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.faint)
-                    .child(format!("+{}", all_labels.len() - 2)),
+                    .child(format!("+{}", label_total - 2)),
             );
         }
         if let Some(description) = task
@@ -350,19 +339,8 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
-        // 行内标签 chips：全部标签（最多两枚再「+N」，与表格标签列同口径）。
-        let all_labels: Vec<(String, Hsla)> = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.task_label_index.get(&id))
-            .filter(|ids| !ids.is_empty())
-            .map(|ids| {
-                let label_map = self.label_map_shared();
-                ids.iter()
-                    .filter_map(|label_id| label_map.get(label_id).cloned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        // 行内标签 chips：前两枚 + 「+N」（与表格标签列同口径）。
+        let (all_labels, label_total) = self.task_labels_shared(id);
         let reminder = self
             .snapshot
             .as_ref()
@@ -646,12 +624,12 @@ impl OrbitApp {
                             .child(label_title.clone()),
                     );
                 }
-                if all_labels.len() > 2 {
+                if label_total > 2 {
                     cell = cell.child(
                         div()
                             .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
-                            .child(format!("+{}", all_labels.len() - 2)),
+                            .child(format!("+{}", label_total - 2)),
                     );
                 }
                 cell
@@ -698,7 +676,7 @@ impl OrbitApp {
                 );
             } else {
                 // 164px 列宽内按标签枚数分配：1 枚吃满、2 枚均分、3 枚以上给「+N」让位。
-                let chip_max = match all_labels.len() {
+                let chip_max = match label_total {
                     0 | 1 => 156.,
                     2 => 78.,
                     _ => 56.,
@@ -720,13 +698,13 @@ impl OrbitApp {
                             .child(div().min_w_0().truncate().child(label_title.clone())),
                     );
                 }
-                if all_labels.len() > 2 {
+                if label_total > 2 {
                     tags = tags.child(
                         div()
                             .flex_shrink_0()
                             .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.faint)
-                            .child(format!("+{}", all_labels.len() - 2)),
+                            .child(format!("+{}", label_total - 2)),
                     );
                 }
             }
