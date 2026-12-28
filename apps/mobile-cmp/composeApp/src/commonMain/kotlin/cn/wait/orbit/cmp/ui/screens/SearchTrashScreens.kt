@@ -234,6 +234,13 @@ fun SearchScreen(state: OrbitAppState) {
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "支持拼音与首字母：gzzj → 工作总结、gongzuo → 工作…",
+                    color = colors.secondaryText,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
                 if (recent.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 4.dp),

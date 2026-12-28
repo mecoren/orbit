@@ -9,7 +9,9 @@ enum class TableSortColumn(
 ) {
     TITLE("标题"),
     PROJECT("项目"),
+    PRIORITY("优先级"),
     LABELS("标签"),
+    START("开始"),
     DUE("截止"),
     DURATION("时长"),
 }
@@ -55,7 +57,13 @@ fun sortTableTasks(
         when (column) {
             TableSortColumn.TITLE -> primary(desc) { it.title.ifBlank { null } }
             TableSortColumn.PROJECT -> primary(desc) { projectTitle(it)?.ifBlank { null } }
+            // 无优先级（0）视同最低档参与排序；同档回落创建时间降序。
+            TableSortColumn.PRIORITY -> primary(desc) { it.priority }
             TableSortColumn.LABELS -> primary(desc) { labelText(it)?.ifBlank { null } }
+            TableSortColumn.START ->
+                primary(desc) { task ->
+                    task.startDate?.let { it * 1440 + (task.startTime ?: 0) }
+                }
             TableSortColumn.DUE ->
                 primary(desc) { task ->
                     task.dueDate?.let { it * 1440 + (task.dueTime ?: 0) }

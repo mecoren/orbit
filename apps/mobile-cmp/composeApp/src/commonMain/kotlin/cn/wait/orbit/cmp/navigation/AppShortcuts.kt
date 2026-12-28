@@ -21,6 +21,7 @@ enum class AppShortcut {
     UNDO,
     REDO,
     BACK,
+    SHORTCUT_HELP,
 }
 
 /** 桌面快捷键事件通道：桌面壳写入，[cn.wait.orbit.cmp.OrbitApp] 根装配消费。 */

@@ -110,6 +110,13 @@ private sealed interface PaletteDisplay {
     ) : PaletteDisplay
 }
 
+/** 打开「快捷键与查询语法」帮助浮层（命令面板 SHORTCUT_HELP 与列表 `?` 快捷键共用）。 */
+fun showShortcutHelp(overlay: OrbitOverlayState) {
+    overlay.show {
+        shortcutHelpOverlay(onDismiss = { overlay.dismiss() })
+    }
+}
+
 /** 打开全局命令面板（根 Overlay 层，关闭后回到触发页；不复制业务逻辑）。 */
 fun showCommandPalette(
     state: OrbitAppState,
