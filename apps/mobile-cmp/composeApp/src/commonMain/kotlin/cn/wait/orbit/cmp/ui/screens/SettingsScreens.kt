@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +76,7 @@ import cn.wait.orbit.cmp.navigation.SettingsSearchEntry
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitVerticalScrollBar
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitChip
@@ -126,6 +128,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val today = todayLocal()
     val supportsSystemAlerts = cn.wait.orbit.cmp.core.platform.ReminderPlatform.showsSystemNotifications
     var settingsSearch by remember { mutableStateOf("") }
+    val settingsListState = rememberLazyListState()
 
     OrbitGlassHeaderPage(
         header = {
@@ -134,12 +137,14 @@ fun SettingsScreen(state: OrbitAppState) {
         )
         },
     ) {
+        val settingsContentPadding = PaddingValues(
+            top = 56.dp + 8.dp,
+            bottom = orbitBottomNavClearance(extra = 32.dp),
+        )
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = 56.dp + 8.dp,
-                bottom = orbitBottomNavClearance(extra = 32.dp),
-            ),
+            state = settingsListState,
+            modifier = Modifier.fillMaxSize().orbitVerticalScrollBar(settingsListState, settingsContentPadding),
+            contentPadding = settingsContentPadding,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 设置搜索（第四十二轮，参考 c001apk SettingsSearchIndex）：标题/关键词命中的入口直达对应子页。

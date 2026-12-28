@@ -724,6 +724,23 @@ check('第四十七轮阶段一：底栏样式三档（OS4/悬浮/经典）与�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round47FeatureTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round47FeatureUiTest.kt')));
 
+// 第四十七轮阶段二：Miuix 滚动条原语 + 列表激活筛选摘要条
+const r47ScrollBar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitScrollBar.kt');
+const r47FilterSummary = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/ListFilterSummary.kt');
+const r47Sidebar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
+const r47Search = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+check('第四十七轮阶段二：Miuix 纵向滚动条原语接入主滚动页 + 列表激活筛选摘要条',
+  r47ScrollBar.includes('fun Modifier.orbitVerticalScrollBar(') &&
+  r47ScrollBar.includes('verticalScrollBar(state = state') &&
+  r46TaskList.includes('orbitVerticalScrollBar(listState, listPadding)') &&
+  r47Sidebar.includes('orbitVerticalScrollBar(sidebarListState, sidebarPadding)') &&
+  r47Settings.includes('orbitVerticalScrollBar(settingsListState, settingsContentPadding)') &&
+  r47Search.includes('orbitVerticalScrollBar(searchListState, searchListPadding)') &&
+  r47FilterSummary.includes('fun activeListFilters(') && r47FilterSummary.includes('fun clearListFilter(') &&
+  r47FilterSummary.includes('fun clearAllListFilters(') && r47FilterSummary.includes('fun hasActiveListFilters(') &&
+  r46TaskList.includes('ActiveFilterSummaryRow(') && r46TaskList.includes('activeListFilters(options)') &&
+  r46TaskList.includes('clearAllListFilters(options)') && r46TaskList.includes('clearListFilter(options, kind)'));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');
