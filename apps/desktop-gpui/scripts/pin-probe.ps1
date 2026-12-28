@@ -2,7 +2,7 @@
 #
 # 用法：powershell -ExecutionPolicy Bypass -File scripts/pin-probe.ps1
 #
-# 取证链路：启动默认非置顶 → 鼠标点 46×32 置顶槽 → GWL_EXSTYLE 出现 WS_EX_TOPMOST
+# 取证链路：启动默认非置顶 → 鼠标点 32×32 圆角置顶钮（Arke caption 组，距右 126）→ GWL_EXSTYLE 出现 WS_EX_TOPMOST
 # → settings.json 落盘 always_on_top=true → 重启恢复 topmost → 再点取消并复核。
 # 坐标按 GetClientRect + GetDpiForWindow 计算（脚本先 P/Invoke Per-Monitor V2，
 # 否则 150% 缩放下 SetCursorPos 会被系统按 96 DPI 虚拟化，点偏到工具栏）。
@@ -61,8 +61,9 @@ public class PinProbe2 {
     public static string ClickCaptionPin(IntPtr hwnd) {
         var rect = new RECT(); GetClientRect(hwnd, out rect);
         float scale = GetDpiForWindow(hwnd) / 96.0f;
-        int x = rect.Right - (int)((3 * 46 + 23) * scale);
-        int y = (int)(16 * scale);
+        // 置顶钮中心：右侧留白 8 + close 32 + 2 + max 32 + 2 + min 32 + 2 + pin 半宽 16 = 126。
+        int x = rect.Right - (int)(126 * scale);
+        int y = (int)(24 * scale);
         // Raise within the non-topmost band and focus, then post the click directly:
         // screen-level mouse_event can land on whatever window happens to be on top
         // in a busy desktop (CI/parallel sessions), which made the probe flaky.

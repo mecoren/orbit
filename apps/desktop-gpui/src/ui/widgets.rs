@@ -775,6 +775,10 @@ pub mod icons {
     pub const REFRESH: &str = "icons/refresh-cw.svg";
     pub const MINUS: &str = "icons/minus.svg";
     pub const PIN: &str = "icons/pin.svg";
+    pub const WIN_MIN: &str = crate::assets::WIN_MIN;
+    pub const WIN_MAX: &str = crate::assets::WIN_MAX;
+    pub const WIN_RESTORE: &str = crate::assets::WIN_RESTORE;
+    pub const WIN_CLOSE: &str = crate::assets::WIN_CLOSE;
     pub const WRAP: &str = "icons/text-wrap.svg";
     pub const PANEL: &str = "icons/panel-left.svg";
     pub const INBOX: &str = "icons/inbox.svg";

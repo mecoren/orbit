@@ -30,6 +30,36 @@ impl OrbitApp {
             host.open_with_close(anchor, items, Some(on_close), window, cx)
         });
     }
+    /// 快速添加快捷工具菜单（日期/提醒/优先级/项目）：只在自身菜单打开期间
+    /// 标记 `quick_add_menu_open`，关闭时清掉并通知，防止详情预览等其它菜单
+    /// 被误判为快速添加的弹层。
+    pub(super) fn open_quick_add_menu(
+        &mut self,
+        anchor: MenuAnchor,
+        items: Vec<OrbitMenuItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.entity().downgrade();
+        self.open_menu_at_with_close(
+            anchor,
+            items,
+            std::rc::Rc::new(move |cx: &mut App| {
+                let _ = owner.update(cx, |this, cx| {
+                    if this.quick_add_menu_open {
+                        this.quick_add_menu_open = false;
+                        cx.notify();
+                    }
+                });
+            }),
+            window,
+            cx,
+        );
+        // 放到 open 之后：替换旧快加快捷菜单时旧 on_close 会先清标记，新菜单确已
+        // 打开再置 true，避免被旧回调覆盖；菜单为空未真正打开时保持 false。
+        self.quick_add_menu_open = self.menu_host.read(cx).is_open();
+        cx.notify();
+    }
     /// 侧栏筛选器右键菜单：应用 / 管理 / 以该条件另存 / 删除（行内确认）。
     pub(super) fn open_filter_menu(
         &mut self,

@@ -1,6 +1,6 @@
 //! 壳层控件：窗口按钮、页面页签、侧导航行、徽标。
 //!
-//! 几何照 Argus `layout.rs`：标题栏 48、窗口按钮 46×48（hover 满高）、导航行 36（选中
+//! 几何照 Arke caption：标题栏 48、窗口按钮 32×32 圆角（2px 间距、贴右 8px）、导航行 36（选中
 //! accent_soft + 左侧 3px 条）。顶部页签行与底部状态栏均已撤，
 //! `tab` 仅留作历史原语。
 
@@ -127,63 +127,65 @@ pub fn nav_indicator(palette: &Palette, label: &str) -> Option<AnyElement> {
     )
 }
 
-/// 窗口右上三枚按钮（46×48，满标题栏高）：拖动/最大化/最小化/关闭交给系统命中测试。
+/// 窗口右上三枚按钮（Arke caption 口径）：32×32 圆角、2px 间距、贴右 8px，
+/// 垂直居中于 48 标题栏；拖动/最大化/最小化/关闭交给系统命中测试。
 ///
-/// 命中区占满 48 高，hover/active 背景贴满上下边；图标自身居中，与相邻 32 高
-/// 动作钮同一中线。`leading` 为置顶钮（第 4 钮，客户端普通控件，不参与 caption
-/// 命中测试）。
+/// hover 走圆角洗底（非关闭档 `hover_strong`，关闭档 `danger` 底 + `on_danger`
+/// 图标）；图标静止用 muted。`leading` 为置顶钮（第 4 钮，客户端普通控件，
+/// 不参与 caption 命中测试）。
 pub fn caption_buttons(palette: &Palette, maximized: bool, leading: Option<AnyElement>) -> Div {
     div()
         .flex()
         .items_center()
+        .gap(px(theme::CAPTION_BUTTON_GAP))
+        .pr(px(theme::CAPTION_EDGE_PADDING))
         .h_full()
         .on_mouse_down(MouseButton::Left, |_, _, _| {})
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .when_some(leading, |row, element| row.child(element))
-                .child(window_control(
-                    "caption-min",
-                    icons::MINUS,
-                    false,
-                    WindowControlArea::Min,
-                    "最小化",
-                    palette,
-                ))
-                .child(window_control(
-                    "caption-max",
-                    if maximized {
-                        icons::COPY
-                    } else {
-                        "icons/square.svg"
-                    },
-                    false,
-                    WindowControlArea::Max,
-                    if maximized { "还原" } else { "最大化" },
-                    palette,
-                ))
-                .child(window_control(
-                    "caption-close",
-                    icons::X,
-                    true,
-                    WindowControlArea::Close,
-                    "关闭",
-                    palette,
-                )),
-        )
+        .when_some(leading, |row, element| row.child(element))
+        .child(window_control(
+            "caption-min",
+            icons::WIN_MIN,
+            false,
+            WindowControlArea::Min,
+            "最小化",
+            palette,
+        ))
+        .child(window_control(
+            "caption-max",
+            if maximized {
+                icons::WIN_RESTORE
+            } else {
+                icons::WIN_MAX
+            },
+            false,
+            WindowControlArea::Max,
+            if maximized { "还原" } else { "最大化" },
+            palette,
+        ))
+        .child(window_control(
+            "caption-close",
+            icons::WIN_CLOSE,
+            true,
+            WindowControlArea::Close,
+            "关闭",
+            palette,
+        ))
 }
 
-/// 窗口置顶按钮（Argus caption.rs 第 4 钮）：46×48（满标题栏高，图标居中），pin 图标。
+/// 窗口置顶按钮（标题栏第 4 钮）：32×32 圆角，与窗控三键同款（Arke caption 口径）。
 ///
 /// 开启时图标取强调色（Argus「Kept on top, the pin is filled with the
 /// accent」）；点击回调与 tooltip 由标题栏调用点挂——本原语只负责外观与几何，
 /// 并吞掉按下事件（普通客户端控件，不能落进拖动区）。
 pub fn caption_pin(palette: &Palette, on_top: bool) -> Stateful<Div> {
-    let hover_bg = palette.control_hover;
+    let rest_fg = if on_top {
+        palette.accent
+    } else {
+        palette.muted
+    };
+    let hover_bg = palette.hover_strong;
+    let hover_fg = if on_top { palette.accent } else { palette.ink };
     let press_bg = palette.press;
-    let ink = palette.ink;
-    let icon_color = if on_top { palette.accent } else { palette.ink };
     div()
         .id("caption-pin")
         .flex()
@@ -191,8 +193,9 @@ pub fn caption_pin(palette: &Palette, on_top: bool) -> Stateful<Div> {
         .justify_center()
         .w(px(theme::CAPTION_BUTTON_WIDTH))
         .h(px(theme::CAPTION_BUTTON_HEIGHT))
+        .rounded(px(theme::radius_control()))
         .cursor_pointer()
-        .text_color(palette.ink)
+        .text_color(rest_fg)
         .role(Role::Button)
         .accessibility_id("caption-on-top")
         .aria_label(if on_top {
@@ -205,10 +208,10 @@ pub fn caption_pin(palette: &Palette, on_top: bool) -> Stateful<Div> {
         } else {
             Toggled::False
         })
-        .hover(move |style| style.bg(hover_bg).text_color(ink))
-        .active(move |style| style.bg(press_bg).text_color(ink))
+        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+        .active(move |style| style.bg(press_bg).text_color(hover_fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(widgets::icon(widgets::icons::PIN, 16., icon_color))
+        .child(widgets::glyph(widgets::icons::PIN, 16.))
 }
 
 fn window_control(
@@ -219,29 +222,25 @@ fn window_control(
     label: &'static str,
     palette: &Palette,
 ) -> AnyElement {
-    // Argus 窗口三键的关闭档固定 Windows 红（theme.rs 库层 danger 覆盖），
-    // 不随亮暗主题的 danger 语义色变化；字色恒白。
+    // Arke caption：静止 muted 图标；非关闭档 hover 走强洗底（wash_strong），
+    // 关闭档 hover 走主题 danger 底 + on_danger 图标（不照搬 Windows 固定红）。
     let hover_bg = if destructive {
-        gpui_kit::rgb(0xc42b1c).into()
+        palette.danger
     } else {
-        // Argus caption.rs：非关闭档走库 secondary 悬停角色（control_hover）。
-        palette.control_hover
+        palette.hover_strong
     };
     let hover_fg = if destructive {
-        gpui_kit::white()
+        palette.on_danger
     } else {
-        palette.ink
+        palette.muted
     };
-    // Argus caption.rs 100-118：静止字色 ink（不是 muted）；按下档分别走
-    // 库 secondary_active 与关闭档 danger_active（#c42b1c @ 90%）。
     let press_bg = if destructive {
-        let close: Hsla = gpui_kit::rgb(0xc42b1c).into();
-        close.opacity(0.9)
+        palette.danger.opacity(0.9)
     } else {
         palette.press
     };
     let press_fg = if destructive {
-        gpui_kit::white()
+        palette.on_danger
     } else {
         palette.ink
     };
@@ -253,8 +252,9 @@ fn window_control(
         .justify_center()
         .w(px(theme::CAPTION_BUTTON_WIDTH))
         .h(px(theme::CAPTION_BUTTON_HEIGHT))
+        .rounded(px(theme::radius_control()))
         .cursor_pointer()
-        .text_color(palette.ink)
+        .text_color(palette.muted)
         .role(Role::Button)
         .aria_label(label)
         .window_control_area(area)

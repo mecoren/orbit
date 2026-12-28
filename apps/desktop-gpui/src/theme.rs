@@ -505,9 +505,13 @@ pub const WINDOW_MIN_HEIGHT: f32 = 600.;
 
 /// 标题栏高度：48。
 pub const TOOLBAR_HEIGHT: f32 = 48.;
-/// 窗口控制按钮命中区：46×48。
-pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
-pub const CAPTION_BUTTON_HEIGHT: f32 = TOOLBAR_HEIGHT;
+/// 窗口控制按钮：Arke caption 口径 32×32 圆角按钮（垂直居中于 48 标题栏）。
+pub const CAPTION_BUTTON_WIDTH: f32 = 32.;
+pub const CAPTION_BUTTON_HEIGHT: f32 = 32.;
+/// 窗控组按钮间距（Arke `s_2`）。
+pub const CAPTION_BUTTON_GAP: f32 = 2.;
+/// 窗控组贴右留白（Arke `s_8`；关闭钮不顶死窗口右缘）。
+pub const CAPTION_EDGE_PADDING: f32 = 8.;
 
 /// 页面工具行：44 高（Arke 面板工具条）。
 pub const TAB_BAR_HEIGHT: f32 = 44.;

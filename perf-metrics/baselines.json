@@ -193,13 +193,13 @@
     "$knownIssues": "① Windows 真窗默认 GPU/Mica（AMD 驱动 32.0.31007.5012 复验 idle 0.0、Mica 透明窗截图通过）；旧驱动若复现 amdxc64 100% CPU 可设 ORBIT_RUNE_CPU=1 回退 opaque+CpuPainter+wheel_glide(false)+spatial off；ORBIT_OPAQUE_WINDOW=1 仍走无 Mica 自动化路径（未显式 ORBIT_RUNE_GPU=1 时同时走 CPU 回退）。② 20k GPU 在并行宿主编译期间曾采到 137.7–141.0MB WS/idle 0.062 离群，干净窗口复采 124.9–125.2MB/idle 0.0 落盘。③ 50k/100k 夹具为行复制（不含标签/附件关联）。④ present_probe 依赖真实交互桌面与 DWM，未在无头 CI 实跑，由 rune-gate present 趋势段守基线。⑤ rune-kit 硬编码两项（输入框 boxed 面、菜单行 icon16/gap10）保持上游源码不改。⑥ NSIS 已重打 20,806,585 B（SetCompressorDictSize 64）；⑦ 宿主边界：>100k 硬上限 200k（实测 100001 全量）、非 Windows 真机、读屏/NVDA、真实 175% DPI 矩阵、真实签名跨版本升级仍未闭环。",
     "$metric": "startupMs_20k/50k 取 perf_probe.py 的窗口可见口径（非可交互首帧）；WS/private 为窗口出现后 6s 采样；本机首次第一跑冷启（杀软扫描）不计入基线，取其后暖启。R48 及以前口径的 133.5MB 与 R49 的差异来自特性裁剪（rune/rune-kit 未用特性裁掉，两构建实测同量级）+ TaskRef 瘦身 + 上游 27 提交 paint/内存路径优化（未逐特性二分归因）。",
     "interaction": {
-      "measuredAt": "2026-12-23",
+      "measuredAt": "2026-12-28",
       "measured": {
-        "idleUpdateP95Ms": 0.136,
-        "tapBoardUpdateP95Ms": 3.928,
-        "tapListUpdateP95Ms": 2.68,
-        "openTaskUpdateP95Ms": 3.465,
-        "scrollUpdateP95Ms": 3.344
+        "idleUpdateP95Ms": 0.124,
+        "tapBoardUpdateP95Ms": 5.576,
+        "tapListUpdateP95Ms": 3.911,
+        "openTaskUpdateP95Ms": 3.345,
+        "scrollUpdateP95Ms": 3.436
       },
       "thresholds": {
         "idleUpdateP95Ms": 2,
@@ -208,7 +208,7 @@
         "scrollUpdateP95Ms": 8,
         "openTaskUpdateP95Ms": 8
       },
-      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R57 干净 20k 夹具 2026-12-23：idle 0.136 / tapBoard 3.928 / tapList 2.680 / scroll 3.344 / openTask 3.465ms（全部 ≤4ms，P3 8→9；阈值 2/8/8/8/8ms 未放宽）"
+      "$measuredSource": "apps/desktop-rune/examples/perf_interact.rs（HeadlessStepper 虚拟时钟 1280x832 @ 60fps；update_ms p95，不含 GPU present）；R58 干净 20k 夹具 2026-12-28（最新 rune ea6b329c + dx12-backend，第二跑）：idle 0.124 / tapBoard 5.576 / tapList 3.911 / scroll 3.436 / openTask 3.345ms（阈值 2/8/8/8/8ms 未放宽）"
     },
     "$thresholdsRationale": "2026-12-20 R49 复采收紧：生产无 tooling release（裁未用特性 + TaskRef 瘦身）20k WS 93.8MB / private 59.0MB、50k WS 120.4MB、exe 75.2MiB；阈值按实测与 docs/33 目标收紧（wsMB_20k 220→130、wsMB_50k 260→180、privateMB_20k 200→100、exeMB 85→80，仍留约 20–40% 余量防噪声）；startup/idle/installer 阈值不变。",
     "present": {

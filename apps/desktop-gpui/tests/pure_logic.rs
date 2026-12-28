@@ -1212,6 +1212,37 @@ fn argus_source_geometry_constants() {
 }
 
 #[test]
+fn caption_buttons_follow_arke_rounded_square_spec() {
+    // Arke caption：32×32 圆角按钮、2px 间距、贴右 8px，垂直居中于 48 标题栏（上下各 8）。
+    assert_eq!(theme::CAPTION_BUTTON_WIDTH, 32.);
+    assert_eq!(theme::CAPTION_BUTTON_HEIGHT, 32.);
+    assert_eq!(theme::CAPTION_BUTTON_GAP, 2.);
+    assert_eq!(theme::CAPTION_EDGE_PADDING, 8.);
+    assert_eq!(theme::TOOLBAR_HEIGHT, 48.);
+}
+
+#[test]
+fn caption_window_icons_are_embedded() {
+    use gpui_kit::AssetSource as _;
+    use orbit_gpui::assets::OrbitAssets;
+
+    // 窗控四图标（Arke 同款 16 视窗细描边）：走 currentColor，供按钮 rest/hover 换色。
+    for path in [
+        "orbit/win-min.svg",
+        "orbit/win-max.svg",
+        "orbit/win-restore.svg",
+        "orbit/win-close.svg",
+    ] {
+        let bytes = OrbitAssets.load(path).unwrap().unwrap_or_else(|| {
+            panic!("{path} should be embedded");
+        });
+        let text = std::str::from_utf8(&bytes).expect("svg utf-8");
+        assert!(text.starts_with("<svg"), "{path}");
+        assert!(text.contains("currentColor"), "{path}");
+    }
+}
+
+#[test]
 fn toast_classify_maps_error_success_and_info() {
     use orbit_gpui::ui::toast::{ToastKind, classify};
     assert_eq!(classify("云同步失败：网络不可达"), ToastKind::Error);

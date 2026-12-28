@@ -46,6 +46,14 @@ rune = { path = "<rune>/crates/rune" }
 rune-kit = { path = "<rune>/crates/rune-kit" }
 ```
 
+## 功能面（R58，2026-12-28）
+
+- **上游追新**：Rune / Rune Kit `f4b57769` → 互联网最新 dev `ea6b329c`（2026-12-28 15:22:31 +1100，+1012 提交：`rune-layout`、Windows `dx12-backend` 拆为显式特性并已在 Windows target 依赖启用、直接 GPU 后端、文本/渲染/无障碍/滚动协议修复等）；零 API 适配；关于页/诊断/OSS 版本串 `dev ea6b329c`；三阶段计划落 `docs/71`。
+- **功能对齐（GPUI 基准）**：待办页底部悬浮快速添加（32×32 加号，悬停/输入/聚焦/弹层任一触发向左右展开 400×32，提交/Esc 失焦回收，解析 chips 折行，批量条让位）+ 标题组并入页工具行；全局搜索 2.0（全部/任务/项目/评论/标签分类过滤+计数、近 8 条最近搜索落盘、关键词高亮原语、标签本地检索、行内完成/删除、列表查看全部/Ctrl+Enter、Ctrl+1…5 切分类）；命令面板 2.0（47 条命令含新建项目/置顶/侧栏/详情/已完成/搜索/重载/立即同步/8 个设置分区直达/切换密度，子序列模糊匹配+命中高亮，近 5 条最近命令落盘）；详情与批量复制任务（单次异步批处理 + TasksCreated upsert）；界面密度三档（紧凑/标准/宽松，标准档几何不变）+ 外观页「界面与动效」区 + 应用内减少动效三态；连续完成卡今日提示对齐；Logbook 2.0（全部/7/30/90 天 + 项目筛选 + 缓存摘要 + 行尾恢复/删除）。
+- **UI 优化**：搜索防抖等待态加载骨架（相位呼吸）、列表标题关键词高亮、窄窗详情覆盖（内容宽不足 600pt 时覆盖右侧不挤压列表，宽窗仍并排）；`rune-style-audit` 61→**68/68**。
+- **性能优化**：标签反查索引（`snapshot_gen` 缓存、候选 O(K) 裁剪保序）+ 快速添加 chips 单条 Rc 缓存（输入/工具/视图/取消/快照/今日口径失效）。
+- **验证**：`cargo test --lib` **281 passed ×2**；`cargo fmt -- --check` / `cargo check --all-targets --features tooling` / `cargo clippy --all-targets --features tooling -- -D warnings` 0；`RUNE_PARITY_OK` / `UI_ENTRY_PARITY_OK` / `RUNE_STYLE_AUDIT_OK（68/68）` / `audit-unbounded --gate` 0 / `oss-parity --gate` / `VERSION_SYNC_OK 0.1.5` / `RUNE_GATE_OK（20 项）`；`perf_interact` 20k update p95 idle 0.124 / tapBoard 5.576 / tapList 3.911 / openTask 3.345 / scroll 3.436ms（已回写基线，阈值未放宽）；生产 release `orbit-rune.exe` **56,662,528 B**（sha256 `89afc1d45a7cc2e4…`）+ NSIS **18,606,069 B**；`present_probe` 受限会话读数按阈值不放宽保留原基线（边界见 docs/71 §5.3）；`cross-shell-geometry` 因并发 GPUI Arke 迁移与脚本基线漂移失败（Rune 侧几何未变，边界见 `docs/71 §5.3`）。
+
 ## 功能面（R54，2026-12-22）
 
 - **上游追新**：Rune / Rune Kit `4093099add` → 互联网最新 dev `f4b57769`（2026-12-22 12:20 +1100，+102 提交：GPU/DX12/Vulkan 提交与 PSO 缓存、render-fx 模糊/drop-shadow uniform 打包、SVG FilterGraph/tight-bbox 复用、paint glyph 索引、BlurAtlas 顶点流 GPU slab、PNG/JPEG/WebP/AVIF/GIF/APNG 流式解码、a11y RootWebArea/scroll 焦点重定向/UIA Link 与 live-document range 修复、flex min-size 布局修复、text/font 形状缓存、input/focus 修复）；零 API 适配；关于页/诊断版本串 `dev f4b57769`；三阶段计划落 `docs/39`。
