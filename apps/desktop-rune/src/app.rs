@@ -1454,6 +1454,7 @@ fn palette_group_header(p: &Palette, label: &str, key: &str) -> El {
 
 fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
     let rows = s.palette_rows();
+    let query = s.palette_query.text.trim();
     let mut list = col().key("palette-list").w_full().gap(0.0);
     let mut recent_header = false;
     let mut current_group: Option<u8> = None;
@@ -1461,15 +1462,25 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
         let selected = pos == s.palette_selected.min(rows.len().saturating_sub(1));
         match hit {
             state::PaletteHit::Command(idx) => {
-                let (label, shortcut, group) = state::COMMANDS[idx];
+                let spec = &state::COMMANDS[idx];
+                let label = spec.label;
+                let group = spec.group;
+                let shortcut = spec.shortcut;
                 if current_group != Some(group) {
                     current_group = Some(group);
                     list = list.child(palette_group_header(
                         p,
                         state::COMMAND_GROUPS[group as usize],
-                        &format!("palette-group-{group}"),
+                        &format!("palette-group-{group}-{pos}"),
                     ));
                 }
+                let ranges = if query.is_empty() {
+                    Vec::new()
+                } else {
+                    logic::fuzzy_match(query, label, spec.keywords)
+                        .map(|matched| matched.label_ranges)
+                        .unwrap_or_default()
+                };
                 list = list.child(
                     row()
                         .key(format!("palette-row-{idx}"))
@@ -1490,10 +1501,16 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             s.run_command(idx, tx);
                         })
                         .child(
-                            text(label)
-                                .font(theme::style(theme::TEXT_SMALL))
-                                .color(if selected { p.accent } else { p.ink })
-                                .grow(1.0),
+                            widgets::highlighted_spans(
+                                label,
+                                ranges,
+                                theme::style(theme::TEXT_SMALL),
+                                if selected { p.accent } else { p.ink },
+                                p.accent,
+                            )
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
                         )
                         .child(if shortcut.is_empty() {
                             el()
@@ -1514,6 +1531,13 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .map(|(_, title)| title.clone())
                     .unwrap_or_default();
                 let recent_label = format!("打开最近任务 {title}");
+                let ranges = if query.is_empty() {
+                    Vec::new()
+                } else {
+                    logic::fuzzy_match(query, &title, "")
+                        .map(|matched| matched.label_ranges)
+                        .unwrap_or_else(|| logic::highlight_ranges(&title, query))
+                };
                 list = list.child(
                     row()
                         .key(format!("palette-recent-{id}"))
@@ -1539,11 +1563,16 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                             p.faint
                         }))
                         .child(
-                            text(title)
-                                .font(theme::style(theme::TEXT_SMALL))
-                                .color(if selected { p.accent } else { p.ink })
-                                .grow(1.0)
-                                .truncate(),
+                            widgets::highlighted_spans(
+                                title,
+                                ranges,
+                                theme::style(theme::TEXT_SMALL),
+                                if selected { p.accent } else { p.ink },
+                                p.accent,
+                            )
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
                         ),
                 );
             }
@@ -1551,11 +1580,22 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
     }
     if rows.is_empty() {
         list = list.child(
-            col().w_full().py(SPACE_XXL).center().child(
-                text("没有匹配的命令")
-                    .font(theme::style(theme::TEXT_SMALL))
-                    .color(p.muted),
-            ),
+            col()
+                .key("palette-empty")
+                .w_full()
+                .py(SPACE_XXL)
+                .gap(SPACE_XS)
+                .center()
+                .child(
+                    text("没有匹配的命令")
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.muted),
+                )
+                .child(
+                    text("试试输入动作、视图或设置名称")
+                        .font(theme::style(theme::TEXT_CAPTION))
+                        .color(p.faint),
+                ),
         );
     }
 

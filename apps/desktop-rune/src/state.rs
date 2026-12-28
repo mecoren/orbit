@@ -13370,60 +13370,157 @@ pub const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-/// 静态命令表（标签, 快捷键提示, 分组下标）。
-pub const COMMANDS: [(&str, &str, u8); 30] = [
-    ("新建任务", "Ctrl+N", 0),
-    ("我的一天", "Ctrl+1", 1),
-    ("全部任务", "Ctrl+2", 1),
-    ("未完成", "Ctrl+3", 1),
-    ("已完成", "Ctrl+4", 1),
-    ("今天", "Ctrl+5", 1),
-    ("计划内", "Ctrl+6", 1),
-    ("近7天", "Ctrl+7", 1),
-    ("收藏", "Ctrl+8", 1),
-    ("统计", "", 2),
-    ("回收站", "", 2),
-    ("设置", "", 2),
-    ("关于", "", 2),
-    ("切换主题", "", 3),
-    ("切换到看板", "", 1),
-    ("切换到日历", "", 1),
-    ("切换到表格", "", 1),
-    ("切换到四象限", "", 1),
-    ("打开同步设置", "", 3),
-    ("打开备份设置", "", 3),
-    ("导出本地备份", "", 3),
-    ("标签管理", "", 0),
-    ("保存当前筛选器", "", 0),
-    ("管理筛选器", "", 0),
-    ("新建模板", "", 0),
-    ("周回顾", "", 0),
-    ("规划今天", "", 0),
-    ("分诊", "", 0),
-    ("切换到列表", "", 1),
-    ("切换视图（下一档）", "", 1),
+/// 命令面板单条命令元数据（id 稳定、最近命令记忆用；label 展示/模糊匹配；
+/// keywords 英文/中文别名；shortcut 键帽；group 对应 COMMAND_GROUPS 下标）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub keywords: &'static str,
+    pub shortcut: &'static str,
+    pub group: u8,
+}
+
+/// 静态命令表（动作 → 视图 → 页面 → 设置与导航；同组顺序即展示顺序）。
+pub const COMMANDS: [CommandSpec; 46] = [
+    CommandSpec { id: "new_task", label: "新建任务", keywords: "new task create 新建 任务", shortcut: "Ctrl+N", group: 0 },
+    CommandSpec { id: "new_project", label: "新建项目", keywords: "new project create project 项目", shortcut: "", group: 0 },
+    CommandSpec { id: "label_manager", label: "标签管理", keywords: "label labels 标签", shortcut: "", group: 0 },
+    CommandSpec { id: "save_filter", label: "保存当前筛选器", keywords: "saved filter filters save 筛选 保存", shortcut: "", group: 0 },
+    CommandSpec { id: "manage_filters", label: "管理筛选器", keywords: "saved filter filters 筛选", shortcut: "", group: 0 },
+    CommandSpec { id: "new_template", label: "新建模板", keywords: "template new 模板", shortcut: "", group: 0 },
+    CommandSpec { id: "weekly_review", label: "周回顾", keywords: "weekly review 周 回顾", shortcut: "", group: 0 },
+    CommandSpec { id: "plan_day", label: "规划今天", keywords: "plan day schedule 规划 今天", shortcut: "", group: 0 },
+    CommandSpec { id: "triage", label: "分诊", keywords: "triage inbox 分诊 收件箱", shortcut: "", group: 0 },
+    CommandSpec { id: "sync_now", label: "立即云同步", keywords: "sync now cloud 同步 云", shortcut: "", group: 0 },
+    CommandSpec { id: "quick_1", label: "我的一天", keywords: "my day quick 我的一天", shortcut: "Ctrl+1", group: 1 },
+    CommandSpec { id: "quick_2", label: "全部任务", keywords: "all tasks quick 全部 任务", shortcut: "Ctrl+2", group: 1 },
+    CommandSpec { id: "quick_3", label: "未完成", keywords: "undone open quick 未完成", shortcut: "Ctrl+3", group: 1 },
+    CommandSpec { id: "quick_4", label: "已完成", keywords: "done logbook quick 已完成", shortcut: "Ctrl+4", group: 1 },
+    CommandSpec { id: "quick_5", label: "今天", keywords: "today quick 今天", shortcut: "Ctrl+5", group: 1 },
+    CommandSpec { id: "quick_6", label: "计划内", keywords: "planned quick 计划内", shortcut: "Ctrl+6", group: 1 },
+    CommandSpec { id: "quick_7", label: "近7天", keywords: "week quick 近7天 一周", shortcut: "Ctrl+7", group: 1 },
+    CommandSpec { id: "quick_8", label: "收藏", keywords: "favorite star quick 收藏", shortcut: "Ctrl+8", group: 1 },
+    CommandSpec { id: "view_list", label: "切换到列表", keywords: "view list 列表 视图", shortcut: "", group: 1 },
+    CommandSpec { id: "view_board", label: "切换到看板", keywords: "view kanban board 看板 视图", shortcut: "", group: 1 },
+    CommandSpec { id: "view_calendar", label: "切换到日历", keywords: "view calendar 日历 视图", shortcut: "", group: 1 },
+    CommandSpec { id: "view_table", label: "切换到表格", keywords: "view table 表格 视图", shortcut: "", group: 1 },
+    CommandSpec { id: "view_matrix", label: "切换到四象限", keywords: "view matrix quadrant 四象限 矩阵 视图", shortcut: "", group: 1 },
+    CommandSpec { id: "view_cycle", label: "切换视图（下一档）", keywords: "cycle next view 下一档 视图", shortcut: "", group: 1 },
+    CommandSpec { id: "page_todo", label: "打开待办", keywords: "todo page 待办 页面", shortcut: "", group: 2 },
+    CommandSpec { id: "stats", label: "统计", keywords: "stats statistics 统计", shortcut: "", group: 2 },
+    CommandSpec { id: "trash", label: "回收站", keywords: "trash page 回收站", shortcut: "", group: 2 },
+    CommandSpec { id: "settings", label: "设置", keywords: "settings page 设置", shortcut: "Ctrl+,", group: 2 },
+    CommandSpec { id: "about", label: "关于", keywords: "about page 关于", shortcut: "", group: 2 },
+    CommandSpec { id: "toggle_theme", label: "切换主题", keywords: "theme light dark system 主题 亮暗", shortcut: "", group: 3 },
+    CommandSpec { id: "toggle_pin", label: "切换窗口置顶", keywords: "pin always on top window 置顶 窗口", shortcut: "", group: 3 },
+    CommandSpec { id: "toggle_sidebar", label: "折叠 / 展开侧栏", keywords: "sidebar toggle 侧栏 折叠", shortcut: "", group: 3 },
+    CommandSpec { id: "toggle_details", label: "显示 / 隐藏详情面板", keywords: "details toggle panel 详情 面板", shortcut: "", group: 3 },
+    CommandSpec { id: "toggle_hide_done", label: "隐藏 / 显示已完成", keywords: "hide done completed 隐藏 已完成", shortcut: "", group: 3 },
+    CommandSpec { id: "focus_search", label: "聚焦搜索框", keywords: "search focus 搜索 聚焦", shortcut: "Ctrl+F", group: 3 },
+    CommandSpec { id: "reload", label: "重新载入数据", keywords: "reload refresh 刷新 重载", shortcut: "Ctrl+R", group: 3 },
+    CommandSpec { id: "settings_appearance", label: "外观与主题设置", keywords: "settings appearance theme font 外观 主题 字体", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_todo", label: "待办偏好设置", keywords: "settings todo preferences 待办 偏好", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_calendar", label: "日历设置", keywords: "settings calendar holiday 日历 节假日", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_security", label: "安全与主密码", keywords: "settings security master password 安全 主密码", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_sync", label: "打开同步设置", keywords: "settings sync webdav s3 oss 同步 云端", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_backup", label: "打开备份设置", keywords: "settings backup restore 备份 恢复", shortcut: "", group: 3 },
+    CommandSpec { id: "export_backup", label: "导出本地备份", keywords: "export backup 导出 备份", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_shortcuts", label: "快捷键帮助", keywords: "settings shortcuts keys 快捷键", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_diagnostics", label: "诊断工具", keywords: "settings diagnostics logs 诊断 日志", shortcut: "", group: 3 },
+    CommandSpec { id: "settings_about", label: "关于与更新", keywords: "settings about update version 关于 更新 版本", shortcut: "", group: 3 },
 ];
 
+/// 最近命令保留上限（与 GPUI 命令面板同值）。
+pub const MAX_RECENT_COMMANDS: usize = 5;
+
+/// 清洗最近命令：未知 id 丢弃、去重、最多 5 条、统一写规范 id。
+pub fn sanitize_recent_commands(ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let trimmed = id.trim();
+        let Some(spec) = COMMANDS.iter().find(|spec| spec.id == trimmed) else {
+            continue;
+        };
+        if !out.iter().any(|existing| existing == spec.id) {
+            out.push(spec.id.to_string());
+            if out.len() >= MAX_RECENT_COMMANDS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 记录一条最近命令：置顶、去重、截断，未知 id 丢弃。
+pub fn remember_command(ids: &[String], id: &str) -> Vec<String> {
+    let mut next = Vec::with_capacity(ids.len() + 1);
+    next.push(id.to_string());
+    next.extend(ids.iter().cloned());
+    sanitize_recent_commands(&next)
+}
+
 impl State {
-    /// 面板结果：最近任务置顶（最多 5 条），命令按「动作/视图/页面/设置与导航」分组
-    /// 排序（同组保持表内顺序，稳定排序）。
+    /// 面板结果：最近任务置顶（最多 5 条）；命令空查询时最近使用优先再按表内
+    /// 分组顺序，有关键词时按模糊评分降序（标签命中优先于关键词别名）。
     pub fn palette_rows(&self) -> Vec<PaletteHit> {
-        let query = self.palette_query.text.trim().to_lowercase();
+        let query = self.palette_query.text.trim();
+        let lower = query.to_lowercase();
         let mut rows: Vec<PaletteHit> = self
             .palette_recent
             .iter()
-            .filter(|(_, title)| query.is_empty() || title.to_lowercase().contains(&query))
+            .filter(|(_, title)| query.is_empty() || title.to_lowercase().contains(&lower))
             .map(|(id, _)| PaletteHit::Recent(*id))
             .collect();
-        let mut commands: Vec<usize> = COMMANDS
-            .iter()
-            .enumerate()
-            .filter(|(_, (label, _, _))| query.is_empty() || label.to_lowercase().contains(&query))
-            .map(|(i, _)| i)
-            .collect();
-        commands.sort_by_key(|idx| COMMANDS[*idx].2);
+        let mut commands: Vec<usize> = Vec::new();
+        if query.is_empty() {
+            for id in &self.recent_commands {
+                if let Some(idx) = COMMANDS.iter().position(|spec| spec.id == id)
+                    && !commands.contains(&idx)
+                {
+                    commands.push(idx);
+                }
+            }
+            for idx in 0..COMMANDS.len() {
+                if !commands.contains(&idx) {
+                    commands.push(idx);
+                }
+            }
+        } else {
+            let mut scored: Vec<(i32, usize)> = COMMANDS
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, spec)| {
+                    logic::fuzzy_match(query, spec.label, spec.keywords)
+                        .map(|matched| (matched.score, idx))
+                })
+                .collect();
+            scored.sort_by_key(|(score, idx)| (std::cmp::Reverse(*score), *idx));
+            commands = scored.into_iter().map(|(_, idx)| idx).collect();
+        }
         rows.extend(commands.into_iter().map(PaletteHit::Command));
         rows
+    }
+
+    /// 记录最近使用命令并落盘（未知 id 丢弃、去重、最多 5 条）。
+    pub fn record_command(&mut self, id: &str) {
+        let next = remember_command(&self.recent_commands, id);
+        if next == self.recent_commands {
+            return;
+        }
+        self.recent_commands = next;
+        self.persist_recent_commands();
+    }
+
+    fn persist_recent_commands(&self) {
+        if self.data_dir.as_os_str().is_empty() {
+            return;
+        }
+        let mut prefs = crate::settings::load(&self.data_dir);
+        if prefs.recent_commands.as_deref() != Some(self.recent_commands.as_slice()) {
+            prefs.recent_commands = Some(self.recent_commands.clone());
+            crate::settings::save(&self.data_dir, &prefs);
+        }
     }
 
     pub fn open_palette(&mut self, tx: &mut rune::Tx) {
@@ -13476,58 +13573,58 @@ impl State {
     }
 
     pub fn run_command(&mut self, idx: usize, tx: &mut rune::Tx) {
-        match idx {
-            0 => self.open_quick_add(tx),
-            1..=8 => self.set_quick(QuickView::ALL[idx - 1]),
-            9 => self.open_stats(),
-            10 => {
-                self.page = Page::Trash;
-                self.open_trash();
-            }
-            11 => self.page = Page::Settings,
-            12 => self.page = Page::About,
-            13 => {
-                let next = self.theme_mode.cycle();
-                self.set_theme_mode(next);
-            }
-            14 => {
-                self.page = Page::Todo;
-                self.view_mode = ViewMode::Board;
-            }
-            15 => {
-                self.page = Page::Todo;
-                self.view_mode = ViewMode::Calendar;
-            }
-            16 => {
-                self.page = Page::Todo;
-                self.view_mode = ViewMode::Table;
-            }
-            17 => {
-                self.page = Page::Todo;
-                self.view_mode = ViewMode::Matrix;
-            }
-            18 => self.open_settings(5),
-            19 => self.open_settings(6),
-            20 => self.export_backup(false),
-            21 => self.open_label_manager(),
-            22 => {
+        let Some(spec) = COMMANDS.get(idx).copied() else {
+            self.palette_open = false;
+            return;
+        };
+        self.record_command(spec.id);
+        match spec.id {
+            "new_task" => self.open_quick_add(tx),
+            "new_project" => self.open_project_editor(None, tx),
+            "label_manager" => self.open_label_manager(),
+            "save_filter" => {
                 self.open_filter_editor();
                 let preset = self.preset_filter_conditions();
                 self.apply_conditions_to_editor(&preset);
             }
-            23 => self.open_filter_editor(),
-            24 => {
+            "manage_filters" => self.open_filter_editor(),
+            "new_template" => {
                 self.open_settings(8);
                 self.open_template_editor(None);
             }
-            25 => self.open_weekly_review(),
-            26 => self.open_plan_day(),
-            27 => self.open_triage(),
-            28 => {
+            "weekly_review" => self.open_weekly_review(),
+            "plan_day" => self.open_plan_day(),
+            "triage" => self.open_triage(),
+            "sync_now" => self.run_sync_now(),
+            "quick_1" => self.set_quick(QuickView::ALL[0]),
+            "quick_2" => self.set_quick(QuickView::ALL[1]),
+            "quick_3" => self.set_quick(QuickView::ALL[2]),
+            "quick_4" => self.set_quick(QuickView::ALL[3]),
+            "quick_5" => self.set_quick(QuickView::ALL[4]),
+            "quick_6" => self.set_quick(QuickView::ALL[5]),
+            "quick_7" => self.set_quick(QuickView::ALL[6]),
+            "quick_8" => self.set_quick(QuickView::ALL[7]),
+            "view_list" => {
                 self.page = Page::Todo;
                 self.view_mode = ViewMode::List;
             }
-            29 => {
+            "view_board" => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Board;
+            }
+            "view_calendar" => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Calendar;
+            }
+            "view_table" => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Table;
+            }
+            "view_matrix" => {
+                self.page = Page::Todo;
+                self.view_mode = ViewMode::Matrix;
+            }
+            "view_cycle" => {
                 self.page = Page::Todo;
                 let index = ViewMode::ALL
                     .iter()
@@ -13535,6 +13632,50 @@ impl State {
                     .unwrap_or(0);
                 self.view_mode = ViewMode::ALL[(index + 1) % ViewMode::ALL.len()];
             }
+            "page_todo" => self.page = Page::Todo,
+            "stats" => self.open_stats(),
+            "trash" => {
+                self.page = Page::Trash;
+                self.open_trash();
+            }
+            "settings" => self.page = Page::Settings,
+            "about" => self.page = Page::About,
+            "toggle_theme" => {
+                let next = self.theme_mode.cycle();
+                self.set_theme_mode(next);
+            }
+            "toggle_pin" => self.toggle_window_pinned(),
+            "toggle_sidebar" => {
+                self.toggle_sidebar_collapsed();
+                save_prefs(self);
+            }
+            "toggle_details" => {
+                if self.detail_open {
+                    self.close_detail();
+                } else {
+                    self.detail_open = true;
+                }
+            }
+            "toggle_hide_done" => {
+                self.hide_completed = !self.hide_completed;
+                self.rebuild_rows();
+                save_prefs(self);
+            }
+            "focus_search" => {
+                tx.focus("search-input", false);
+                tx.request_poll();
+            }
+            "reload" => self.reload(),
+            "settings_appearance" => self.open_settings(0),
+            "settings_todo" => self.open_settings(2),
+            "settings_calendar" => self.open_settings(3),
+            "settings_security" => self.open_settings(4),
+            "settings_sync" => self.open_settings(5),
+            "settings_backup" => self.open_settings(6),
+            "export_backup" => self.export_backup(false),
+            "settings_shortcuts" => self.open_settings(7),
+            "settings_diagnostics" => self.open_settings(11),
+            "settings_about" => self.open_settings(12),
             _ => {}
         }
         self.palette_open = false;
@@ -14108,6 +14249,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.font_family_input = TextEdit::new(&s.font_family);
     s.recent_searches =
         sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
+    s.recent_commands =
+        sanitize_recent_commands(prefs.recent_commands.as_deref().unwrap_or(&[]));
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
     crate::theme::set_font_family(&s.font_family);

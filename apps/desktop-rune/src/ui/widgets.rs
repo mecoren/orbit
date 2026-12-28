@@ -30,16 +30,29 @@ pub fn highlighted_text(
 ) -> El {
     let content = content.into();
     let ranges = crate::logic::highlight_ranges(&content, keyword);
+    highlighted_spans(content, ranges, style, color, highlight)
+}
+
+/// 给定命中区间的富文本：供模糊匹配（命令面板）等已有区间的高亮复用。
+pub fn highlighted_spans(
+    content: impl Into<String>,
+    ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
+    style: TextStyle,
+    color: Color,
+    highlight: Color,
+) -> El {
+    let content = content.into();
+    let spans: Vec<rune::Span> = ranges
+        .into_iter()
+        .filter(|range| range.start < range.end && range.end <= content.len())
+        .map(|range| {
+            rune::Span::new(range.start, range.end)
+                .color(highlight)
+                .weight(WEIGHT_SEMIBOLD)
+        })
+        .collect();
     let mut line = text(content).font(style).color(color);
-    if !ranges.is_empty() {
-        let spans: Vec<rune::Span> = ranges
-            .into_iter()
-            .map(|range| {
-                rune::Span::new(range.start, range.end)
-                    .color(highlight)
-                    .weight(WEIGHT_SEMIBOLD)
-            })
-            .collect();
+    if !spans.is_empty() {
         line = line.spans(spans);
     }
     line

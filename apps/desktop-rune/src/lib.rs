@@ -730,8 +730,14 @@ mod tests {
         assert!(rt.find("search-input-row").is_some(), "input row");
         assert!(rt.find("search-overlay-input").is_some(), "overlay input");
         assert!(rt.find("search-footer").is_some(), "footer");
-        assert_eq!(crate::state::COMMANDS.len(), 30);
-        assert!(rt.state.palette_rows().len() <= 30);
+        assert!(
+            crate::state::COMMANDS.len() >= 35,
+            "命令表应覆盖 GPUI 命令面板能力面"
+        );
+        assert!(
+            rt.state.palette_rows().len() <= crate::state::COMMANDS.len(),
+            "空查询命令行不超过命令表"
+        );
     }
 
     /// Ctrl+K 空态浮层：没有结果也保留卡片（输入占位 + 底栏结果 0）。
@@ -4058,15 +4064,175 @@ mod tests {
             crate::state::PaletteHit::Command(idx) => idx,
             _ => panic!("第三条应为命令"),
         };
-        assert_eq!(crate::state::COMMANDS[first_command].0, "新建任务");
+        assert_eq!(crate::state::COMMANDS[first_command].label, "新建任务");
         let mut last_group = 0u8;
         for hit in &rows[2..] {
             if let crate::state::PaletteHit::Command(idx) = hit {
-                let group = crate::state::COMMANDS[*idx].2;
+                let group = crate::state::COMMANDS[*idx].group;
                 assert!(group >= last_group, "命令分组必须按 0→3 连续");
                 last_group = group;
             }
         }
+    }
+
+    /// 模糊匹配：标签命中优先于关键词别名命中；空查询返回空区间；无关词无命中。
+    #[test]
+    fn fuzzy_match_prefers_label_and_falls_back_to_keywords() {
+        let label_hit = crate::logic::fuzzy_match("主题", "切换主题", "theme light dark").unwrap();
+        assert!(label_hit.score >= 1000);
+        assert!(!label_hit.label_ranges.is_empty());
+        assert_eq!(
+            &"切换主题"[label_hit.label_ranges[0].clone()],
+            "主题"
+        );
+        let keyword_hit = crate::logic::fuzzy_match("theme", "切换主题", "theme light dark").unwrap();
+        assert!((400..1000).contains(&keyword_hit.score));
+        assert!(keyword_hit.label_ranges.is_empty());
+        assert!(crate::logic::fuzzy_match("zzzz", "切换主题", "theme").is_none());
+        let empty = crate::logic::fuzzy_match("  ", "切换主题", "theme").unwrap();
+        assert_eq!(empty.score, 0);
+        assert!(empty.label_ranges.is_empty());
+    }
+
+    /// 命令面板 2.0：模糊过滤、最近命令清洗/持久化/置顶、扩展命令真实执行。
+    #[test]
+    fn command_palette_2_recent_fuzzy_and_dispatch() {
+        use crate::state::{
+            remember_command, sanitize_recent_commands, PaletteHit, COMMANDS,
+        };
+        let sanitized = sanitize_recent_commands(&[
+            "toggle_theme".to_string(),
+            "unknown".to_string(),
+            "view_list".to_string(),
+            "toggle_theme".to_string(),
+        ]);
+        assert_eq!(sanitized, vec!["toggle_theme", "view_list"]);
+        let remembered = remember_command(&["view_list".to_string()], "toggle_theme");
+        assert_eq!(remembered, vec!["toggle_theme", "view_list"]);
+        for index in 0..9 {
+            let id = format!("bad{index}");
+            let next = remember_command(&remembered, &id);
+            assert_eq!(next, remembered, "未知 id 不入历史");
+        }
+        let capped = sanitize_recent_commands(&[
+            "new_task".to_string(),
+            "new_project".to_string(),
+            "view_list".to_string(),
+            "view_board".to_string(),
+            "toggle_theme".to_string(),
+            "reload".to_string(),
+        ]);
+        assert_eq!(capped.len(), crate::state::MAX_RECENT_COMMANDS);
+        assert_eq!(capped[0], "new_task");
+
+        let mut state = State::default();
+        state.recent_commands = vec!["toggle_theme".to_string(), "view_list".to_string()];
+        let rows = state.palette_rows();
+        assert_eq!(rows.len(), COMMANDS.len());
+        let first = match rows[0] {
+            PaletteHit::Command(idx) => COMMANDS[idx].id,
+            _ => panic!("空查询首行应为最近命令"),
+        };
+        assert_eq!(first, "toggle_theme");
+        let second = match rows[1] {
+            PaletteHit::Command(idx) => COMMANDS[idx].id,
+            _ => panic!("第二条应为最近命令"),
+        };
+        assert_eq!(second, "view_list");
+        let unique: std::collections::HashSet<usize> = rows
+            .iter()
+            .filter_map(|hit| match hit {
+                PaletteHit::Command(idx) => Some(*idx),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unique.len(), COMMANDS.len(), "最近命令不得重复出现");
+
+        state.palette_query = rune::TextEdit::new("theme");
+        let rows = state.palette_rows();
+        let top = match rows[0] {
+            PaletteHit::Command(idx) => COMMANDS[idx],
+            _ => panic!("应命中命令"),
+        };
+        assert_eq!(top.id, "toggle_theme", "英文别名应可检索");
+        state.palette_query = rune::TextEdit::new("外观");
+        let rows = state.palette_rows();
+        let top = match rows[0] {
+            PaletteHit::Command(idx) => COMMANDS[idx],
+            _ => panic!("应命中命令"),
+        };
+        assert_eq!(top.id, "settings_appearance");
+        state.palette_query = rune::TextEdit::new("zzzz");
+        assert!(state.palette_rows().is_empty());
+
+        let dir =
+            std::env::temp_dir().join(format!("orbit-rune-recent-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        state.data_dir = dir.clone();
+        state.palette_query = rune::TextEdit::new("");
+        state.recent_commands.clear();
+        state.palette_recent.clear();
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        let appearance = COMMANDS
+            .iter()
+            .position(|spec| spec.id == "settings_appearance")
+            .expect("settings_appearance");
+        rt.update(|s, tx| s.run_command(appearance, tx));
+        assert_eq!(rt.state.page, crate::state::Page::Settings);
+        assert_eq!(rt.state.settings_section, 0);
+        assert_eq!(
+            rt.state.recent_commands.first().map(String::as_str),
+            Some("settings_appearance")
+        );
+        assert_eq!(
+            crate::settings::load(&dir).recent_commands,
+            Some(vec!["settings_appearance".to_string()])
+        );
+        let sidebar = COMMANDS
+            .iter()
+            .position(|spec| spec.id == "toggle_sidebar")
+            .expect("toggle_sidebar");
+        rt.update(|s, tx| s.run_command(sidebar, tx));
+        assert!(rt.state.sidebar_collapsed);
+        let details = COMMANDS
+            .iter()
+            .position(|spec| spec.id == "toggle_details")
+            .expect("toggle_details");
+        rt.update(|s, tx| s.run_command(details, tx));
+        assert!(rt.state.detail_open);
+        let hide_done = COMMANDS
+            .iter()
+            .position(|spec| spec.id == "toggle_hide_done")
+            .expect("toggle_hide_done");
+        let before = rt.state.hide_completed;
+        rt.update(|s, tx| s.run_command(hide_done, tx));
+        assert_eq!(rt.state.hide_completed, !before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 命令面板 2.0 渲染：模糊命中行、分组头唯一键与无匹配空态。
+    #[test]
+    fn command_palette_2_renders_highlighted_rows_and_empty_state() {
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.palette_open = true;
+        state.palette_query = rune::TextEdit::new("主题");
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let toggle = crate::state::COMMANDS
+            .iter()
+            .position(|spec| spec.id == "toggle_theme")
+            .expect("toggle_theme");
+        assert!(rt.find("palette-card").is_some());
+        assert!(
+            rt.find(&format!("palette-row-{toggle}")).is_some(),
+            "关键词命中命令行应渲染"
+        );
+        rt.update(|s, _| s.palette_query = rune::TextEdit::new("zzzz"));
+        rt.frame(0.0);
+        assert!(rt.find("palette-empty").is_some());
     }
 
     /// 提醒/通知日志的后台写不得触发 50k 首屏快照重拉。
@@ -6310,11 +6476,11 @@ mod tests {
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         let list_idx = crate::state::COMMANDS
             .iter()
-            .position(|(label, _, _)| *label == "切换到列表")
+            .position(|spec| spec.label == "切换到列表")
             .expect("切换到列表命令");
         let next_idx = crate::state::COMMANDS
             .iter()
-            .position(|(label, _, _)| *label == "切换视图（下一档）")
+            .position(|spec| spec.label == "切换视图（下一档）")
             .expect("切换视图命令");
         rt.update(|s, tx| s.run_command(list_idx, tx));
         assert_eq!(rt.state.page, crate::state::Page::Todo);

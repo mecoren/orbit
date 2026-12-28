@@ -11,6 +11,99 @@ use orbit_core::models::business::TodoTaskListItem;
 
 use crate::state::QuickView;
 
+/// 模糊子序列匹配结果：评分 + 标签命中字节区间（用于命令面板高亮）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FuzzyMatch {
+    pub score: i32,
+    pub label_ranges: Vec<std::ops::Range<usize>>,
+}
+
+/// 大小写不敏感子序列匹配（字符级；返回评分与原文命中字节区间）。
+fn match_subsequence(needle: &[char], text: &str) -> Option<(i32, Vec<std::ops::Range<usize>>)> {
+    if needle.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let mut chars: Vec<(usize, usize, char)> = Vec::new();
+    let mut iter = text.char_indices().peekable();
+    while let Some((start, ch)) = iter.next() {
+        let end = iter.peek().map(|(next, _)| *next).unwrap_or(text.len());
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        chars.push((start, end, lower));
+    }
+    let mut matched = 0usize;
+    let mut score = 0i32;
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut previous: Option<usize> = None;
+    let mut first: Option<usize> = None;
+    for (index, (start, end, ch)) in chars.iter().enumerate() {
+        if needle.get(matched) != Some(ch) {
+            continue;
+        }
+        if matched == 0 {
+            first = Some(index);
+        }
+        let mut gain = 10;
+        let boundary = index == 0
+            || chars.get(index - 1).is_some_and(|(_, _, prev)| {
+                prev.is_whitespace() || matches!(prev, '_' | '-' | '/')
+            });
+        if boundary {
+            gain += 22;
+        }
+        if previous == Some(index.wrapping_sub(1)) && index > 0 {
+            gain += 18;
+        }
+        score += gain;
+        if let Some(last) = ranges.last_mut()
+            && last.end == *start
+        {
+            last.end = *end;
+        } else {
+            ranges.push(*start..*end);
+        }
+        matched += 1;
+        previous = Some(index);
+        if matched == needle.len() {
+            break;
+        }
+    }
+    if matched != needle.len() {
+        return None;
+    }
+    if first == Some(0) {
+        score += 40;
+    }
+    if matched == chars.len() {
+        score += 30;
+    }
+    if let (Some(first), Some(last)) = (first, previous) {
+        let span = last - first + 1;
+        score -= ((span.saturating_sub(matched)) as i32).min(20) * 2;
+    }
+    Some((score, ranges))
+}
+
+/// 命令面板模糊匹配：对命令名 + 英文/别名关键词做子序列匹配；标签命中优先于仅关键词命中。
+pub fn fuzzy_match(needle: &str, label: &str, keywords: &str) -> Option<FuzzyMatch> {
+    let needle: Vec<char> = needle.trim().chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Some(FuzzyMatch {
+            score: 0,
+            label_ranges: Vec::new(),
+        });
+    }
+    if let Some((score, label_ranges)) = match_subsequence(&needle, label) {
+        return Some(FuzzyMatch {
+            score: 1000 + score,
+            label_ranges,
+        });
+    }
+    match_subsequence(&needle, keywords).map(|(score, _)| FuzzyMatch {
+        score: 400 + score,
+        label_ranges: Vec::new(),
+    })
+}
+
 pub const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立即处理"];
 
 /// 关键词命中区间（字节区间，大小写不敏感；不重叠、按出现顺序）。
