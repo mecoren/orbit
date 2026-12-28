@@ -495,7 +495,7 @@ impl OrbitApp {
                 input.focus_handle(cx).is_focused(window),
             )
         };
-        let popup_open = self.menu_host.read(cx).is_open()
+        let popup_open = self.quick_add_menu_open
             || matches!(
                 self.picker_target,
                 Some(PickerTarget::QuickAddDue | PickerTarget::QuickAddReminder)
@@ -666,7 +666,7 @@ impl OrbitApp {
                     move |bounds, _window, _cx| slot.set(Some(bounds))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.open_menu_at(
+                    this.open_quick_add_menu(
                         crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
@@ -764,7 +764,7 @@ impl OrbitApp {
                     move |bounds, _window, _cx| slot.set(Some(bounds))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.open_menu_at(
+                    this.open_quick_add_menu(
                         crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
@@ -822,7 +822,7 @@ impl OrbitApp {
                     move |bounds, _window, _cx| slot.set(Some(bounds))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.open_menu_at(
+                    this.open_quick_add_menu(
                         crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items.clone(),
                         window,
@@ -894,7 +894,7 @@ impl OrbitApp {
                             );
                         }
                     }
-                    this.open_menu_at(
+                    this.open_quick_add_menu(
                         crate::ui::menu::trigger_anchor(&trigger_bounds, window),
                         items,
                         window,

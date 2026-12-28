@@ -777,6 +777,8 @@ pub struct OrbitApp {
     quick_add_inflight: bool,
     /// 底部悬浮快速添加是否处于鼠标悬停态（驱动 32×32 加号 ↔ 400×32 输入框展开）。
     quick_add_hovered: bool,
+    /// 快速添加自身工具栏菜单是否打开（只认自己的菜单，避免详情预览等其它菜单误导展开）。
+    quick_add_menu_open: bool,
     selected_task: Option<i64>,
     /// C6：当前打开右键菜单的任务（表格行画 1px 描边，菜单关闭即清）。
     pub(crate) context_row: Option<i64>,
@@ -1528,6 +1530,7 @@ impl OrbitApp {
             qa_dismissed: HashSet::new(),
             quick_add_inflight: false,
             quick_add_hovered: false,
+            quick_add_menu_open: false,
             selected_task: None,
             context_row: None,
             // 任务预览块默认隐藏：点击任务才展开，再次点击同一任务收回。
@@ -3815,6 +3818,7 @@ impl OrbitApp {
         self.qa_project = None;
         self.qa_reminder = None;
         self.qa_dismissed.clear();
+        self.quick_add_menu_open = false;
         // 提交成功 / Esc 重置后输入已空：主动失焦，底部悬浮框才会回收为 32×32 加号
         // （鼠标仍悬停时由 hover 判定保持展开）。不主动失焦会残留隐藏的键盘焦点。
         if self.quick_add.read(cx).focus_handle(cx).is_focused(window) {

@@ -6,11 +6,12 @@
 
 ## 二、关键技术决策
 
-1. **悬浮层承载位置**：在 `OrbitApp::todo_page` 的根 `page`（`relative flex flex_col flex_1`）末尾追加 `.absolute().left_0().right_0().bottom(px(16.)).flex().justify_center()` 容器（与现有 `batch_bar` 同款）。外层无 id/hover/click 不产生 hitbox，不阻挡列表点击；仅子元素可交互。`selected_ids` 非空时（批量条占底部居中）不渲染悬浮层。
-2. **展开/回收规则**：纯函数 `state::quick_add_floating_expanded(hovered, has_input, focused, popup_open) = hovered || has_input || focused || popup_open`，放在 `state.rs` 便于 `pure_logic` 测试。
+1. **悬浮层承载位置**：在 `OrbitApp::todo_page` 的根 `page`（`relative flex flex_col flex_1`）末尾追加 `.absolute().left_0().right_0().bottom(px(16.)).flex().justify_center()` 容器（与现有 `batch_bar` 同款）。外层无 id/hover/click 不产生 hitbox，不阻挡列表点击；内容列（chips + 输入框）整体 `.occlude()`，该列范围内点击/滚轮不穿透到底部列表。`selected_ids` 非空时（批量条占底部居中）不渲染悬浮层。
+2. **展开/回收规则**：纯函数 `state::quick_add_floating_expanded(hovered, has_input, has_tools, focused, popup_open) = hovered || has_input || has_tools || focused || popup_open`，放在 `state.rs` 便于 `pure_logic` 测试。
    - `has_input`：`quick_add` 输入值 `trim()` 非空；
+   - `has_tools`：已通过右侧工具选定截止/提醒/优先级/项目（`qa_due / qa_priority / qa_project / qa_reminder` 任一为 Some），无文字输入也算有内容；
    - `focused`：`quick_add` 的 FocusHandle `.is_focused(window)`；
-   - `popup_open`：`menu_host.read(cx).is_open()` 或 `picker_target` 为 `QuickAddDue / QuickAddReminder`。
+   - `popup_open`：仅快速添加自身工具栏菜单打开（`quick_add_menu_open`，由 `open_quick_add_menu` 置位并在关闭回调清零）或 `picker_target` 为 `QuickAddDue / QuickAddReminder`；详情预览等其它区域的菜单不参与判定。
    - 新增 `OrbitApp.quick_add_hovered` 字段，由悬浮盒 `.id("quick-add-floating").on_hover(...)` 更新并 `cx.notify()`；离开待办页时清零。
    - 快捷添加输入订阅增加 `InputEvent::Focus | InputEvent::Blur => cx.notify()`；`reset_quick_add` 清空后若输入框仍聚焦则 `window.blur(cx)`，满足提交/Esc 后失焦回收。
 3. **左右对称展开动画**：复用 `gpui_kit::base::motion::transition`（键控值过渡，自动请求动画帧）：
@@ -39,5 +40,5 @@
 - **焦点保持**：空输入但聚焦时按用户确认保持展开；仅在失焦且无输入/悬浮/弹层后回收，提交/Esc 主动 `window.blur` 以避免隐藏焦点继续吃输入。
 - **菜单期间不回收**：工具菜单与根级日期选择器打开期间即使鼠标离开盒子也不回收，关闭后按状态自动回收。
 - **缓存视图**：`page_bar` 与 `todo_page` 均挂在 `ChromeView` 缓存下，标题计数走派生行缓存；悬浮动画帧只重渲 TodoPage，不 notify 宿主，列表缓存不受逐帧影响。
-- **点击穿透**：悬浮层外层全宽但无 hitbox，仅 32/400 宽盒子可交互；收起态内层被 `overflow_hidden` 裁剪的区域由 GPUI hitbox `content_mask` 裁切，不遮挡底部列表行点击。
+- **点击穿透**：悬浮层外层全宽但无 hitbox；内容列 `.occlude()` 让 32/400 宽盒子与 chips 区域的点击不穿透到底部列表行，外层左右空白仍可正常点击列表。
 - **无障碍/e2e**：保留 `quick-add-input` 节点；收起态输入仍在裁剪容器内渲染，UIA 仍可定位。
