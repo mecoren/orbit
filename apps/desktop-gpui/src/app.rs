@@ -1154,7 +1154,8 @@ struct AgendaCache {
 }
 
 /// 项目映射缓存：snapshot_rev + 共享映射（任务行/日历行 O(1) 查询）。
-type ProjectMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+type ProjectMapCache =
+    std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (SharedString, Hsla)>>)>>;
 /// 时间轴按天分组缓存：键 =（可见任务下标 Rc 身份, 范围首日, 天数）。
 ///
 /// 时间轴档每帧都会重绘；分组只存快照下标 + 时段块，渲染时按快照借任务，
@@ -1169,7 +1170,8 @@ type TimelineCache = std::cell::RefCell<
 >;
 
 /// 标签映射缓存：snapshot_rev + 共享映射（行内标签 O(1)，不再逐行线性扫标签表）。
-type LabelMapCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (String, Hsla)>>)>>;
+type LabelMapCache =
+    std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, (SharedString, Hsla)>>)>>;
 
 /// 保存筛选器缓存条目：条件解析后共享一份 Rc，侧栏逐行克隆不再深拷贝条件。
 type SavedFilterEntry = (

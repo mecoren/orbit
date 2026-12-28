@@ -2427,22 +2427,8 @@ impl OrbitApp {
         let snapshot = self.snapshot.as_ref();
         let projects = self.project_map_shared();
         let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
-        let label_map = self.label_map_shared();
-        let all_labels: Vec<(String, Hsla)> = snapshot
-            .map(|snapshot| {
-                snapshot
-                    .task_label_index
-                    .get(&id)
-                    .map(|ids| {
-                        ids.iter()
-                            .filter_map(|label_id| label_map.get(label_id).cloned())
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
-        let label_rest = all_labels.len().saturating_sub(2);
-        let labels: Vec<(String, Hsla)> = all_labels.into_iter().take(2).collect();
+        let (labels, label_total) = self.task_labels_shared(id);
+        let label_rest = label_total.saturating_sub(2);
         let has_labels = !labels.is_empty();
         let reminder = snapshot
             .and_then(|snapshot| snapshot.task_reminders.get(&id))

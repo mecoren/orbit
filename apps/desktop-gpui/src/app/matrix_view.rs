@@ -240,19 +240,7 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
-        let label_map = self.label_map_shared();
-        let labels: Vec<(String, Hsla)> = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| {
-                let ids = snapshot.task_label_index.get(&id)?;
-                Some(
-                    ids.iter()
-                        .filter_map(|label_id| label_map.get(label_id).cloned())
-                        .collect(),
-                )
-            })
-            .unwrap_or_default();
+        let (labels, label_total) = self.task_labels_shared(id);
         let has_reminder = self
             .snapshot
             .as_ref()
@@ -294,7 +282,7 @@ impl OrbitApp {
                 .gap(px(6.))
                 .text_size(crate::theme::font(FONT_TINY))
                 .text_color(if overdue { p.danger } else { p.muted });
-            for (label_title, label_color) in labels.iter().take(2) {
+            for (label_title, label_color) in labels.iter() {
                 meta = meta.child(
                     div()
                         .flex_shrink_0()
@@ -310,8 +298,8 @@ impl OrbitApp {
                         .child(label_title.clone()),
                 );
             }
-            if labels.len() > 2 {
-                meta = meta.child(format!("+{}", labels.len() - 2));
+            if label_total > 2 {
+                meta = meta.child(format!("+{}", label_total - 2));
             }
             if let Some((title, color)) = project {
                 meta = meta.child(

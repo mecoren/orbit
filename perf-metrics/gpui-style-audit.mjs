@@ -437,6 +437,14 @@ ok(
     ),
 );
 ok(
+  "渲染热路径共享项目/标签文本（SharedString 映射 + 每行只取前 2 标签）",
+  /task_labels_shared/.test(read("app/queries.rs")) &&
+    /HashMap<i64, \(SharedString, Hsla\)>/.test(read("app/queries.rs")) &&
+    !/Vec<\(String, Hsla\)>/.test(read("app/task_row.rs")) &&
+    !/Vec<\(String, Hsla\)>/.test(read("app/matrix_view.rs")) &&
+    !/Vec<\(String, Hsla\)>/.test(read("app/calendar_view.rs")),
+);
+ok(
   "搜索/命令浮层表现力 2.0（浮起投影 / 搜索骨架 / 规范空态 / 分类滑块）",
   /popover_shadow\(p\.dark\)/.test(read("views/search.rs")) &&
     /popover_shadow\(p\.dark\)/.test(read("views/command_palette.rs")) &&
