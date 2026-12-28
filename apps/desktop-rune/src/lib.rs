@@ -1105,6 +1105,72 @@ mod tests {
         assert!(rt.find("restore-1").is_none());
     }
 
+    /// UI 打磨：搜索加载骨架（搜索防抖等待期）与窄窗详情覆盖 + 列表关键词高亮。
+    #[test]
+    fn search_loading_skeleton_and_narrow_detail_overlay_render() {
+        use crate::state::{Page, QuickView};
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.search = rune::TextEdit::new("周报");
+        state.search_forced = true;
+        state.search_open = true;
+        state.search_pending = Some(std::time::Instant::now());
+        let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-loading").is_some(), "等待搜索期应显示骨架");
+        assert!(rt.find("search-status").is_none());
+        rt.update(|s, _| s.search_pending = None);
+        rt.frame(0.0);
+        assert!(rt.find("search-status").is_some(), "非防抖等待回落文案占位");
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.page = Page::Todo;
+        state.quick = QuickView::All;
+        state.snapshot = Some(crate::service::Snapshot {
+            tasks: vec![task_item(1, "写周报", 0), task_item(2, "跑步", 0)],
+            all: 2,
+            undone: 2,
+            ..crate::service::Snapshot::default()
+        });
+        state.search = rune::TextEdit::new("周报");
+        state.viewport_w = 900.0;
+        state.sidebar_collapsed = true;
+        state.detail_open = true;
+        state.selected = None;
+        state.rebuild_rows();
+        let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("detail-overlay-host").is_some(), "窄窗详情改右侧覆盖");
+        assert!(rt.find("detail-empty").is_some());
+        assert!(
+            rt.find("list-x-scroll").is_none(),
+            "详情覆盖时列表保持全宽，不触发横向滚动"
+        );
+        assert!(rt.find("task-1").is_some(), "关键词命中的列表行保留");
+        assert!(rt.find("task-2").is_none(), "列表按关键词过滤");
+        assert!(
+            rt.overflow_warnings()
+                .iter()
+                .all(|warning| !matches!(warning.kind, rune::OverflowKind::Escape)),
+            "窄窗详情覆盖不得横向逃逸：{:?}",
+            rt.overflow_warnings()
+        );
+        rt.update(|s, _| {
+            s.viewport_w = 1280.0;
+            s.sidebar_collapsed = false;
+        });
+        rt.frame(0.0);
+        assert!(
+            rt.find("detail-overlay-host").is_none(),
+            "宽窗详情恢复并排"
+        );
+        assert!(rt.find("detail-shell").is_some());
+    }
+
     /// 界面密度三档 / 应用内减少动效三态 / 连续完成提示（R58，对齐 GPUI）。
     #[test]
     fn density_reduced_motion_and_streak_hint() {

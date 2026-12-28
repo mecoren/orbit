@@ -103,7 +103,7 @@ pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
     });
     // 宽窗直接铺满可用宽（避免 scroll_x 内容按自然宽收缩、右侧留空白）；仅当可用宽
     // 小于卡片最小宽（900 最小窗 + 详情展开）才包横向滚动承接。
-    let detail_w = if s.detail_open {
+    let detail_w = if s.detail_open && !s.detail_overlay_active() {
         s.detail_width + SPACE_TEN
     } else {
         0.0
@@ -1043,14 +1043,25 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         .gap(SPACE_MD)
         .center_y()
         .pr(SPACE_MD);
-    let mut title_text = text(&*task.title)
-        .font(theme::style(theme::TEXT_SMALL))
-        .color(title_color)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .truncate()
-        .help((*task.title).to_string());
+    let keyword = s.search.text.trim();
+    let mut title_text = if keyword.is_empty() {
+        text(&*task.title)
+            .font(theme::style(theme::TEXT_SMALL))
+            .color(title_color)
+    } else {
+        widgets::highlighted_text(
+            &*task.title,
+            keyword,
+            theme::style(theme::TEXT_SMALL),
+            title_color,
+            p.accent,
+        )
+    }
+    .grow(1.0)
+    .shrink()
+    .min_w(0.0)
+    .truncate()
+    .help((*task.title).to_string());
     if done {
         title_text = title_text.strike(0, task.title.len(), None);
     }

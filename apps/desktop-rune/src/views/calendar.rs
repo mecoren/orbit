@@ -35,7 +35,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 }
 
 fn calendar_content_width(s: &State) -> f32 {
-    let detail_w = if s.detail_open {
+    let detail_w = if s.detail_open && !s.detail_overlay_active() {
         s.detail_width + SPACE_TEN
     } else {
         0.0

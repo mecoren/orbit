@@ -1894,6 +1894,17 @@ impl State {
         }
     }
 
+    /// 窄窗详情覆盖：可用内容宽减去详情栏后不足 600pt 时，详情改为右侧覆盖卡，
+    /// 不再挤压列表触发横向滚动（宽窗仍并排）。
+    pub fn detail_overlay_active(&self) -> bool {
+        self.detail_open
+            && (self.viewport_w
+                - self.sidebar_effective_width()
+                - 2.0 * crate::ui::tokens::SPACE_LG
+                - (self.detail_width + crate::ui::tokens::SPACE_TEN))
+                < 600.0
+    }
+
     /// 当前生效的自定义主题（None = 预设亮/暗）。
     pub fn active_custom_theme(&self) -> Option<&crate::settings::CustomTheme> {
         let id = self.custom_theme_id.as_deref()?;

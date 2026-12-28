@@ -839,14 +839,12 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
         return search_card(s, p, dark, search_history(s, p), count_label, false);
     }
     let Some(result) = &s.search_results else {
-        return search_card(
-            s,
-            p,
-            dark,
-            search_status(p, "正在搜索…"),
-            String::new(),
-            false,
-        );
+        let body = if s.search_pending.is_some() {
+            search_loading(s, p)
+        } else {
+            search_status(p, "正在搜索…")
+        };
+        return search_card(s, p, dark, body, String::new(), false);
     };
     let all_hits = s.search_hits();
     let filtered = state::filter_search_hits(&all_hits, s.search_filter);
@@ -1270,6 +1268,35 @@ fn search_history(s: &State, p: &Palette) -> El {
         .scroll(rune::ScrollSpec::default())
         .child(list)
         .scroll_with_bar(p)
+}
+
+/// 搜索加载骨架（对齐 GPUI search 2.0：分组头 + 三行图标块/标题条，按相位呼吸）。
+fn search_loading(s: &State, p: &Palette) -> El {
+    let phase = s.spinner_phase();
+    let mut rows = col()
+        .key("search-loading")
+        .w_full()
+        .py(SPACE_XL)
+        .px(SPACE_XXL)
+        .gap(SPACE_MD)
+        .child(
+            row()
+                .h(GROUP_HEADER_HEIGHT - SPACE_MD)
+                .center_y()
+                .child(widgets::skeleton_bar(p, 64.0, phase)),
+        );
+    for width in [220.0, 168.0, 252.0] {
+        rows = rows.child(
+            row()
+                .w_full()
+                .h(SEARCH_RESULT_HEIGHT)
+                .gap(SPACE_MD)
+                .center_y()
+                .child(widgets::skeleton_bar(p, ICON_MD, phase))
+                .child(widgets::skeleton_bar(p, width, phase)),
+        );
+    }
+    rows
 }
 
 /// 空态/加载/错误占位：固定 140 高居中（与 GPUI `status_row` 同口径）。
@@ -3315,7 +3342,8 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         ViewMode::Table => views::table::render(s, p),
         ViewMode::Matrix => views::matrix::render(s, p),
     });
-    if s.detail_open {
+    let detail_overlay = s.detail_overlay_active();
+    if s.detail_open && !detail_overlay {
         content = content.child(views::detail::render(s, p, dark));
     }
     let mut page = col()
@@ -3336,6 +3364,14 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         page = page.child(strip);
     }
     page = page.child(content);
+    // 窄窗详情覆盖：不挤压列表触发横向滚动，浮在内容右侧（宽窗仍并排）。
+    if detail_overlay {
+        page = page.child(
+            el().key("detail-overlay-host")
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .child(views::detail::render(s, p, dark)),
+        );
+    }
     // 所有待办视图统一底部居中悬浮快速添加（多选批量条占用底部时让位隐藏）。
     if !s.multi_mode {
         page = page.child(views::list::quick_add_floating(s, p, dark));

@@ -185,7 +185,11 @@ fn matrix_row(s: &State, p: &Palette, task: &logic::TaskRef, now: i64) -> El {
     // 省略——整行不被撑出格宽（高 DPI / 大字号布局矩阵回归）。
     let info_budget = {
         let sidebar = s.sidebar_effective_width();
-        let detail = if s.detail_open { s.detail_width } else { 0.0 };
+        let detail = if s.detail_open && !s.detail_overlay_active() {
+            s.detail_width
+        } else {
+            0.0
+        };
         let content = (s.viewport_w - sidebar - detail - 4.0 * SPACE_LG).max(240.0);
         let cell = (content - SPACE_MD) / 2.0;
         (cell - 96.0).max(0.0)
