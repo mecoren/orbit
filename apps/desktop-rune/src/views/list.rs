@@ -642,16 +642,14 @@ fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
                 ),
         );
     }
-    bar = bar
-        .child(el().grow(1.0).min_w(SPACE_XS))
-        .child(
-            text(summary_text)
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.muted)
-                .min_w(0.0)
-                .shrink()
-                .truncate(),
-        );
+    bar = bar.child(el().grow(1.0).min_w(SPACE_XS)).child(
+        text(summary_text)
+            .font(theme::style(theme::TEXT_CAPTION))
+            .color(p.muted)
+            .min_w(0.0)
+            .shrink()
+            .truncate(),
+    );
     Some(
         col()
             .key("logbook-filter-bar-wrap")
@@ -736,7 +734,8 @@ fn list_body(s: &State, p: &Palette) -> El {
             }
         });
     let total = s.rows.len();
-    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(0, total, theme::list_row_height());
+    let (offset, max, viewport, thumb) =
+        s.virtual_scroll_metrics(0, total, theme::list_row_height());
     let top = if max > 0.0 {
         offset / max * (viewport - thumb)
     } else {
@@ -790,7 +789,12 @@ fn list_body(s: &State, p: &Palette) -> El {
                                         match drag.phase {
                                             rune::Phase::Down => s.begin_virtual_thumb_drag(
                                                 0,
-                                                s.virtual_scroll_metrics(0, total, theme::list_row_height()).0,
+                                                s.virtual_scroll_metrics(
+                                                    0,
+                                                    total,
+                                                    theme::list_row_height(),
+                                                )
+                                                .0,
                                             ),
                                             rune::Phase::Up => s.end_virtual_thumb_drag(),
                                             _ => s.apply_virtual_thumb_drag(

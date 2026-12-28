@@ -752,9 +752,12 @@ fn range_panel(
             .key("cal-range-rows")
             .w_full()
             .growth(GrowthSpec::default())
-            .virtual_rows(count, theme::list_row_height(), range_key, move |s: &State, i| {
-                range_row(s, &p, i, today_ms, selected)
-            })
+            .virtual_rows(
+                count,
+                theme::list_row_height(),
+                range_key,
+                move |s: &State, i| range_row(s, &p, i, today_ms, selected),
+            )
             .virtual_overscan(0.75, 0.35)
             .virtual_rows_version(version);
         scroll = scroll.child(rows);
@@ -1185,9 +1188,12 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         .key("cal-agenda-rows")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows(count, theme::list_row_height(), agenda_key, move |s: &State, i| {
-            agenda_row(s, &p, i, today)
-        })
+        .virtual_rows(
+            count,
+            theme::list_row_height(),
+            agenda_key,
+            move |s: &State, i| agenda_row(s, &p, i, today),
+        )
         .virtual_overscan(0.75, 0.35)
         .virtual_rows_version(agenda_version(s));
     let mut scroll = col()

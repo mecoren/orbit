@@ -873,6 +873,9 @@ struct QaChipsKey {
     today: i64,
 }
 
+type QaChipsCache = std::cell::RefCell<Option<(QaChipsKey, std::rc::Rc<Vec<(String, String)>>)>>;
+type LabelTaskIndexCache = std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, Vec<usize>>>)>>;
+
 /// Logbook 完成摘要（活跃天数 / 最近完成时刻 / 当前可见数 / 快照完成总数）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogbookSummary {
@@ -1035,7 +1038,7 @@ pub struct State {
     /// 快速添加解析/候选缓存失效代次：取消 chip / 清空输入时递增。
     pub qa_dismissed_gen: u64,
     /// 快速添加 chips 单条缓存（同输入/选项中框零重复 NLP 解析与项目/标签扫描）。
-    qa_chips_cache: std::cell::RefCell<Option<(QaChipsKey, std::rc::Rc<Vec<(String, String)>>)>>,
+    qa_chips_cache: QaChipsCache,
     /// 底部悬浮快速添加是否处于指针悬停（仅 hover 触发，离开待办页清零）。
     pub quick_add_hovered: bool,
     /// 快速添加输入框是否聚焦（TextInput `on_focus_change` 同步；提交/Esc 主动失焦）。
@@ -1419,8 +1422,7 @@ pub struct State {
     base_key: (usize, i64, i64, i64),
     /// 标签反查索引：`(snapshot_gen, label_id → 升序 base_refs 下标)`；
     /// 列表标签筛选只克隆候选行，避免全表 `task_label_index` 查找。
-    pub label_task_index_cache:
-        std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, Vec<usize>>>)>>,
+    pub label_task_index_cache: LabelTaskIndexCache,
     /// 基线行的「今日」口径（跨日强制重建 due_text）。
     base_today: i64,
     pub task_refs: std::rc::Rc<Vec<TaskRef>>,
@@ -2185,10 +2187,7 @@ impl State {
     /// 当前标签反查索引缓存代次（None = 未建；测试/性能探针观测用）。
     pub fn label_cache_generation(&self) -> Option<u64> {
         let cache = self.label_task_index_cache.borrow();
-        match &*cache {
-            Some((generation, _)) => Some(*generation),
-            None => None,
-        }
+        (*cache).as_ref().map(|(generation, _)| *generation)
     }
 
     /// Logbook 摘要（活跃完成天数 / 最近完成时刻 / 当前可见条数 / 快照完成总数）。
@@ -2218,7 +2217,11 @@ impl State {
             active_days: days.len(),
             recent_done_at: recent,
             visible,
-            total_done: self.snapshot.as_ref().map(|snapshot| snapshot.done).unwrap_or(0),
+            total_done: self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.done)
+                .unwrap_or(0),
         };
         *self.logbook_summary_cache.borrow_mut() = (self.rows_gen, summary.clone());
         summary
@@ -2273,18 +2276,22 @@ impl State {
                 );
             }
         }
-        tx.popup_menu(menu, "logbook-project", |s: &mut State, picked, _| match picked {
-            Some("logbook-project:all") => s.set_logbook_project(None),
-            Some(id) => {
-                if let Some(project) = id
-                    .strip_prefix("logbook-project:")
-                    .and_then(|raw| raw.parse::<i64>().ok())
-                {
-                    s.set_logbook_project(Some(project));
+        tx.popup_menu(
+            menu,
+            "logbook-project",
+            |s: &mut State, picked, _| match picked {
+                Some("logbook-project:all") => s.set_logbook_project(None),
+                Some(id) => {
+                    if let Some(project) = id
+                        .strip_prefix("logbook-project:")
+                        .and_then(|raw| raw.parse::<i64>().ok())
+                    {
+                        s.set_logbook_project(Some(project));
+                    }
                 }
-            }
-            None => {}
-        });
+                None => {}
+            },
+        );
     }
 
     pub fn rebuild_rows(&mut self) {
@@ -2654,7 +2661,8 @@ impl State {
         self.cursor = Some(id);
         self.selected = Some(id);
         // 行高固定 30：位置表随 rebuild_rows 一次算好，O(1) 取行序。
-        let y = self.row_positions.get(next).copied().unwrap_or(next) as f32 * theme::list_row_height();
+        let y =
+            self.row_positions.get(next).copied().unwrap_or(next) as f32 * theme::list_row_height();
         tx.scroll_to_y_f64("list-scroll", (y - 120.0).max(0.0) as f64);
     }
 
@@ -8040,7 +8048,9 @@ impl State {
             for label in snapshot
                 .labels
                 .iter()
-                .filter(|label| label.is_deleted == 0 && label.title.to_lowercase().contains(&query))
+                .filter(|label| {
+                    label.is_deleted == 0 && label.title.to_lowercase().contains(&query)
+                })
                 .take(6)
             {
                 hits.push(SearchHit::Label(label.id));
@@ -8170,7 +8180,10 @@ impl State {
         if self.task(id).is_some() {
             self.delete_task(id);
         } else if let Some(pool) = self.pool.clone() {
-            self.spawn_task_remove(vec![id], async move { service::delete_task(&pool, id).await });
+            self.spawn_task_remove(
+                vec![id],
+                async move { service::delete_task(&pool, id).await },
+            );
         } else {
             return;
         }
@@ -13720,53 +13733,335 @@ pub struct CommandSpec {
 
 /// 静态命令表（动作 → 视图 → 页面 → 设置与导航；同组顺序即展示顺序）。
 pub const COMMANDS: [CommandSpec; 47] = [
-    CommandSpec { id: "new_task", label: "新建任务", keywords: "new task create 新建 任务", shortcut: "Ctrl+N", group: 0 },
-    CommandSpec { id: "new_project", label: "新建项目", keywords: "new project create project 项目", shortcut: "", group: 0 },
-    CommandSpec { id: "label_manager", label: "标签管理", keywords: "label labels 标签", shortcut: "", group: 0 },
-    CommandSpec { id: "save_filter", label: "保存当前筛选器", keywords: "saved filter filters save 筛选 保存", shortcut: "", group: 0 },
-    CommandSpec { id: "manage_filters", label: "管理筛选器", keywords: "saved filter filters 筛选", shortcut: "", group: 0 },
-    CommandSpec { id: "new_template", label: "新建模板", keywords: "template new 模板", shortcut: "", group: 0 },
-    CommandSpec { id: "weekly_review", label: "周回顾", keywords: "weekly review 周 回顾", shortcut: "", group: 0 },
-    CommandSpec { id: "plan_day", label: "规划今天", keywords: "plan day schedule 规划 今天", shortcut: "", group: 0 },
-    CommandSpec { id: "triage", label: "分诊", keywords: "triage inbox 分诊 收件箱", shortcut: "", group: 0 },
-    CommandSpec { id: "sync_now", label: "立即云同步", keywords: "sync now cloud 同步 云", shortcut: "", group: 0 },
-    CommandSpec { id: "quick_1", label: "我的一天", keywords: "my day quick 我的一天", shortcut: "Ctrl+1", group: 1 },
-    CommandSpec { id: "quick_2", label: "全部任务", keywords: "all tasks quick 全部 任务", shortcut: "Ctrl+2", group: 1 },
-    CommandSpec { id: "quick_3", label: "未完成", keywords: "undone open quick 未完成", shortcut: "Ctrl+3", group: 1 },
-    CommandSpec { id: "quick_4", label: "已完成", keywords: "done logbook quick 已完成", shortcut: "Ctrl+4", group: 1 },
-    CommandSpec { id: "quick_5", label: "今天", keywords: "today quick 今天", shortcut: "Ctrl+5", group: 1 },
-    CommandSpec { id: "quick_6", label: "计划内", keywords: "planned quick 计划内", shortcut: "Ctrl+6", group: 1 },
-    CommandSpec { id: "quick_7", label: "近7天", keywords: "week quick 近7天 一周", shortcut: "Ctrl+7", group: 1 },
-    CommandSpec { id: "quick_8", label: "收藏", keywords: "favorite star quick 收藏", shortcut: "Ctrl+8", group: 1 },
-    CommandSpec { id: "view_list", label: "切换到列表", keywords: "view list 列表 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_board", label: "切换到看板", keywords: "view kanban board 看板 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_calendar", label: "切换到日历", keywords: "view calendar 日历 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_table", label: "切换到表格", keywords: "view table 表格 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_matrix", label: "切换到四象限", keywords: "view matrix quadrant 四象限 矩阵 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "view_cycle", label: "切换视图（下一档）", keywords: "cycle next view 下一档 视图", shortcut: "", group: 1 },
-    CommandSpec { id: "page_todo", label: "打开待办", keywords: "todo page 待办 页面", shortcut: "", group: 2 },
-    CommandSpec { id: "stats", label: "统计", keywords: "stats statistics 统计", shortcut: "", group: 2 },
-    CommandSpec { id: "trash", label: "回收站", keywords: "trash page 回收站", shortcut: "", group: 2 },
-    CommandSpec { id: "settings", label: "设置", keywords: "settings page 设置", shortcut: "Ctrl+,", group: 2 },
-    CommandSpec { id: "about", label: "关于", keywords: "about page 关于", shortcut: "", group: 2 },
-    CommandSpec { id: "toggle_theme", label: "切换主题", keywords: "theme light dark system 主题 亮暗", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_pin", label: "切换窗口置顶", keywords: "pin always on top window 置顶 窗口", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_sidebar", label: "折叠 / 展开侧栏", keywords: "sidebar toggle 侧栏 折叠", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_details", label: "显示 / 隐藏详情面板", keywords: "details toggle panel 详情 面板", shortcut: "", group: 3 },
-    CommandSpec { id: "toggle_hide_done", label: "隐藏 / 显示已完成", keywords: "hide done completed 隐藏 已完成", shortcut: "", group: 3 },
-    CommandSpec { id: "focus_search", label: "聚焦搜索框", keywords: "search focus 搜索 聚焦", shortcut: "Ctrl+F", group: 3 },
-    CommandSpec { id: "reload", label: "重新载入数据", keywords: "reload refresh 刷新 重载", shortcut: "Ctrl+R", group: 3 },
-    CommandSpec { id: "cycle_density", label: "切换界面密度", keywords: "density compact standard spacious 密度 紧凑 标准 宽松", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_appearance", label: "外观与主题设置", keywords: "settings appearance theme font 外观 主题 字体", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_todo", label: "待办偏好设置", keywords: "settings todo preferences 待办 偏好", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_calendar", label: "日历设置", keywords: "settings calendar holiday 日历 节假日", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_security", label: "安全与主密码", keywords: "settings security master password 安全 主密码", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_sync", label: "打开同步设置", keywords: "settings sync webdav s3 oss 同步 云端", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_backup", label: "打开备份设置", keywords: "settings backup restore 备份 恢复", shortcut: "", group: 3 },
-    CommandSpec { id: "export_backup", label: "导出本地备份", keywords: "export backup 导出 备份", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_shortcuts", label: "快捷键帮助", keywords: "settings shortcuts keys 快捷键", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_diagnostics", label: "诊断工具", keywords: "settings diagnostics logs 诊断 日志", shortcut: "", group: 3 },
-    CommandSpec { id: "settings_about", label: "关于与更新", keywords: "settings about update version 关于 更新 版本", shortcut: "", group: 3 },
+    CommandSpec {
+        id: "new_task",
+        label: "新建任务",
+        keywords: "new task create 新建 任务",
+        shortcut: "Ctrl+N",
+        group: 0,
+    },
+    CommandSpec {
+        id: "new_project",
+        label: "新建项目",
+        keywords: "new project create project 项目",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "label_manager",
+        label: "标签管理",
+        keywords: "label labels 标签",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "save_filter",
+        label: "保存当前筛选器",
+        keywords: "saved filter filters save 筛选 保存",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "manage_filters",
+        label: "管理筛选器",
+        keywords: "saved filter filters 筛选",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "new_template",
+        label: "新建模板",
+        keywords: "template new 模板",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "weekly_review",
+        label: "周回顾",
+        keywords: "weekly review 周 回顾",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "plan_day",
+        label: "规划今天",
+        keywords: "plan day schedule 规划 今天",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "triage",
+        label: "分诊",
+        keywords: "triage inbox 分诊 收件箱",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "sync_now",
+        label: "立即云同步",
+        keywords: "sync now cloud 同步 云",
+        shortcut: "",
+        group: 0,
+    },
+    CommandSpec {
+        id: "quick_1",
+        label: "我的一天",
+        keywords: "my day quick 我的一天",
+        shortcut: "Ctrl+1",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_2",
+        label: "全部任务",
+        keywords: "all tasks quick 全部 任务",
+        shortcut: "Ctrl+2",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_3",
+        label: "未完成",
+        keywords: "undone open quick 未完成",
+        shortcut: "Ctrl+3",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_4",
+        label: "已完成",
+        keywords: "done logbook quick 已完成",
+        shortcut: "Ctrl+4",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_5",
+        label: "今天",
+        keywords: "today quick 今天",
+        shortcut: "Ctrl+5",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_6",
+        label: "计划内",
+        keywords: "planned quick 计划内",
+        shortcut: "Ctrl+6",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_7",
+        label: "近7天",
+        keywords: "week quick 近7天 一周",
+        shortcut: "Ctrl+7",
+        group: 1,
+    },
+    CommandSpec {
+        id: "quick_8",
+        label: "收藏",
+        keywords: "favorite star quick 收藏",
+        shortcut: "Ctrl+8",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_list",
+        label: "切换到列表",
+        keywords: "view list 列表 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_board",
+        label: "切换到看板",
+        keywords: "view kanban board 看板 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_calendar",
+        label: "切换到日历",
+        keywords: "view calendar 日历 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_table",
+        label: "切换到表格",
+        keywords: "view table 表格 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_matrix",
+        label: "切换到四象限",
+        keywords: "view matrix quadrant 四象限 矩阵 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "view_cycle",
+        label: "切换视图（下一档）",
+        keywords: "cycle next view 下一档 视图",
+        shortcut: "",
+        group: 1,
+    },
+    CommandSpec {
+        id: "page_todo",
+        label: "打开待办",
+        keywords: "todo page 待办 页面",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "stats",
+        label: "统计",
+        keywords: "stats statistics 统计",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "trash",
+        label: "回收站",
+        keywords: "trash page 回收站",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "settings",
+        label: "设置",
+        keywords: "settings page 设置",
+        shortcut: "Ctrl+,",
+        group: 2,
+    },
+    CommandSpec {
+        id: "about",
+        label: "关于",
+        keywords: "about page 关于",
+        shortcut: "",
+        group: 2,
+    },
+    CommandSpec {
+        id: "toggle_theme",
+        label: "切换主题",
+        keywords: "theme light dark system 主题 亮暗",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_pin",
+        label: "切换窗口置顶",
+        keywords: "pin always on top window 置顶 窗口",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_sidebar",
+        label: "折叠 / 展开侧栏",
+        keywords: "sidebar toggle 侧栏 折叠",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_details",
+        label: "显示 / 隐藏详情面板",
+        keywords: "details toggle panel 详情 面板",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "toggle_hide_done",
+        label: "隐藏 / 显示已完成",
+        keywords: "hide done completed 隐藏 已完成",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "focus_search",
+        label: "聚焦搜索框",
+        keywords: "search focus 搜索 聚焦",
+        shortcut: "Ctrl+F",
+        group: 3,
+    },
+    CommandSpec {
+        id: "reload",
+        label: "重新载入数据",
+        keywords: "reload refresh 刷新 重载",
+        shortcut: "Ctrl+R",
+        group: 3,
+    },
+    CommandSpec {
+        id: "cycle_density",
+        label: "切换界面密度",
+        keywords: "density compact standard spacious 密度 紧凑 标准 宽松",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_appearance",
+        label: "外观与主题设置",
+        keywords: "settings appearance theme font 外观 主题 字体",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_todo",
+        label: "待办偏好设置",
+        keywords: "settings todo preferences 待办 偏好",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_calendar",
+        label: "日历设置",
+        keywords: "settings calendar holiday 日历 节假日",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_security",
+        label: "安全与主密码",
+        keywords: "settings security master password 安全 主密码",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_sync",
+        label: "打开同步设置",
+        keywords: "settings sync webdav s3 oss 同步 云端",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_backup",
+        label: "打开备份设置",
+        keywords: "settings backup restore 备份 恢复",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "export_backup",
+        label: "导出本地备份",
+        keywords: "export backup 导出 备份",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_shortcuts",
+        label: "快捷键帮助",
+        keywords: "settings shortcuts keys 快捷键",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_diagnostics",
+        label: "诊断工具",
+        keywords: "settings diagnostics logs 诊断 日志",
+        shortcut: "",
+        group: 3,
+    },
+    CommandSpec {
+        id: "settings_about",
+        label: "关于与更新",
+        keywords: "settings about update version 关于 更新 版本",
+        shortcut: "",
+        group: 3,
+    },
 ];
 
 /// 最近命令保留上限（与 GPUI 命令面板同值）。
@@ -14624,10 +14919,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.density = theme::Density::from_key(prefs.density.as_deref());
     theme::set_density(s.density);
     s.reduce_motion_pref = ReduceMotionPref::from_key(prefs.reduce_motion.as_deref());
-    s.recent_searches =
-        sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
-    s.recent_commands =
-        sanitize_recent_commands(prefs.recent_commands.as_deref().unwrap_or(&[]));
+    s.recent_searches = sanitize_recent_searches(prefs.recent_searches.as_deref().unwrap_or(&[]));
+    s.recent_commands = sanitize_recent_commands(prefs.recent_commands.as_deref().unwrap_or(&[]));
     crate::theme::set_font_scale(crate::theme::FONT_SIZE_SCALES[s.font_scale_level as usize]);
     crate::theme::set_font_weight_level(u32::from(s.font_weight_level));
     crate::theme::set_font_family(&s.font_family);

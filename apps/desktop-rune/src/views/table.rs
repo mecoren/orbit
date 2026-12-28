@@ -171,7 +171,8 @@ pub fn render(s: &State, p: &Palette) -> El {
     }
     head = head.child(toggles);
 
-    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(1, count, theme::list_row_height());
+    let (offset, max, viewport, thumb) =
+        s.virtual_scroll_metrics(1, count, theme::list_row_height());
     let top = if max > 0.0 {
         offset / max * (viewport - thumb)
     } else {
@@ -234,7 +235,12 @@ pub fn render(s: &State, p: &Palette) -> El {
                                         match drag.phase {
                                             rune::Phase::Down => s.begin_virtual_thumb_drag(
                                                 1,
-                                                s.virtual_scroll_metrics(1, count, theme::list_row_height()).0,
+                                                s.virtual_scroll_metrics(
+                                                    1,
+                                                    count,
+                                                    theme::list_row_height(),
+                                                )
+                                                .0,
                                             ),
                                             rune::Phase::Up => s.end_virtual_thumb_drag(),
                                             _ => s.apply_virtual_thumb_drag(

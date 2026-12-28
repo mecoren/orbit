@@ -779,8 +779,8 @@ mod tests {
     #[test]
     fn search_2_0_filters_recent_history_and_show_all() {
         use crate::state::{
-            filter_search_hits, remember_search, sanitize_recent_searches, search_filter_count,
-            SearchFilter, SearchHit,
+            SearchFilter, SearchHit, filter_search_hits, remember_search, sanitize_recent_searches,
+            search_filter_count,
         };
         let hits = [
             SearchHit::Task(1),
@@ -824,10 +824,7 @@ mod tests {
         state.priority_filter = Some(2);
         state.status_filter = 1;
         state.snapshot = Some(crate::service::Snapshot {
-            tasks: vec![
-                task_item(1, "写周报", 0),
-                task_item(2, "跑步", 0),
-            ],
+            tasks: vec![task_item(1, "写周报", 0), task_item(2, "跑步", 0)],
             all: 2,
             undone: 2,
             ..crate::service::Snapshot::default()
@@ -841,7 +838,10 @@ mod tests {
         assert_eq!(state.label_filter, None);
         assert_eq!(state.priority_filter, None);
         assert_eq!(state.status_filter, 0);
-        assert_eq!(state.recent_searches.first().map(String::as_str), Some("周报"));
+        assert_eq!(
+            state.recent_searches.first().map(String::as_str),
+            Some("周报")
+        );
         assert_eq!(state.rows.len(), 1, "列表只保留命中关键词的任务");
         assert!(matches!(state.rows[0], crate::logic::ListRow::Task(0)));
 
@@ -1010,7 +1010,10 @@ mod tests {
         ancient.project_id = Some(8);
         let snapshot = crate::service::Snapshot {
             tasks: vec![recent, week, ancient],
-            projects: vec![project(7, "p7", "项目甲", None), project(8, "p8", "项目乙", None)],
+            projects: vec![
+                project(7, "p7", "项目甲", None),
+                project(8, "p8", "项目乙", None),
+            ],
             all: 3,
             done: 3,
             undone: 0,
@@ -1096,7 +1099,11 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("logbook-project-clear").is_some());
         assert!(rt.find("logbook-reset").is_some());
-        assert_eq!(rt.state.visible_task_count(), 2, "30 天档项目甲含今天+十天前");
+        assert_eq!(
+            rt.state.visible_task_count(),
+            2,
+            "30 天档项目甲含今天+十天前"
+        );
         assert_eq!(rt.state.logbook_summary().active_days, 2);
         rt.update(|s, _| s.set_quick(QuickView::All));
         rt.frame(0.0);
@@ -1110,14 +1117,10 @@ mod tests {
     fn label_task_index_prunes_and_reuses_per_snapshot() {
         use crate::logic::{ListRow, build_label_task_index};
         use crate::state::{Page, QuickView};
-        let task_label_index: std::collections::HashMap<i64, Vec<i64>> = [
-            (1, vec![7, 8]),
-            (2, vec![8]),
-            (3, vec![7]),
-            (4, vec![]),
-        ]
-        .into_iter()
-        .collect();
+        let task_label_index: std::collections::HashMap<i64, Vec<i64>> =
+            [(1, vec![7, 8]), (2, vec![8]), (3, vec![7]), (4, vec![])]
+                .into_iter()
+                .collect();
         let pure = build_label_task_index(&[1, 2, 3, 4], &task_label_index);
         assert_eq!(pure.get(&7), Some(&vec![0, 2]));
         assert_eq!(pure.get(&8), Some(&vec![0, 1]));
@@ -1229,7 +1232,10 @@ mod tests {
             .expect("priority chip");
         state.dismiss_qa_chip(key);
         let fourth = state.qa_chips();
-        assert!(!std::rc::Rc::ptr_eq(&third, &fourth), "取消 chip 应失效缓存");
+        assert!(
+            !std::rc::Rc::ptr_eq(&third, &fourth),
+            "取消 chip 应失效缓存"
+        );
         assert!(!fourth.iter().any(|(key, _)| key == "priority:3"));
         let fifth = state.qa_chips();
         assert!(std::rc::Rc::ptr_eq(&fourth, &fifth));
@@ -1279,7 +1285,10 @@ mod tests {
         state.rebuild_rows();
         let mut rt = Runtime::new(state, app::view, (900.0, 600.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        assert!(rt.find("detail-overlay-host").is_some(), "窄窗详情改右侧覆盖");
+        assert!(
+            rt.find("detail-overlay-host").is_some(),
+            "窄窗详情改右侧覆盖"
+        );
         assert!(rt.find("detail-empty").is_some());
         assert!(
             rt.find("list-x-scroll").is_none(),
@@ -1299,10 +1308,7 @@ mod tests {
             s.sidebar_collapsed = false;
         });
         rt.frame(0.0);
-        assert!(
-            rt.find("detail-overlay-host").is_none(),
-            "宽窗详情恢复并排"
-        );
+        assert!(rt.find("detail-overlay-host").is_none(), "宽窗详情恢复并排");
         assert!(rt.find("detail-shell").is_some());
     }
 
@@ -1345,14 +1351,16 @@ mod tests {
         assert!(ReduceMotionPref::System.resolve(true));
         assert!(!ReduceMotionPref::System.resolve(false));
         assert_eq!(ReduceMotionPref::from_key(Some("on")), ReduceMotionPref::On);
-        assert_eq!(ReduceMotionPref::from_key(Some("off")), ReduceMotionPref::Off);
+        assert_eq!(
+            ReduceMotionPref::from_key(Some("off")),
+            ReduceMotionPref::Off
+        );
         assert_eq!(
             ReduceMotionPref::from_key(Some("weird")),
             ReduceMotionPref::System
         );
 
-        let dir =
-            std::env::temp_dir().join(format!("orbit-rune-density-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("orbit-rune-density-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let mut state = State::default();
@@ -4508,11 +4516,9 @@ mod tests {
         let label_hit = crate::logic::fuzzy_match("主题", "切换主题", "theme light dark").unwrap();
         assert!(label_hit.score >= 1000);
         assert!(!label_hit.label_ranges.is_empty());
-        assert_eq!(
-            &"切换主题"[label_hit.label_ranges[0].clone()],
-            "主题"
-        );
-        let keyword_hit = crate::logic::fuzzy_match("theme", "切换主题", "theme light dark").unwrap();
+        assert_eq!(&"切换主题"[label_hit.label_ranges[0].clone()], "主题");
+        let keyword_hit =
+            crate::logic::fuzzy_match("theme", "切换主题", "theme light dark").unwrap();
         assert!((400..1000).contains(&keyword_hit.score));
         assert!(keyword_hit.label_ranges.is_empty());
         assert!(crate::logic::fuzzy_match("zzzz", "切换主题", "theme").is_none());
@@ -4524,9 +4530,7 @@ mod tests {
     /// 命令面板 2.0：模糊过滤、最近命令清洗/持久化/置顶、扩展命令真实执行。
     #[test]
     fn command_palette_2_recent_fuzzy_and_dispatch() {
-        use crate::state::{
-            remember_command, sanitize_recent_commands, PaletteHit, COMMANDS,
-        };
+        use crate::state::{COMMANDS, PaletteHit, remember_command, sanitize_recent_commands};
         let sanitized = sanitize_recent_commands(&[
             "toggle_theme".to_string(),
             "unknown".to_string(),

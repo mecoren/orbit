@@ -820,7 +820,14 @@ const SEARCH_FILTER_ROW_HEIGHT: f32 = 36.0;
 
 fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
     if let Some(error) = &s.search_error {
-        return search_card(s, p, dark, search_error_status(p, error), String::new(), false);
+        return search_card(
+            s,
+            p,
+            dark,
+            search_error_status(p, error),
+            String::new(),
+            false,
+        );
     }
     let keyword = s.search.text.trim().to_string();
     if keyword.is_empty() {
@@ -924,28 +931,24 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
                         .min_w(0.0)
                         .truncate(),
                     )
-                    .child(
-                        widgets::icon_button_small(
-                            s,
-                            p,
-                            format!("search-done-{id}"),
-                            &icons::CIRCLE_CHECK,
-                            if done { "取消完成" } else { "完成任务" },
-                            done,
-                            move |s: &mut State| s.search_toggle_task(id),
-                        ),
-                    )
-                    .child(
-                        widgets::icon_button_small(
-                            s,
-                            p,
-                            format!("search-delete-{id}"),
-                            &icons::TRASH_2,
-                            "删除任务",
-                            false,
-                            move |s: &mut State| s.search_delete_task(id),
-                        ),
-                    )
+                    .child(widgets::icon_button_small(
+                        s,
+                        p,
+                        format!("search-done-{id}"),
+                        &icons::CIRCLE_CHECK,
+                        if done { "取消完成" } else { "完成任务" },
+                        done,
+                        move |s: &mut State| s.search_toggle_task(id),
+                    ))
+                    .child(widgets::icon_button_small(
+                        s,
+                        p,
+                        format!("search-delete-{id}"),
+                        &icons::TRASH_2,
+                        "删除任务",
+                        false,
+                        move |s: &mut State| s.search_delete_task(id),
+                    ))
                     .child(
                         el().shrink().child(
                             text(if done { "已完成" } else { "任务" })
@@ -1125,19 +1128,15 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
             .child(filter_row)
             .child(search_status(p, "该分类下没有匹配结果"))
     } else {
-        col()
-            .key("search-body")
-            .w_full()
-            .child(filter_row)
-            .child(
-                col()
-                    .key("search-list")
-                    .w_full()
-                    .max_h(SEARCH_RESULTS_MAX_HEIGHT - SEARCH_FILTER_ROW_HEIGHT)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(rows)
-                    .scroll_with_bar(p),
-            )
+        col().key("search-body").w_full().child(filter_row).child(
+            col()
+                .key("search-list")
+                .w_full()
+                .max_h(SEARCH_RESULTS_MAX_HEIGHT - SEARCH_FILTER_ROW_HEIGHT)
+                .scroll(rune::ScrollSpec::default())
+                .child(rows)
+                .scroll_with_bar(p),
+        )
     };
     let count_label = if filtered.len() == all_hits.len() {
         format!("{} 个结果", all_hits.len())
@@ -1196,43 +1195,39 @@ fn search_filter_chips(s: &State, p: &Palette, hits: &[state::SearchHit]) -> El 
 fn search_history(s: &State, p: &Palette) -> El {
     let last = s.recent_searches.len().saturating_sub(1);
     let selected = s.search_selected.min(last);
-    let mut list = col()
-        .key("search-history-list")
-        .w_full()
-        .gap(0.0)
-        .child(
-            row()
-                .key("search-history-header")
-                .w_full()
-                .h(GROUP_HEADER_HEIGHT)
-                .px(SPACE_XXL)
-                .center_y()
-                .justify_between()
-                .child(
-                    text("最近搜索")
-                        .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                        .color(p.muted),
-                )
-                .child(
-                    el().key("search-history-clear")
-                        .role("button")
-                        .focusable(true)
-                        .label("清空搜索历史")
-                        .help("清空搜索历史")
-                        .h(22.0)
-                        .px(SPACE_SM)
-                        .center_y()
-                        .radius(RADIUS)
-                        .hover(p.hover)
-                        .press(p.press)
-                        .on_press(|s: &mut State| s.clear_search_history())
-                        .child(
-                            text("清空")
-                                .font(theme::style(theme::TEXT_CAPTION))
-                                .color(p.muted),
-                        ),
-                ),
-        );
+    let mut list = col().key("search-history-list").w_full().gap(0.0).child(
+        row()
+            .key("search-history-header")
+            .w_full()
+            .h(GROUP_HEADER_HEIGHT)
+            .px(SPACE_XXL)
+            .center_y()
+            .justify_between()
+            .child(
+                text("最近搜索")
+                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                    .color(p.muted),
+            )
+            .child(
+                el().key("search-history-clear")
+                    .role("button")
+                    .focusable(true)
+                    .label("清空搜索历史")
+                    .help("清空搜索历史")
+                    .h(22.0)
+                    .px(SPACE_SM)
+                    .center_y()
+                    .radius(RADIUS)
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(|s: &mut State| s.clear_search_history())
+                    .child(
+                        text("清空")
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    ),
+            ),
+    );
     for (index, term) in s.recent_searches.iter().enumerate() {
         let on = index == selected;
         list = list.child(
@@ -3315,15 +3310,18 @@ fn page_area(s: &State, p: &Palette, dark: bool) -> El {
                 rune::Anim::INSTANT,
             );
     }
-    col().key("page-area").grow(1.0).min_w(0.0).h_full().child(
-        page_el.child(match s.page {
+    col()
+        .key("page-area")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(page_el.child(match s.page {
             Page::Todo => todo_page(s, p, dark),
             Page::Stats => views::stats::render(s, p),
             Page::Trash => views::trash::render(s, p),
             Page::Settings => views::settings::render(s, p, dark),
             Page::About => views::settings::about_page(s, p),
-        }),
-    )
+        }))
 }
 
 fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
