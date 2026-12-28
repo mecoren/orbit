@@ -427,6 +427,16 @@ ok(
     /pub\(super\) fn cycle_density/.test(read("app/navigation.rs")),
 );
 ok(
+  "标题栏/动作行不挂缓存（原生 WindowControlArea 命中不丢）+ 列表隐藏快捷钮跳过 Tab",
+  /fn window_control_chrome_is_not_cached/.test(pureLogic) &&
+    /let trailing_always = my_day_today \|\| favorite \|\| selected;[\s\S]{0,200}task_quick_actions\([^)]*trailing_always, cx\)/.test(
+      read("app/task_row.rs"),
+    ) &&
+    /fn task_quick_actions[\s\S]{0,1600}when\(!tabbable, \|button\| button\.tab_stop\(false\)\)/.test(
+      read("app/task_row.rs"),
+    ),
+);
+ok(
   "搜索/命令浮层表现力 2.0（浮起投影 / 搜索骨架 / 规范空态 / 分类滑块）",
   /popover_shadow\(p\.dark\)/.test(read("views/search.rs")) &&
     /popover_shadow\(p\.dark\)/.test(read("views/command_palette.rs")) &&

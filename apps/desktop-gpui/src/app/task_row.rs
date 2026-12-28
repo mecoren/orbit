@@ -298,9 +298,9 @@ impl OrbitApp {
 
         // 行尾：固定槽位（两枚 24px 按钮 + 8px 间距），显隐不挤标题；激活态或当前
         // 选中行常显，其余悬停整行才显现（Tauri `group-hover` 同口径）。
-        let (my_day_button, fav_button) =
-            self.task_quick_actions(&p, id, my_day_today, favorite, cx);
         let trailing_always = my_day_today || favorite || selected;
+        let (my_day_button, fav_button) =
+            self.task_quick_actions(&p, id, my_day_today, favorite, trailing_always, cx);
         row = row.child(
             div()
                 .w(px(logic::LIST_ROW_TRAILING_WIDTH))
@@ -792,7 +792,7 @@ impl OrbitApp {
         }
         if !logbook {
             let (my_day_button, fav_button) =
-                self.task_quick_actions(&p, id, my_day_today, favorite, cx);
+                self.task_quick_actions(&p, id, my_day_today, favorite, true, cx);
             row = row.child(my_day_button).child(fav_button);
         } else {
             // Logbook 行尾固定两枚 24px 按钮（48px 槽）：恢复 + 更多。
@@ -1073,12 +1073,16 @@ impl OrbitApp {
     }
 
     /// 行尾「我的一天 + 收藏」两枚快捷钮（普通列表与表格共用同一位置与提示）。
+    ///
+    /// `tabbable = false` 对应普通列表未悬停/未选中的隐藏态：按钮仍可鼠标点击
+    /// （悬停整行即显现），但不进 Tab 顺序，避免键盘焦点落到 opacity=0 的隐形钮上。
     fn task_quick_actions(
         &self,
         p: &Palette,
         id: i64,
         my_day_today: bool,
         favorite: bool,
+        tabbable: bool,
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
         let p = *p;
@@ -1100,7 +1104,8 @@ impl OrbitApp {
         })
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
             this.toggle_my_day(id, my_day_today, cx)
-        }));
+        }))
+        .when(!tabbable, |button| button.tab_stop(false));
         let my_day = crate::ui::tooltip::trigger_styled(
             ("myday-task-tip", id as usize),
             my_day_tip,
@@ -1120,7 +1125,8 @@ impl OrbitApp {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.set_favorite(id, !favorite, cx)
-                }));
+                }))
+                .when(!tabbable, |button| button.tab_stop(false));
         let fav = crate::ui::tooltip::trigger_styled(
             ("fav-task-tip", id as usize),
             fav_tip,
