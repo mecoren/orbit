@@ -741,6 +741,27 @@ check('第四十七轮阶段二：Miuix 纵向滚动条原语接入主滚动页 
   r46TaskList.includes('ActiveFilterSummaryRow(') && r46TaskList.includes('activeListFilters(options)') &&
   r46TaskList.includes('clearAllListFilters(options)') && r46TaskList.includes('clearListFilter(options, kind)'));
 
+// 第四十七轮阶段三：夜间常态化自动对标 + 纯 Miuix 纯度门禁
+const r47NightlyPath = join(repo, '.github/workflows/mobile-cmp-nightly.yml');
+const r47Nightly = existsSync(r47NightlyPath) ? readFileSync(r47NightlyPath, 'utf8') : '';
+const r47StyleCheck = readFileSync(join(appRoot, 'scripts/style-check.mjs'), 'utf8');
+const r47ParityReport = readFileSync(join(appRoot, 'scripts/parity-report.mjs'), 'utf8');
+const r47Readiness = readFileSync(join(appRoot, 'scripts/release-readiness.mjs'), 'utf8');
+const r47OrbitComponents = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+check('第四十七轮阶段三：夜间自动对标工作流 + 13 门禁报告 + 纯 Miuix 纯度门禁',
+  r47Nightly.includes('schedule:') && r47Nightly.includes('workflow_dispatch:') &&
+  r47Nightly.includes('parity-report.mjs --out build/parity-report.md') &&
+  r47Nightly.includes('cmp-scorecard.mjs --run --gate') &&
+  r47Nightly.includes('upload-artifact') && r47Nightly.includes('GITHUB_STEP_SUMMARY') &&
+  r47ParityReport.includes("version-monotonic.mjs', args: ['--self-test']") &&
+  r47ParityReport.includes('../../perf-metrics/cmp-mobile.mjs') &&
+  r47ParityReport.includes('../../perf-metrics/cmp-scorecard.mjs') &&
+  r47Readiness.includes('nightlyWorkflow') && r47Readiness.includes('第四十七轮计划存在') &&
+  r47StyleCheck.includes('counts.basicText') && r47StyleCheck.includes('BasicTextField') &&
+  r47StyleCheck.includes('counts.nativeUi') &&
+  !r47OrbitComponents.includes('import androidx.compose.foundation.text.BasicTextField') &&
+  existsSync(join(appRoot, 'docs/PLAN-2026-12-29-round47.md')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

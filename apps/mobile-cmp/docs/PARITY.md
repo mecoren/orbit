@@ -542,6 +542,17 @@
 | UI · 空态/触感统一与风格门禁 | ✅ | `OrbitEmptyState` 增 `compact` 档并统一矩阵/看板/表格空态；表格/矩阵收藏与我的一天补 `performOrbitHaptic`；桌面拖拽/侧栏/长按/FAB/`OrbitPressable` 全部改走 `performOrbitHaptic`，`HapticPolicy` 增 `LONG_PRESS`/`PRESS`（CONFIRM）；`style-check.mjs` 新增零基线裸触感规则（`haptic=0`）。 |
 | 用例与门禁 | ✅ | 新增 `Round46RuntimeTest` 4、`Round46FeatureTest` 4、`Round46FeatureUiTest` 3、`Round46ExpressionTest` 1、`Round46ExpressionUiTest` 3 例；`parity-check` 增补第四十六轮阶段一/二/三锚点；全量 `desktopTest --rerun-tasks` **494/494 ×2**（138 suites，0 fail/0 skip）、10 项静态/发版门禁 ×2 全绿、`parity-report` 10/10 → `docs/对齐报告-CMP-2026-12-28.md`；满分验收矩阵 48/48 见 `docs/满分验收矩阵-CMP-2026-12-28-round46.md`（外部宿主边界如实登记）。 |
 
+## 一之三十七、第四十七轮：参考项目交互升级 / 常态化自动对标 / 纯 Miuix 纯度（2026-12-29）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 外观 · 底栏样式三档（参考 c001apk `BarStyles`） | ✅ | `BottomBarStyle`（OS4 玻璃 / 悬浮 / 经典）+ `resolveBottomBarStyle` 容错 + `AppSettings.bottomBarStyle`（本机偏好、导入保留、旧数据回落 OS4）；外观页「底栏样式」`OrbitGlassDropdownPreference` 行；`HomeShell` 按档渲染 Miuix `GlassNavigationBar`（默认，几何不变）/ `FloatingNavigationBar` + `FloatingNavigationBarItem`（纯图标胶囊，读屏描述 + 今日角标）/ `NavigationBar` + `NavigationBarItem`（贴边实心栏 + 文案 + 角标），三档共用选中态与「更多」菜单。 |
+| 滚动条 · Miuix 纵向滚动条原语（参考 Melox `UnindexedScrollBar`） | ✅ | 新增 `ui/components/OrbitScrollBar.kt` 的 `Modifier.orbitVerticalScrollBar(state, trackPadding)`（封装 Miuix `verticalScrollBar`，支持 `LazyListState`/`ScrollState`）；任务列表（列表态）/侧栏/设置主页/搜索页持有 `rememberLazyListState` 并接入滚动条，`trackPadding` 复用内容 padding 让开页头与底部导航净空区。 |
+| 交互 · 列表激活筛选摘要条 | ✅ | 新增 `data/ListFilterSummary.kt`（`ListFilterKind` / `ActiveListFilter` / `activeListFilters` / `hasActiveListFilters` / `clearListFilter` / `clearAllListFilters`；关键词去空白、状态按枚举序、优先级升序、标签按 id 升序且缺名回退「标签#id」）；`TaskListScreen` 在 `TodayStrip` 下常驻 `ActiveFilterSummaryRow`（「筛选」+ 可点清除 chip + 「清除全部」），逐项清除只改对应维度。 |
+| 常态化自动对标 · 夜间工作流与 13 门禁 | ✅ | 新增 `.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 / 北京时间 02:30 定时 + 手动：全量静态/发版门禁 + 13 项对标报告 + `cmp-scorecard.mjs --run --gate`；始终上传 `orbit-cmp-nightly-report` artifact 并写 Job Summary）；`parity-report.mjs` 扩至 **13 门禁**（新增 `version-monotonic --self-test`、`cmp-mobile --self-test`、`cmp-scorecard --self-test`）；`release-readiness.mjs` 增夜间工作流/第四十七轮计划断言与负向自检（10→**11 项**）；`mobile-cmp.yml` 触发路径纳入夜间工作流。 |
+| 纯 Miuix 纯度门禁 | ✅ | 删除 `OrbitComponents.kt` 未使用的 `BasicTextField` 导入；`style-check.mjs` 新增零基线规则禁止 `BasicTextField` 与平台原生对话框/Toast 回流（`basicText=0` / `nativeUi=0`）；依赖 2026-12-29 线上核验均仍为当前最新稳定线（Miuix 0.9.5-rc06 / CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4 / Ktor 3.6.3 / datetime 0.9.1 / coroutines 1.11.0 / serialization 1.13.0 / cryptography 0.6.0 / activity 1.13.1 / fragment 1.9.2 / biometric 1.4.0）。 |
+| 用例与门禁 | ✅ | 新增/扩展 `Round47FeatureTest` 3 例、`Round47FeatureUiTest` 4 例；定向 24 例全绿；`style-check`（`basicText=0 nativeUi=0`）、`KTLINT_OK`、`PARITY_OK`、`release-readiness --self-test` 11 项、`parity-report` **13/13**。 |
+
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
 | 项 | 状态 | 说明 |
@@ -618,7 +629,7 @@
 | 签名密钥环境变量注入 | ✅ 仓库不存密钥 |
 | MSI/DMG/DEB | ✅ 配置完成；Windows MSI 本机产出 |
 | iOS framework CI | ✅ macOS job：debug + release framework 链接 + iOS shell 文件断言（本机未跑） |
-| 常态化对标报告 | ✅ `scripts/parity-report.mjs` 生成 `docs/对齐报告-CMP-YYYY-MM-DD.md`；CI 上传 `orbit-cmp-parity-report` artifact |
+| 常态化对标报告 | ✅ `scripts/parity-report.mjs`（13 项门禁）生成 `docs/对齐报告-CMP-YYYY-MM-DD.md`；CI 上传 `orbit-cmp-parity-report` artifact；`.github/workflows/mobile-cmp-nightly.yml` 每日定时复跑静态门禁 + 13 项报告 + `cmp-scorecard --run --gate` 并上传 `orbit-cmp-nightly-report` |
 | 灰度 / 回滚 | 🟡 文档定义，需商店账号执行 |
 
 ## 五、验证命令
@@ -655,10 +666,11 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK → docs/对齐报�
 | 版本一致 | `node scripts/sync-version.mjs --check` | 每次发版 + CI | 输出 `VERSION_SYNC_OK X.Y.Z (N)` |
 | versionCode 单调 | `node scripts/version-monotonic.mjs` | 发版 verify-version | 当前值严格大于上一含 CMP 的祖先 tag |
 | 更新日志同源 | `node scripts/release-log-check.mjs` | 每次改动 + 发版 | `RELEASE_LOG_OK X.Y.Z`（CHANGELOG 与 core `ALL_VERSIONS` 同源） |
-| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/预览通道工作流与文档/第三十四轮计划绑定逐项 `PASS`（10 项精确负向变异） |
-| 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 10 项静态门禁（含 `release-rollback --self-test`、`beta-version --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
+| 发版就绪 | `node scripts/release-readiness.mjs [--self-test]`（CI + release verify-version） | 每次改动 + 发版 | 版本同源/未签名硬失败/签名四件与 APK+AAB 指纹/三端产物/发布 job/灰度回滚文档/Miuix 全家桶精确依赖/预览通道工作流与文档/夜间工作流/第三十四与四十七轮计划绑定逐项 `PASS`（11 项精确负向变异） |
+| 对标报告 | `node scripts/parity-report.mjs [--out]`（CI 上传 artifact，`if: always()`） | 每轮收尾 + CI | 汇总 13 项静态/发版门禁（含 `version-monotonic --self-test`、`cmp-mobile --self-test`、`cmp-scorecard --self-test`）+ PARITY §二 🟡/⛔ 差距；失败退出码 1 |
+| 夜间常态化对标 | `.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 / 北京时间 02:30 + 手动） | 定时 | 全量静态/发版门禁 + 13 项对标报告 + `cmp-scorecard --run --gate` 记分板夜间复跑；始终上传 `orbit-cmp-nightly-report` artifact 并写 Job Summary |
 | 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 18 项正/负向断言（版本严格低于当前、预发布与 beta 排序、`tag`/`version_code` 保留、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json`/`latest-cmp-beta.json` 并经 `gh release upload --clobber` 挂载 |
-| UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material（扫描全部生产源集 + desktopApp，先扫描后判定） |
+| UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material、0 裸触感（`haptic=0`）、0 `BasicTextField` 与平台原生对话框/Toast（`basicText=0` / `nativeUi=0`），扫描全部生产源集 + desktopApp |
 | 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十五轮 **479/479 ×2**，133 suites，0 fail / 0 skip） |
 | 运行时记分板 | `node ../../perf-metrics/cmp-scorecard.mjs --run --gate`（`--self-test` 9 项、源码守卫） | 性能改动 + 收尾 | `SCORECARD_OK`：写放大（单编辑/批量/结构变更）≥1000×、搜索未命中加速比 `searchMissSpeedup` 20k **5,309×** / 100k **21,381×**、列表投影热路径 `filterWarmSpeedup` 20k **5,995×** / 100k **22,554×**；倒排构建/常驻上限、写后统计/搜索延迟上限与 JIT 预热 |
 | 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第四十五轮实测 Debug **20,542,470 B** / Release unsigned **4,148,381 B** / desktop app **136,381,775 B（247 文件）**（runtime JDK 25；`aapt2`: `cn.wait.orbit.cmp` / 0.1.5 / 11 / minSdk 26 / targetSdk 36 / compileSdk 37）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |

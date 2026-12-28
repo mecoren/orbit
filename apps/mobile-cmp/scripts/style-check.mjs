@@ -31,7 +31,7 @@ const allFiles = [
   path.join(ROOT, "composeApp", "src", "iosMain", "kotlin"),
   path.join(ROOT, "desktopApp", "src", "main", "kotlin"),
 ].flatMap(walk);
-const counts = { hex: 0, white: 0, black: 0, duration: 0, println: 0, todo: 0, material: 0, haptic: 0 };
+const counts = { hex: 0, white: 0, black: 0, duration: 0, println: 0, todo: 0, material: 0, haptic: 0, basicText: 0, nativeUi: 0 };
 const hits = [];
 for (const file of files) {
   const rel = path.relative(ROOT, file).split(path.sep).join("/");
@@ -73,17 +73,26 @@ for (const file of allFiles) {
       counts.haptic++;
       hits.push(`${rel}:${i + 1} 裸触感：${line.trim()}`);
     }
+    // 第四十七轮：纯 Miuix 纯度——禁止 Compose 基础 BasicTextField 与平台原生对话框/Toast 回流。
+    if (/import androidx\.compose\.foundation\.text\.BasicTextField|BasicTextField\(/.test(line)) {
+      counts.basicText++;
+      hits.push(`${rel}:${i + 1} 非 Miuix 输入：${line.trim()}`);
+    }
+    if (/import android\.widget\.(Toast|AlertDialog)|import android\.app\.(AlertDialog|DatePickerDialog|TimePickerDialog)|Toast\.makeText\(/.test(line)) {
+      counts.nativeUi++;
+      hits.push(`${rel}:${i + 1} 原生控件：${line.trim()}`);
+    }
   });
 }
 
-const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0, haptic: 0 };
+const limits = { hex: 0, white: 12, black: 2, duration: 0, println: 0, todo: 0, material: 0, haptic: 0, basicText: 0, nativeUi: 0 };
 const failures = [];
 for (const key of Object.keys(limits)) {
   if (counts[key] > limits[key]) {
     failures.push(`${key}=${counts[key]} > ${limits[key]}`);
   }
 }
-console.log(`[style-check] files=${files.length}/${allFiles.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration} println=${counts.println} todo=${counts.todo} material=${counts.material} haptic=${counts.haptic}`);
+console.log(`[style-check] files=${files.length}/${allFiles.length} hex=${counts.hex} white=${counts.white} black=${counts.black} duration=${counts.duration} println=${counts.println} todo=${counts.todo} material=${counts.material} haptic=${counts.haptic} basicText=${counts.basicText} nativeUi=${counts.nativeUi}`);
 for (const hit of hits.slice(0, 20)) console.log(`  ${hit}`);
 if (failures.length) {
   console.error(`[style-check] FAIL：\n  ${failures.join("\n  ")}`);

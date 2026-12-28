@@ -19,6 +19,7 @@ on:
       - 'perf-metrics/cmp-scorecard-baselines.json'
       - '.github/workflows/mobile-cmp.yml'
       - '.github/workflows/mobile-cmp-release.yml'
+      - '.github/workflows/mobile-cmp-nightly.yml'
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'
   push:
@@ -40,6 +41,7 @@ on:
       - 'perf-metrics/cmp-scorecard-baselines.json'
       - '.github/workflows/mobile-cmp.yml'
       - '.github/workflows/mobile-cmp-release.yml'
+      - '.github/workflows/mobile-cmp-nightly.yml'
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'
   workflow_dispatch:

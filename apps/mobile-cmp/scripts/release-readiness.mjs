@@ -44,12 +44,14 @@ function loadSources() {
     coreLog: readRepo('crates/orbit-core/src/models/changelog/data.rs'),
     ci: readRepo('.github/workflows/mobile-cmp.yml'),
     betaWorkflow: readRepo('.github/workflows/mobile-cmp-beta.yml'),
+    nightlyWorkflow: readRepo('.github/workflows/mobile-cmp-nightly.yml'),
     rootCi: readRepo('.github/workflows/ci.yml'),
     releaseWorkflow: readRepo('.github/workflows/mobile-cmp-release.yml'),
     rootReleaseWorkflow: readRepo('.github/workflows/release.yml'),
     releaseDoc: readApp('docs/RELEASE.md'),
     parityDoc: readApp('docs/PARITY.md'),
     plan: readApp('docs/PLAN-2026-12-21-round34.md'),
+    plan47: readApp('docs/PLAN-2026-12-29-round47.md'),
     perfScript: readRepo('perf-metrics/cmp-mobile.mjs'),
     baseline: readRepo('perf-metrics/cmp-mobile-baselines.json'),
     scripts: {
@@ -229,6 +231,20 @@ export function evaluate(s) {
       s.betaWorkflow.includes('ORBIT_CMP_KEYSTORE_BASE64'),
   );
   check('发版文档：预览通道灰度与回滚完整', ['### 4.4', 'latest-cmp-beta.json', 'cmp-beta', 'beta-version.mjs'].every((k) => s.releaseDoc.includes(k)));
+  check(
+    '夜间常态化对标工作流：定时 + 手动 + 13 项报告 + 记分板 + 报告归档',
+    s.nightlyWorkflow.includes('schedule:') &&
+      s.nightlyWorkflow.includes('cron:') &&
+      s.nightlyWorkflow.includes('workflow_dispatch:') &&
+      s.nightlyWorkflow.includes('parity-report.mjs --out build/parity-report.md') &&
+      s.nightlyWorkflow.includes('cmp-mobile.mjs --self-test') &&
+      s.nightlyWorkflow.includes('cmp-scorecard.mjs --self-test') &&
+      s.nightlyWorkflow.includes('cmp-scorecard.mjs --run --gate') &&
+      s.nightlyWorkflow.includes('upload-artifact') &&
+      s.nightlyWorkflow.includes('GITHUB_STEP_SUMMARY'),
+  );
+  check('发版文档：夜间常态化对标机制说明', s.releaseDoc.includes('mobile-cmp-nightly.yml'));
+  check('第四十七轮计划存在', Boolean(s.plan47) && s.plan47.includes('第四十七轮'));
 
   // 6. 对标治理物与依赖唯一性
   check('对标表与第三十四轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第三十四轮'));
@@ -337,6 +353,16 @@ function main() {
         label: '预览通道文档缺失',
         needle: '预览通道灰度与回滚',
         mutate: (s) => ({ ...s, releaseDoc: s.releaseDoc.replace('### 4.4', '### removed') }),
+      },
+      {
+        label: '夜间对标工作流缺记分板或定时',
+        needle: '夜间常态化对标工作流',
+        mutate: (s) => ({
+          ...s,
+          nightlyWorkflow: s.nightlyWorkflow
+            .replace('cmp-scorecard.mjs --run --gate', 'cmp-scorecard.mjs --help')
+            .replace('schedule:', 'push:'),
+        }),
       },
     ];
     let detected = 0;
