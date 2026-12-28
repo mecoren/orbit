@@ -295,6 +295,28 @@ class OrbitAppState(val repo: OrbitRepository) {
 
     fun recentCommands(): List<CommandId> = recentCommandIds.toList()
 
+    /** 搜索页最近搜索（本机偏好，读取清洗；与 recentCommands 同口径）。 */
+    fun recentSearches(): List<String> =
+        cn.wait.orbit.cmp.data.RecentSearches.normalize(repo.settings.recentSearches)
+
+    fun rememberSearch(raw: String) {
+        val current = repo.settings.recentSearches
+        val next = cn.wait.orbit.cmp.data.RecentSearches.add(raw, current)
+        if (next != current) repo.updateSettings { it.copy(recentSearches = next) }
+    }
+
+    fun removeRecentSearch(raw: String) {
+        val current = repo.settings.recentSearches
+        val next = cn.wait.orbit.cmp.data.RecentSearches.remove(raw, current)
+        if (next != current) repo.updateSettings { it.copy(recentSearches = next) }
+    }
+
+    fun clearRecentSearches() {
+        if (repo.settings.recentSearches.isNotEmpty()) {
+            repo.updateSettings { it.copy(recentSearches = emptyList()) }
+        }
+    }
+
     fun dismissToast() {
         toast = null
     }
