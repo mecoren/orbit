@@ -54,7 +54,9 @@ import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.core.ui.orbitIconVector
+import cn.wait.orbit.cmp.data.model.BottomBarStyle
 import cn.wait.orbit.cmp.data.model.NavModule
+import cn.wait.orbit.cmp.data.model.resolveBottomBarStyle
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.navigation.supportsWideMaster
@@ -108,9 +110,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarDefaults
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
@@ -430,10 +437,11 @@ private fun Screen.showsModuleChrome(): Boolean = when (this) {
 }
 
 /**
- * OS4 悬浮玻璃底栏：Miuix [GlassNavigationBar] 胶囊。
- *
- * 图标 + 文案、选中指示胶囊可拖动、左右滑动切换、圆角胶囊随内容自适应宽度；
- * 底部留白按系统手势区让位（无手势区 32dp，有手势区 16dp + inset）。
+ * 底栏（OS4 玻璃胶囊 / 悬浮图标胶囊 / 经典贴边栏三档，参考 c001apk BarStyles）：
+ * - OS4（默认）：Miuix [GlassNavigationBar] 胶囊，图标 + 文案、选中指示可拖动；
+ * - FLOATING：Miuix [FloatingNavigationBar] 纯图标胶囊（读屏描述取文案）；
+ * - CLASSIC：Miuix [NavigationBar] 贴边实心栏（图标 + 文案），底部由库内让位手势区。
+ * 浮动两档底部留白按系统手势区让位（无手势区 32dp，有手势区 16dp + inset）。
  */
 @Composable
 private fun OrbitBottomNav(
@@ -443,42 +451,73 @@ private fun OrbitBottomNav(
     glassSource: LayerBackdrop?,
     modifier: Modifier = Modifier,
 ) {
+    val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
         state.repo.insights(today).todayActionCount
     }
     val modules = state.bottomModules
-    val items = remember(modules, todayCount) {
-        modules.map { module ->
-            GlassNavigationItem(
-                icon = orbitIconVector(module.icon),
-                label = module.label,
-                contentDescription = module.label,
-                badge = if (module == NavModule.TODAY && todayCount > 0) {
-                    {
-                        Badge(
-                            containerColor = MiuixTheme.colorScheme.error,
-                            contentColor = MiuixTheme.colorScheme.onError,
-                        ) {
-                            Text(
-                                text = if (todayCount > 99) "99+" else todayCount.toString(),
-                                color = MiuixTheme.colorScheme.onError,
-                                fontSize = 9.sp,
-                                modifier = Modifier.padding(horizontal = 3.dp),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-        } + GlassNavigationItem(
-            icon = orbitIconVector(OrbitIconName.ellipsis),
-            label = "更多",
-            contentDescription = "更多",
-        )
-    }
     val selectedIndex = modules.indexOf(state.activeModule).let { if (it >= 0) it else modules.size }
+    val barStyle = resolveBottomBarStyle(state.repo.settings.bottomBarStyle)
+    val todayBadge: (@Composable () -> Unit)? = if (todayCount > 0) {
+        {
+            Badge(
+                containerColor = MiuixTheme.colorScheme.error,
+                contentColor = MiuixTheme.colorScheme.onError,
+            ) {
+                Text(
+                    text = if (todayCount > 99) "99+" else todayCount.toString(),
+                    color = MiuixTheme.colorScheme.onError,
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(horizontal = 3.dp),
+                )
+            }
+        }
+    } else {
+        null
+    }
+    val onSelect: (Int) -> Unit = { index ->
+        if (index < modules.size) {
+            state.selectModule(modules[index])
+        } else {
+            onMoreExpandedChange(true)
+        }
+    }
+    if (barStyle == BottomBarStyle.CLASSIC) {
+        Box(modifier = modifier.fillMaxWidth()) {
+            NavigationBar(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.surface,
+                showDivider = true,
+                defaultWindowInsetsPadding = true,
+            ) {
+                modules.forEachIndexed { index, module ->
+                    NavigationBarItem(
+                        selected = selectedIndex == index,
+                        onClick = { onSelect(index) },
+                        icon = orbitIconVector(module.icon),
+                        label = module.label,
+                        modifier = Modifier.semantics { contentDescription = module.label },
+                        badge = if (module == NavModule.TODAY) todayBadge else null,
+                    )
+                }
+                NavigationBarItem(
+                    selected = selectedIndex == modules.size,
+                    onClick = { onSelect(modules.size) },
+                    icon = orbitIconVector(OrbitIconName.ellipsis),
+                    label = "更多",
+                    modifier = Modifier.semantics { contentDescription = "更多" },
+                )
+            }
+            MoreMenuPopup(
+                state = state,
+                show = moreExpanded,
+                onDismiss = { onMoreExpandedChange(false) },
+                alignment = PopupPositionProvider.Align.End,
+            )
+        }
+        return
+    }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPadding = if (navInset == 0.dp) 32.dp else navInset + 16.dp
     BoxWithConstraints(
@@ -488,30 +527,91 @@ private fun OrbitBottomNav(
             .padding(bottom = bottomPadding),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        // OS4 胶囊宽度：每个目的地 72dp + 两端 8dp 内边距，超宽时收窄到可用宽度。
-        val preferredWidth = 72.dp * items.size + 16.dp
-        val barWidth = preferredWidth.coerceIn(0.dp, maxWidth)
-        Box(modifier = Modifier.width(barWidth)) {
-            GlassNavigationBar(
-                items = items,
-                selectedIndex = selectedIndex,
-                onSelect = { index ->
-                    if (index < modules.size) {
-                        state.selectModule(modules[index])
-                    } else {
-                        onMoreExpandedChange(true)
+        if (barStyle == BottomBarStyle.FLOATING) {
+            val itemWidth = FloatingNavigationBarDefaults.IconSize + FloatingNavigationBarDefaults.IconPadding * 2
+            val preferredWidth = itemWidth * (modules.size + 1) +
+                FloatingNavigationBarDefaults.ItemSpacing * modules.size +
+                FloatingNavigationBarDefaults.HorizontalPadding * 2
+            val barWidth = preferredWidth.coerceIn(0.dp, maxWidth)
+            Box(modifier = Modifier.width(barWidth)) {
+                FloatingNavigationBar(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.surface,
+                    defaultWindowInsetsPadding = false,
+                ) {
+                    modules.forEachIndexed { index, module ->
+                        FloatingNavigationBarItem(
+                            selected = selectedIndex == index,
+                            onClick = { onSelect(index) },
+                            icon = orbitIconVector(module.icon),
+                            label = module.label,
+                            badge = if (module == NavModule.TODAY) todayBadge else null,
+                        )
                     }
-                },
-                backdrop = glassSource,
-                modifier = Modifier.fillMaxWidth(),
-                defaultWindowInsetsPadding = false,
-            )
-            MoreMenuPopup(
-                state = state,
-                show = moreExpanded,
-                onDismiss = { onMoreExpandedChange(false) },
-                alignment = PopupPositionProvider.Align.End,
-            )
+                    FloatingNavigationBarItem(
+                        selected = selectedIndex == modules.size,
+                        onClick = { onSelect(modules.size) },
+                        icon = orbitIconVector(OrbitIconName.ellipsis),
+                        label = "更多",
+                    )
+                }
+                MoreMenuPopup(
+                    state = state,
+                    show = moreExpanded,
+                    onDismiss = { onMoreExpandedChange(false) },
+                    alignment = PopupPositionProvider.Align.End,
+                )
+            }
+        } else {
+            val items = remember(modules, todayCount) {
+                modules.map { module ->
+                    GlassNavigationItem(
+                        icon = orbitIconVector(module.icon),
+                        label = module.label,
+                        contentDescription = module.label,
+                        badge = if (module == NavModule.TODAY && todayCount > 0) {
+                            {
+                                Badge(
+                                    containerColor = MiuixTheme.colorScheme.error,
+                                    contentColor = MiuixTheme.colorScheme.onError,
+                                ) {
+                                    Text(
+                                        text = if (todayCount > 99) "99+" else todayCount.toString(),
+                                        color = MiuixTheme.colorScheme.onError,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.padding(horizontal = 3.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                } + GlassNavigationItem(
+                    icon = orbitIconVector(OrbitIconName.ellipsis),
+                    label = "更多",
+                    contentDescription = "更多",
+                )
+            }
+            // OS4 胶囊宽度：每个目的地 72dp + 两端 8dp 内边距，超宽时收窄到可用宽度。
+            val preferredWidth = 72.dp * items.size + 16.dp
+            val barWidth = preferredWidth.coerceIn(0.dp, maxWidth)
+            Box(modifier = Modifier.width(barWidth)) {
+                GlassNavigationBar(
+                    items = items,
+                    selectedIndex = selectedIndex,
+                    onSelect = onSelect,
+                    backdrop = glassSource,
+                    modifier = Modifier.fillMaxWidth(),
+                    defaultWindowInsetsPadding = false,
+                )
+                MoreMenuPopup(
+                    state = state,
+                    show = moreExpanded,
+                    onDismiss = { onMoreExpandedChange(false) },
+                    alignment = PopupPositionProvider.Align.End,
+                )
+            }
         }
     }
 }

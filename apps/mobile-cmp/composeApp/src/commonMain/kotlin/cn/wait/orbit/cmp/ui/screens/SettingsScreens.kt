@@ -61,11 +61,13 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.HolidayService
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.model.BottomBarStyle
 import cn.wait.orbit.cmp.data.model.NavModule
 import cn.wait.orbit.cmp.data.model.Project
 import cn.wait.orbit.cmp.data.model.TaskListSpec
 import cn.wait.orbit.cmp.data.model.TaskTemplate
 import cn.wait.orbit.cmp.data.model.ThemeMode
+import cn.wait.orbit.cmp.data.model.resolveBottomBarStyle
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.navigation.SettingsSearch
@@ -695,6 +697,7 @@ fun AppearanceScreen(state: OrbitAppState) {
     val themeOptions = listOf(ThemeMode.SYSTEM to "跟随系统", ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色")
     val fontSizeOptions = listOf(0.9f to "小", 1.0f to "标准", 1.15f to "大")
     val fontWeightOptions = listOf(400 to "常规", 500 to "适中", 600 to "加粗")
+    val bottomBarStyle = resolveBottomBarStyle(settings.bottomBarStyle)
     val accentHex = settings.accentHex.uppercase()
     val seedIndex = cn.wait.orbit.cmp.core.theme.OrbitSeedColors.indexOfFirst {
         it.hex.equals(accentHex, ignoreCase = true)
@@ -809,6 +812,18 @@ fun AppearanceScreen(state: OrbitAppState) {
                             onSelectedIndexChange = { index ->
                                 state.repo.updateSettings { it.copy(fontWeight = fontWeightOptions[index].first) }
                                 state.showToast("字重已切换")
+                            },
+                        )
+                        OrbitSettingsDivider()
+                        cn.wait.orbit.cmp.ui.components.OrbitGlassDropdownPreference(
+                            title = "底栏样式",
+                            summary = "底部导航栏形态（OS4 玻璃 / 悬浮 / 经典）",
+                            items = BottomBarStyle.entries.map { it.label },
+                            selectedIndex = BottomBarStyle.entries.indexOf(bottomBarStyle).coerceAtLeast(0),
+                            onSelectedIndexChange = { index ->
+                                val style = BottomBarStyle.entries[index]
+                                state.repo.updateSettings { it.copy(bottomBarStyle = style.name) }
+                                state.showToast("底栏样式已切换为${style.label}")
                             },
                         )
                         OrbitSettingsDivider()

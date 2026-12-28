@@ -238,7 +238,12 @@ const glassSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/
 check('Miuix 原生玻璃底座', glassSource.includes('textureBlur') && glassSource.includes('LayerBackdrop') && glassSource.includes('LocalOrbitGlassSource') && glassSource.includes('orbitBottomNavClearance'));
 const homeShellSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
 check('主壳接线玻璃采样源', homeShellSource.includes('rememberOrbitGlassSource') && homeShellSource.includes('layerBackdrop(glassSource)') && homeShellSource.includes('GlassNavigationBar'));
-check('底栏改用 Miuix OS4 玻璃（移除实色 FloatingNavigationBar）', !homeShellSource.includes('FloatingNavigationBar'));
+check(
+  '底栏默认 Miuix OS4 玻璃（可选悬浮 FloatingNavigationBar / 经典 NavigationBar 均为 Miuix 原语）',
+  homeShellSource.includes('GlassNavigationBar') &&
+    homeShellSource.includes('top.yukonga.miuix.kmp.basic.FloatingNavigationBar') &&
+    homeShellSource.includes('top.yukonga.miuix.kmp.basic.NavigationBar'),
+);
 const orbitDimensSource = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/core/theme/OrbitTheme.kt');
 for (const token of ['bottomNavHeight = 54.dp', 'bottomNavSideGap = 16.dp', 'bottomNavTopGap = 8.dp', 'bottomNavBottomGap = 12.dp', 'bottomNavMaxWidth = 520.dp']) {
   check(`底栏几何：${token}`, orbitDimensSource.includes(token));
@@ -703,6 +708,21 @@ check('第四十六轮阶段三：动效减弱合规 + a11y 语义 + 空态/反�
   r46StyleCheck.includes('counts.haptic') && r46StyleCheck.includes('裸触感') &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round46ExpressionTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round46ExpressionUiTest.kt')));
+
+// 第四十七轮阶段一：底栏样式三档（参考 c001apk BarStyles）
+const r47Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r47Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+check('第四十七轮阶段一：底栏样式三档（OS4/悬浮/经典）与外观偏好落库',
+  r47Models.includes('enum class BottomBarStyle') && r47Models.includes('fun resolveBottomBarStyle(') &&
+  r47Models.includes('val bottomBarStyle: String = "OS4"') &&
+  r47Settings.includes('title = "底栏样式"') && r47Settings.includes('BottomBarStyle.entries') &&
+  r47Settings.includes('bottomBarStyle = style.name') &&
+  r46HomeShell.includes('BottomBarStyle.CLASSIC') && r46HomeShell.includes('FloatingNavigationBar(') &&
+  r46HomeShell.includes('FloatingNavigationBarItem(') && r46HomeShell.includes('NavigationBar(') &&
+  r46HomeShell.includes('NavigationBarItem(') && r46HomeShell.includes('GlassNavigationBar(') &&
+  r46HomeShell.includes('resolveBottomBarStyle(') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round47FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round47FeatureUiTest.kt')));
 
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
