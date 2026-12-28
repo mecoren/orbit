@@ -984,9 +984,7 @@ pub struct OrbitApp {
     table_view: Option<Entity<TableView>>,
     /// 侧栏缓存视图（见 `SidebarView`）：表格滚动 / 页面动画帧直接复用侧栏子树。
     sidebar_view: Option<Entity<sidebar::SidebarView>>,
-    /// 壳层缓存视图（见 `ChromeView`）：标题栏 / 页面动作行 / 待办页内容。
-    toolbar_view: Option<Entity<chrome::ChromeView>>,
-    page_bar_view: Option<Entity<chrome::ChromeView>>,
+    /// 壳层缓存视图（见 `ChromeView`）：待办页内容。
     todo_page_view: Option<Entity<chrome::ChromeView>>,
     /// 列表主体（虚拟列表 + 滚动条 + 滚轮滑行）独立缓存视图：滚动帧只重渲列表
     /// 子树，不再连带侧栏/工具条/卡片头/筛选条整页重建（与 `TableView` 同模式）。
@@ -1648,8 +1646,6 @@ impl OrbitApp {
             create_view: None,
             table_view: None,
             sidebar_view: None,
-            toolbar_view: None,
-            page_bar_view: None,
             todo_page_view: None,
             list_body_view: std::cell::OnceCell::new(),
             table_context_seen: std::cell::Cell::new(None),
@@ -5048,24 +5044,10 @@ impl Render for OrbitApp {
                     .shadow(motion::paper_shadow(p.dark))
                     .overflow_hidden();
                 // 待办页保留 44px 面板工具行；其他页面直接接内容（各自维护页头）。
+                // 动作行含 `WindowControlArea::Drag` 空白命中区，必须随根视图每帧绘制，
+                // 不能挂到 `.cached` 视图（缓存复用帧不重放 window_control_hitboxes）。
                 if self.page == Page::Todo {
-                    let app_entity = cx.entity();
-                    let view = self
-                        .page_bar_view
-                        .get_or_insert_with(|| {
-                            cx.new(|cx| {
-                                chrome::ChromeView::new(chrome::ChromeKind::PageBar, app_entity, cx)
-                            })
-                        })
-                        .clone();
-                    paper = paper.child(
-                        view.cached(
-                            gpui::StyleRefinement::default()
-                                .w_full()
-                                .h(px(theme::TAB_BAR_HEIGHT))
-                                .flex_shrink_0(),
-                        ),
-                    );
+                    paper = paper.child(self.page_bar(window, cx));
                 }
                 // 底部状态栏已撤（计数与侧栏重复、版本走左下「关于」），内容直接铺满纸面底部。
                 paper = paper.child(content);
@@ -5122,24 +5104,10 @@ impl Render for OrbitApp {
 
         let mut root_children: Vec<AnyElement> = Vec::new();
         if self.phase == Phase::Ready {
-            let app_entity = cx.entity();
-            let view = self
-                .toolbar_view
-                .get_or_insert_with(|| {
-                    cx.new(|cx| {
-                        chrome::ChromeView::new(chrome::ChromeKind::Toolbar, app_entity, cx)
-                    })
-                })
-                .clone();
-            root_children.push(
-                view.cached(
-                    gpui::StyleRefinement::default()
-                        .w_full()
-                        .h(px(theme::TOOLBAR_HEIGHT))
-                        .flex_shrink_0(),
-                )
-                .into_any_element(),
-            );
+            // 标题栏含原生 WindowControlArea（拖动空白区 + 窗控三键）：官方 gpui 0.3.0
+            // 缓存视图复用帧时不重放 window_control_hitboxes，只能随根视图每帧绘制，
+            // 否则缓存帧会丢拖动与三键系统命中。
+            root_children.push(self.toolbar(window, cx).into_any_element());
         }
         root_children.push(shell_body);
         // 调宽预览线（拖拽期间才渲染）：只通知本视图重绘，不唤醒宿主观察者链。

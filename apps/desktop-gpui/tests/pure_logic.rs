@@ -6028,3 +6028,19 @@ fn quick_add_reveal_progress_clamps_between_collapsed_and_expanded() {
     assert_eq!(state::quick_add_reveal_progress(500., 32., 400.), 1.);
     assert_eq!(state::quick_add_reveal_progress(100., 100., 100.), 1.);
 }
+
+/// 标题栏 / 页面动作行带原生窗口控件命中区（`WindowControlArea`）。
+/// 官方 gpui 0.3.0 的缓存视图复用帧时不重放 `window_control_hitboxes`，
+/// 这两块若走 `.cached(...)` 的 ChromeView，缓存帧会丢失拖动与三键命中。
+#[test]
+fn window_control_chrome_is_not_cached() {
+    let app_src = include_str!("../src/app.rs");
+    let chrome_src = include_str!("../src/app/chrome.rs");
+    for kind in ["Toolbar", "PageBar"] {
+        let marker = format!("ChromeKind::{kind}");
+        assert!(
+            !app_src.contains(&marker) && !chrome_src.contains(&marker),
+            "{marker} 不能以缓存视图承载：原生窗口控件命中盒只在 paint 登记，缓存复用帧会丢"
+        );
+    }
+}
