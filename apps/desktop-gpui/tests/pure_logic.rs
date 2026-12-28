@@ -4340,6 +4340,20 @@ fn describe_activity_matches_tauri_cases() {
     );
 }
 
+/// 详情属性卡列数自适应：窄面板单列，达到阈值后切双列。
+#[test]
+fn detail_properties_wide_switches_at_panel_threshold() {
+    assert!(!logic::detail_properties_wide(0.));
+    assert!(!logic::detail_properties_wide(348.));
+    assert!(!logic::detail_properties_wide(
+        logic::DETAIL_PROPERTIES_WIDE_MIN - 0.5
+    ));
+    assert!(logic::detail_properties_wide(
+        logic::DETAIL_PROPERTIES_WIDE_MIN
+    ));
+    assert!(logic::detail_properties_wide(640.));
+}
+
 /// 详情描述悬浮预览：门控三条件 + 左侧翻转/下缘上移/窄窗收缩布局。
 #[test]
 fn desc_preview_gating_and_layout_flip_left() {

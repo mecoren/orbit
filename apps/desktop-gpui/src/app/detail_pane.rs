@@ -121,10 +121,20 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .gap(px(SPACE_MD))
-                    .child(widgets::icon(icons::PANEL, 32., p.faint))
+                    .child(
+                        // 图标收进浅底圆角块：空态也保持与纸面卡一致的材质层级。
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(40.))
+                            .rounded(px(theme::radius_tile()))
+                            .bg(p.on_card(p.hover_strong))
+                            .child(widgets::icon(icons::PANEL, 18., p.faint)),
+                    )
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_MD))
+                            .text_size(crate::theme::font(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.muted)
                             .child("任务预览"),
@@ -147,13 +157,14 @@ impl OrbitApp {
             .h_full()
             .w_full()
             .child(inner);
-        let focused = self.details_resize_focus.is_focused(window);
         // 独立卡片外框：内容裁进圆角纸面卡，握把挂在不裁剪的外层上才能跨在左缘外。
         let resizing = self
             .split_preview(cx)
             .is_some_and(|preview| preview.side == splitter::SplitSide::Details);
         let app_weak = cx.entity().downgrade();
         let resize_focus = self.details_resize_focus.clone();
+        // 仅拖拽中点亮中间的握把：焦点只服务键盘调宽，不参与着色与显示，
+        // 否则松手后焦点残留会让握把一直高亮、热区整条泛蓝。
         let grip = div()
             .absolute()
             .top(relative(0.5))
@@ -162,18 +173,13 @@ impl OrbitApp {
             .w(px(3.))
             .h(px(40.))
             .rounded(px(crate::theme::radius_pill()))
-            .bg(if resizing || focused {
-                p.accent
-            } else {
-                p.stroke_strong
-            })
-            .when(!resizing && !focused, |g| {
+            .bg(if resizing { p.accent } else { p.stroke_strong })
+            .when(!resizing, |g| {
                 g.opacity(0.)
                     .group_hover("details-splitter", |style| style.opacity(1.))
             });
         div()
             .id("details-pane")
-            .group("details-splitter")
             .relative()
             .flex_shrink_0()
             .h_full()
@@ -194,6 +200,7 @@ impl OrbitApp {
                 // 12px 热区 + 3px 圆角握把（Arke 分隔条口径）。
                 div()
                     .id("details-resize-handle")
+                    .group("details-splitter")
                     .absolute()
                     .left(px(-6.))
                     .top_0()
@@ -203,7 +210,6 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .track_focus(&self.details_resize_focus)
-                    .when(focused, |style| style.bg(p.accent.opacity(0.12)))
                     .cursor(CursorStyle::ResizeLeftRight)
                     .child(grip)
                     // 拖拽跟踪挂全局鼠标监听（见 ui::splitter）：指针离开 12px 热区

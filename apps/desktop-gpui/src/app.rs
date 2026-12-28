@@ -4850,7 +4850,6 @@ impl Render for OrbitApp {
                 let mut sidebar_box = div().relative().flex_shrink_0().h_full().overflow_hidden();
                 sidebar_box = sidebar_box.child(sidebar);
                 if !collapsed {
-                    let resize_focused = self.sidebar_resize_focus.is_focused(window);
                     let resizing = self
                         .split_preview(cx)
                         .is_some_and(|preview| preview.side == splitter::SplitSide::Sidebar);
@@ -4865,7 +4864,8 @@ impl Render for OrbitApp {
                             .top_0()
                             .bottom_0()
                             // Argus layout.rs 170-210：8px 热区 + 2×32 握把，握把平时
-                            // 隐藏，hover/focus/拖拽时才显示；热区本身不整条染色。
+                            // 隐藏，hover/drag 时才显示；焦点只服务键盘调宽，不参与显示
+                            // （松手后焦点残留会让握把一直亮着），热区本身不整条染色。
                             .w(px(8.))
                             .track_focus(&self.sidebar_resize_focus)
                             .role(Role::Splitter)
@@ -4881,7 +4881,7 @@ impl Render for OrbitApp {
                                     .h(px(32.))
                                     .rounded(px(1.))
                                     .bg(if resizing { p.accent } else { p.stroke_strong })
-                                    .when(!resizing && !resize_focused, |grip| {
+                                    .when(!resizing, |grip| {
                                         grip.opacity(0.).group_hover("sidebar-splitter", |style| {
                                             style.opacity(1.)
                                         })
