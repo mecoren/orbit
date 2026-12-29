@@ -16515,8 +16515,12 @@ mod state_cache_tests {
     /// 视图选项浮层键盘闭环：上下循环/Home/End/激活（布局收起·密度与显示保持展开）。
     #[test]
     fn view_options_keyboard_closed_loop_primitives() {
-        let mut state = State::default();
-        state.view_mode = ViewMode::Table;
+        // 密度切换写全局 theme::Density：测试收尾必须还原，避免污染后续 UI 布局用例。
+        let saved_density = theme::density();
+        let mut state = State {
+            view_mode: ViewMode::Table,
+            ..Default::default()
+        };
         state.open_view_options();
         assert!(state.view_options_open);
         assert_eq!(state.view_options_selected, 3, "打开时焦点落在当前布局档");
@@ -16561,5 +16565,6 @@ mod state_cache_tests {
         state.view_options_selected = 7;
         state.activate_selected_view_option();
         assert_eq!(state.density, theme::Density::Spacious);
+        theme::set_density(saved_density);
     }
 }

@@ -153,6 +153,10 @@ const RUNE_ONLY = new Map([
     "business_api::list_todo_tasks_page_with_description",
     "Rune 首屏快照 >100k 键集分页装载（updated_at DESC + id DESC，带 description 原文；R50 硬上限 200k）；Tauri 仍走瘦行分页通道 list_todo_tasks_page",
   ],
+  [
+    "stats_api::aggregate_with_index",
+    "Rune 统计页缓存 StatsIndex 并在本地任务写后增量续期；Tauri 走整库聚合入口，GPUI 同用该增量索引（core 已单测）",
+  ],
 ]);
 
 const tauri = scan([TAURI_COMMANDS]);

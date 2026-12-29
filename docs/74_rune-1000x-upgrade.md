@@ -88,4 +88,22 @@
 
 ## 6. 终验与门禁
 
-（待回填）
+### 6.1 提交链（均合入 `main`）
+
+| 步骤 | 分支 | 功能提交 | 合并提交 |
+| --- | --- | --- | --- |
+| 一 运行时 A：本地写路径 O(1)/增量 + 记分板 | `rune/1000x-step1-local-write` | `61cd3911` | `fea30fae` |
+| 二 运行时 B：关键词倒排索引 + 统计写后增量 | `rune/1000x-step2-search-stats` | `77b0f776` | `fea60fc5` |
+| 三 UI 表现力：弹簧方向转场 + 完成反馈 | `rune/1000x-step3-motion` | `d6ac9de3` | `e7fdbf83` |
+| 四 功能覆盖：视图选项浮层 + 键盘闭环 | `rune/1000x-step4-view-options` | `5d098b59` | `ddde5b4f` |
+| 五 收口：文档/索引/门禁/账本 + 测试 clippy 收口 | `main` | 见终验提交 | — |
+
+> 并发会话提交 `8687c35e`（四壳 HyperOS 加载指示修复）与 `612297aa` / `89bb1bd0`（设置「关于」迁入独立关于页，含 Rune 设置 13 分区）经同一工作区先后进入提交链，随步骤四合并后 `main` 一并包含；并发未提交 WIP 全程未纳入本批提交。
+
+### 6.2 终验证据（main @ 收口前）
+
+- **格式 / 静态**：`cargo check --all-targets --features tooling --offline --config .cargo/local.toml` **EXIT=0**；`cargo clippy --all-targets --features tooling --offline --config .cargo/local.toml -- -D warnings` **0 警告/0 错误**；`rustfmt --edition 2024 --check` 覆盖本批改动文件全绿（全仓 `cargo fmt -- --check` 仅余并发 HyperOS 提交 `src/ui/widgets.rs` 一处排版差异，非本批引入、未擅自改写并发文件）。
+- **单测**：`cargo test --lib --offline --config .cargo/local.toml -- --test-threads=1` **293 passed / 0 failed ×2**（提交基线；工作区含并发新增 1 例时 294 passed；基线 281，新增 12 例：增量计数/单行刷新/时钟、搜索索引 2、统计增量、搜索索引接线、动效 2、视图选项 1）。
+- **性能记分板（scorecard profile，1000/20000/100000 夹具）**：`node perf-metrics/rune-scorecard.mjs --gate` → `RUNE_SCORECARD_OK`；`--self-test` → `RUNE_SCORECARD_SELFTEST_OK`；`--check apps/desktop-rune/target/tmp/rune-scorecard.json --datasets 1000,20000,100000 --gate` → `RUNE_SCORECARD_OK`。最终冻结基线（20k / 100k）：`localPatchSpeedup` 1,840.7×（100k）、`localDeleteSpeedup` 7,216.5×（100k）、`summaryAfterWriteSpeedup` 48,275× / 298,127×、`taskRefRefreshSpeedup` 3,152,862× / 12,869,729×、`taskRefRefreshAllocRatio` 7,359,492× / 36,621,228×、`searchIndexSpeedup` 4,224.6× / 37,958.7×、`statsAfterToggleSpeedup` 1,544.5× / 22,204.7×、`statsAfterToggleAllocRatio` 2,083,858× / 7,989,866×。
+- **静态/跨壳门禁**：`rune-style-audit` **141/141**；`rune-parity` **RUNE_PARITY_OK**（白名单登记 `stats_api::aggregate_with_index`）；`ui-entry-parity` **OK**（13/13/13，随并发设置关于迁出）；`cross-shell-geometry` **OK**；`audit-unbounded --gate` 0 命中；`rune-gate --gate` **20 项**；`oss-parity --gate` 通过；`bridge-parity` 通过。
+- **边界（如实登记）**：未推送 `origin/main`（按用户要求完成本地提交并合入 `main`；本轮结束时 `main` 领先 `origin/main`）；未重采 Rune 真机截图/到屏几何（UI 表现力以纯函数/状态语义测试 + 风格审计 141 项 + 既有几何基线守卫验收）；未重打 release exe/NSIS（`[profile.scorecard]` 仅用于记分板，生产包体流程未改）；`searchIndexQueryMs` 在 1000 数据集为 337×、`statsAfterToggleSpeedup` 1000 数据集 357×，均低于 1000× 故不进入小数据集硬门禁（20k/100k 均 ≥1000×）。

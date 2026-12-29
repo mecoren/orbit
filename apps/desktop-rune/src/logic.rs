@@ -4519,6 +4519,7 @@ mod compact_row_tests {
 mod task_count_delta_fn_tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn task(
         id: i64,
         done: bool,
