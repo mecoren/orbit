@@ -84,6 +84,7 @@ import {
 import { CalendarView } from "./app/calendar";
 import { BootErrorScreen, TrashView, UnlockScreen } from "./app/views";
 import { SettingsView } from "./app/settings";
+import { AboutView } from "./app/about_view";
 import { StatsView } from "./app/stats";
 
 function Content() {
@@ -107,7 +108,8 @@ function Content() {
             view() !== "settings" &&
             view() !== "stats" &&
             view() !== "trash" &&
-            view() !== "review"
+            view() !== "review" &&
+            view() !== "about"
           }
         >
           <ViewHeader />
@@ -117,6 +119,9 @@ function Content() {
         </If>
         <If when={view() === "settings"}>
           <SettingsView />
+        </If>
+        <If when={view() === "about"}>
+          <AboutView />
         </If>
         <If when={view() === "stats"}>
           <StatsView />
@@ -132,7 +137,8 @@ function Content() {
             view() !== "settings" &&
             view() !== "stats" &&
             view() !== "trash" &&
-            view() !== "review"
+            view() !== "review" &&
+            view() !== "about"
           }
         >
           <If when={layout() === "list"}>

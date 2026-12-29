@@ -825,6 +825,17 @@ pub struct OrbitApp {
     label_filter: Option<i64>,
     /// 关于页当前分类。
     about_tab: AboutTab,
+    /// 关于页：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
+    /// 与「下载并安装」同源：均读 GPUI 独立清单 `latest-gpui.json`，
+    /// `Ok(None)` = 清单可达且已最新（Tauri 的 `latest.json` 不参与本壳）。
+    update_check: Option<Result<Option<crate::updater::DesktopUpdate>, String>>,
+    update_checking: bool,
+    /// 最近一次检查更新时间（毫秒；None = 尚未检查）。
+    update_checked_at: Option<i64>,
+    /// 下载 / 安装更新进行中（禁用按钮，防重复触发）。
+    update_downloading: bool,
+    /// 下载 / 安装更新的最近一次文案（成功/失败）。
+    update_message: Option<String>,
     trash: Vec<TodoTask>,
     trash_retention: i64,
     trash_loaded: bool,
@@ -989,6 +1000,9 @@ pub struct OrbitApp {
     /// 列表主体（虚拟列表 + 滚动条 + 滚轮滑行）独立缓存视图：滚动帧只重渲列表
     /// 子树，不再连带侧栏/工具条/卡片头/筛选条整页重建（与 `TableView` 同模式）。
     list_body_view: std::cell::OnceCell<Entity<chrome::ChromeView>>,
+    /// 看板板面独立缓存视图：滚轮滑行帧只重渲板面，不再连带 OrbitApp 根视图、
+    /// 工具条、今日条与待办页外壳逐帧重建。
+    kanban_board_view: std::cell::OnceCell<Entity<chrome::ChromeView>>,
     /// 上帧同步给表格的右键行（`context_row` 描边）；表格是 `.cached` 子视图，
     /// 变化时由宿主显式失效，不再靠整树重绘顺带刷新。
     table_context_seen: std::cell::Cell<Option<i64>>,
@@ -1557,6 +1571,11 @@ impl OrbitApp {
             priority_filter: None,
             label_filter: None,
             about_tab,
+            update_check: None,
+            update_checking: false,
+            update_checked_at: None,
+            update_downloading: false,
+            update_message: None,
             trash: Vec::new(),
             trash_retention: 0,
             trash_loaded: false,
@@ -1650,6 +1669,7 @@ impl OrbitApp {
             sidebar_view: None,
             todo_page_view: None,
             list_body_view: std::cell::OnceCell::new(),
+            kanban_board_view: std::cell::OnceCell::new(),
             table_context_seen: std::cell::Cell::new(None),
             table_indices: None,
             table_synced: std::cell::Cell::new((0, 0)),
@@ -2989,9 +3009,6 @@ impl OrbitApp {
                     crate::views::settings::SettingsSection::Diagnostics,
                     cx,
                 );
-            }
-            Command::SettingsAbout => {
-                self.open_settings_section(crate::views::settings::SettingsSection::About, cx);
             }
         }
         cx.notify();

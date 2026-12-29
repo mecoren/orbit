@@ -70,12 +70,11 @@ pub enum Command {
     SettingsBackup,
     SettingsShortcuts,
     SettingsDiagnostics,
-    SettingsAbout,
 }
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 35] = [
+    pub const ALL: [Command; 34] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
@@ -110,7 +109,6 @@ impl Command {
         Command::SettingsBackup,
         Command::SettingsShortcuts,
         Command::SettingsDiagnostics,
-        Command::SettingsAbout,
     ];
 
     /// 稳定 id（最近使用记忆用）。
@@ -150,7 +148,6 @@ impl Command {
             Self::SettingsBackup => "settings_backup",
             Self::SettingsShortcuts => "settings_shortcuts",
             Self::SettingsDiagnostics => "settings_diagnostics",
-            Self::SettingsAbout => "settings_about",
         }
     }
 
@@ -195,8 +192,7 @@ impl Command {
             | Self::SettingsSync
             | Self::SettingsBackup
             | Self::SettingsShortcuts
-            | Self::SettingsDiagnostics
-            | Self::SettingsAbout => "设置分区",
+            | Self::SettingsDiagnostics => "设置分区",
         }
     }
 
@@ -237,7 +233,6 @@ impl Command {
             Self::SettingsBackup => "备份与恢复",
             Self::SettingsShortcuts => "快捷键帮助",
             Self::SettingsDiagnostics => "诊断工具",
-            Self::SettingsAbout => "关于与更新",
         }
     }
 
@@ -259,7 +254,7 @@ impl Command {
             Self::PageStats => "stats statistics",
             Self::PageTrash => "trash page",
             Self::PageSettings => "settings page",
-            Self::PageAbout => "about page",
+            Self::PageAbout => "about page 更新 版本 检查更新 重新启动 重启",
             Self::ToggleTheme => "theme light dark system",
             Self::ToggleSidebar => "sidebar toggle",
             Self::ToggleDetails => "details toggle panel",
@@ -278,7 +273,6 @@ impl Command {
             Self::SettingsBackup => "settings backup restore 备份 恢复",
             Self::SettingsShortcuts => "settings shortcuts keys 快捷键",
             Self::SettingsDiagnostics => "settings diagnostics logs 诊断 日志",
-            Self::SettingsAbout => "settings about update version 关于 更新 版本",
         }
     }
 

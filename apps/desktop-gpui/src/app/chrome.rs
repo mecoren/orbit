@@ -163,14 +163,18 @@ impl OrbitApp {
             } else {
                 "切换深色"
             };
-            let button = widgets::toolbar_icon_button(
-                &p,
-                "tb-theme",
-                if self.dark { icons::SUN } else { icons::MOON },
-            )
-            .on_click(move |_, window, cx: &mut App| {
-                theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
-            });
+            // 图标反映当前模式（跟随系统=显示器 / 浅色=太阳 / 深色=月亮），
+            // 浅色下不再显示月亮，与设置页分段、Tauri/Rune 标题栏同口径。
+            let theme_icon = match self.theme_mode.as_str() {
+                "light" => icons::SUN,
+                "dark" => icons::MOON,
+                _ => icons::MONITOR,
+            };
+            let button = widgets::toolbar_icon_button(&p, "tb-theme", theme_icon).on_click(
+                move |_, window, cx: &mut App| {
+                    theme_toggle.update(cx, |this, cx| this.toggle_theme(window, cx));
+                },
+            );
             actions = actions.child(crate::ui::tooltip::trigger(
                 "tip-tb-theme",
                 theme_tip,
@@ -1092,6 +1096,7 @@ pub(super) struct ChromeView {
 pub(super) enum ChromeKind {
     TodoPage,
     ListBody,
+    KanbanBoard,
 }
 
 impl ChromeView {
@@ -1126,6 +1131,18 @@ impl Render for ChromeView {
             ChromeKind::ListBody => {
                 app.update(cx, |app, cx| app.list_body(window, cx).into_any_element())
             }
+            // 看板板面自通知边界：滚轮/滑行帧只重建板面，今日条与待办页外壳不动。
+            ChromeKind::KanbanBoard => app.update(cx, |app, cx| {
+                let p = Palette::current(cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(app.kanban_board(&p, window, cx))
+                    .into_any_element()
+            }),
         }
     }
 }

@@ -11,7 +11,7 @@ export interface ShortcutGroup {
 
 export const GLOBAL_QUICK_ADD_SHORTCUT = "Alt+Shift+O";
 
-/** 设置页 13 分区（命令面板跳转与设置页导航共用）。 */
+/** 12 个常用设置分区（命令面板跳转用；测试数据为 DEV 分区，关于已迁到独立视图）。 */
 export const OPEN_SETTINGS_SECTIONS = [
   { key: "appearance", label: "外观", icon: "Palette" },
   { key: "data", label: "数据", icon: "Database" },
@@ -25,7 +25,6 @@ export const OPEN_SETTINGS_SECTIONS = [
   { key: "conflicts", label: "冲突记录", icon: "GitCompare" },
   { key: "notifications", label: "通知", icon: "Bell" },
   { key: "diagnostics", label: "诊断", icon: "Stethoscope" },
-  { key: "about", label: "关于", icon: "Info" },
 ] as const;
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [

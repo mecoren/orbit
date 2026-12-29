@@ -95,7 +95,6 @@ $scenarios = @(
     @{ Name = "25-settings-conflicts"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "conflicts" } },
     @{ Name = "26-settings-notifications"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "notifications" } },
     @{ Name = "27-settings-diagnostics"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "diagnostics" } },
-    @{ Name = "28-settings-about"; Env = @{ ORBIT_START_PAGE = "settings"; ORBIT_START_SETTINGS_SECTION = "about" } },
     @{ Name = "29-logbook"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_VIEW = "list"; ORBIT_START_QUICK_VIEW = "done" } },
     @{ Name = "30-archived-projects"; Env = @{ ORBIT_START_PAGE = "todo"; ORBIT_START_ARCHIVED_OPEN = "1" } },
     @{ Name = "31-about-changelog"; Env = @{ ORBIT_START_PAGE = "about"; ORBIT_START_ABOUT_TAB = "changelog" } },

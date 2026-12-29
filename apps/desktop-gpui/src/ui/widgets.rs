@@ -812,6 +812,7 @@ pub mod icons {
     pub const INFO: &str = "icons/info.svg";
     pub const SUN: &str = "icons/sun.svg";
     pub const MOON: &str = "icons/moon.svg";
+    pub const MONITOR: &str = "icons/monitor.svg";
     pub const COPY: &str = "icons/copy.svg";
     pub const LIGHTBULB: &str = "icons/lightbulb.svg";
     pub const FILTER: &str = "icons/funnel.svg";

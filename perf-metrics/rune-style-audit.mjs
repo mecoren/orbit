@@ -289,6 +289,34 @@ ok(
 );
 ok("poll 续帧覆盖揭示/完成动效", /if s\.reveal_animating\(\)/.test(stateSrc));
 
+// ── 9. 功能覆盖：视图选项浮层键盘闭环（GPUI R69/R71 对齐） ─────────────────
+ok(
+  "视图选项浮层状态原语（打开/移动循环/激活 + 布局密度显示直通）",
+  /pub const VIEW_OPTIONS_FOCUS_COUNT: usize = 10;/.test(stateSrc) &&
+    /pub fn open_view_options[\s\S]*?view_options_open = true/.test(stateSrc) &&
+    /pub fn move_view_options[\s\S]*?rem_euclid/.test(stateSrc) &&
+    /pub fn activate_view_option[\s\S]*?5\.\.=7 => self\.set_density/.test(stateSrc),
+);
+ok(
+  "视图选项键盘闭环（Esc/Enter/Up/Down/Home/End）",
+  /if s\.view_options_open \{[\s\S]*?Key::Escape[\s\S]*?Key::Enter[\s\S]*?Key::Up[\s\S]*?Key::Down[\s\S]*?Key::Home[\s\S]*?Key::End/.test(
+    stateSrc,
+  ),
+);
+ok(
+  "视图选项浮层渲染与入口（modal_root + page-more + Ctrl+Shift+V）",
+  /if s\.view_options_open \{[\s\S]*?view_options_modal\(s, &p\)/.test(app) &&
+    /fn view_options_modal[\s\S]*?modal_root\([\s\S]*?"view-options"/.test(app) &&
+    /"view-options", "视图选项…"/.test(stateSrc) &&
+    /Key::Command\('v'\) if ev\.mods\.shift[\s\S]*?open_view_options/.test(stateSrc),
+);
+ok(
+  "视图选项浮层行样式（当前档 accent + 选中行 accent_soft 描边）",
+  /fn view_option_row[\s\S]*?if active \{[\s\S]*?CHECK[\s\S]*?if focused \{[\s\S]*?fill\(p\.accent_soft\(\)\)[\s\S]*?border\(1\.0, p\.accent\)/.test(
+    app,
+  ),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

@@ -1476,3 +1476,288 @@ fn date_picker_time_buttons_keep_unit_step_after_reorder(cx: &mut TestAppContext
         "小时 + 按钮应 +1、分钟 − 按钮应 -15 分钟"
     );
 }
+
+// ───────────────────── 看板滚轮方向（横向板面 + 纵向列） ─────────────────────
+
+/// 看板滚动的最小同构装配：外层 `scrolled_horizontal`（板面横向）+ 每列
+/// `wheel_glide` 与 `overflow_y_scroll`（列内纵向），与 `kanban_view.rs` 同构。
+struct KanbanScrollDemo {
+    board: ScrollHandle,
+    columns: Vec<ScrollHandle>,
+}
+
+impl KanbanScrollDemo {
+    fn new() -> Self {
+        Self {
+            board: ScrollHandle::new(),
+            columns: (0..8).map(|_| ScrollHandle::new()).collect(),
+        }
+    }
+}
+
+impl Render for KanbanScrollDemo {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let view = window.current_view();
+        let columns: Vec<gpui::AnyElement> = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column_scroll)| {
+                let column_glide = orbit_gpui::ui::smooth_scroll::glide_key(&format!(
+                    "demo-kanban-column:{index}"
+                ));
+                let cards: Vec<gpui::AnyElement> = (0..40)
+                    .map(|card| {
+                        div()
+                            .h(px(80.))
+                            .w_full()
+                            .child(format!("card {card}"))
+                            .into_any_element()
+                    })
+                    .collect();
+                div()
+                    .w(px(248.))
+                    .h_full()
+                    .min_h_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().h(px(28.)).child(format!("列 {index}")))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .rounded(px(8.))
+                            .child(orbit_gpui::ui::scrollbar::wheel_glide_vertical(
+                                column_scroll,
+                                view,
+                                column_glide,
+                            ))
+                            .child(
+                                div()
+                                    .id(gpui::SharedString::from(format!(
+                                        "demo-kanban-column-{index}"
+                                    )))
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .gap(px(8.))
+                                    .track_scroll(column_scroll)
+                                    .overflow_y_scroll()
+                                    .restrict_scroll_to_axis()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_shrink_0()
+                                            .gap(px(8.))
+                                            .min_h(px(80.))
+                                            .children(cards),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let board_key = orbit_gpui::ui::smooth_scroll::glide_key("demo-kanban");
+        div().size_full().flex().flex_col().child(
+            orbit_gpui::ui::scrollbar::scrolled_horizontal(
+                &self.board,
+                board_key,
+                false,
+                view,
+                "demo-kanban-scrollbar",
+                div()
+                    .id("demo-kanban-scroll")
+                    .flex()
+                    .gap(px(10.))
+                    .p(px(12.))
+                    .flex_1()
+                    .min_h_0()
+                    .track_scroll(&self.board)
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .children(columns),
+            )
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0(),
+        )
+    }
+}
+
+fn dispatch_kanban_scroll(
+    window: &mut Window,
+    x: f32,
+    y: f32,
+    delta: ScrollDelta,
+    shift: bool,
+    cx: &mut App,
+) {
+    window.dispatch_event(
+        PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta,
+            modifiers: gpui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        }),
+        cx,
+    );
+}
+
+/// 滚轮滑行走动画帧推进：等待一小段时间再画一帧，返回后偏移已部分落位。
+fn kanban_frame(cx: &mut gpui::VisualTestContext) {
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// 普通滚轮（垂直）只滚列内，不得把板面横向带走。
+#[gpui::test]
+fn kanban_plain_wheel_scrolls_column_vertically_only(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| KanbanScrollDemo::new());
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        window.draw(cx).clear(cx);
+    });
+
+    // 1) 普通行增量（Windows 鼠标滚轮）。
+    cx.update(|window, cx| {
+        dispatch_kanban_scroll(
+            window,
+            120.,
+            300.,
+            ScrollDelta::Lines(point(0., -3.)),
+            false,
+            cx,
+        );
+    });
+    kanban_frame(cx);
+    cx.update(|_, cx| {
+        let demo = view.read(cx);
+        assert!(
+            f32::from(demo.columns[0].offset().y) < 0.,
+            "普通滚轮应纵向滚动列：{:?}",
+            demo.columns[0].offset()
+        );
+        assert_eq!(
+            f32::from(demo.board.offset().x),
+            0.,
+            "普通滚轮不得横向滚动看板板面"
+        );
+    });
+
+    // 2) 列头/列间空隙上的普通滚轮不得横向滚板面。
+    cx.update(|window, cx| {
+        // 列头 y≈12+14；取第一列列头位置。
+        dispatch_kanban_scroll(
+            window,
+            60.,
+            28.,
+            ScrollDelta::Lines(point(0., -3.)),
+            false,
+            cx,
+        );
+    });
+    kanban_frame(cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            f32::from(view.read(cx).board.offset().x),
+            0.,
+            "列头/空隙上的普通滚轮不得横向滚动看板"
+        );
+    });
+
+    // 3) 精确像素增量（触控板/精密滚轮）。
+    let column_before = cx.update(|_, cx| f32::from(view.read(cx).columns[0].offset().y));
+    cx.update(|window, cx| {
+        dispatch_kanban_scroll(
+            window,
+            120.,
+            300.,
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            false,
+            cx,
+        );
+    });
+    kanban_frame(cx);
+    cx.update(|_, cx| {
+        let demo = view.read(cx);
+        assert!(
+            f32::from(demo.columns[0].offset().y) < column_before,
+            "触控板纵向滑动应继续纵向滚动列"
+        );
+        assert_eq!(
+            f32::from(demo.board.offset().x),
+            0.,
+            "触控板纵向滑动不得横向滚动看板"
+        );
+    });
+}
+
+/// Shift+滚轮（含 Windows 转成横向 x 增量与合成保留 y 增量两种形态）只滚板面横向。
+#[gpui::test]
+fn kanban_shift_wheel_scrolls_board_horizontally_only(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| KanbanScrollDemo::new());
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        window.draw(cx).clear(cx);
+    });
+
+    // Windows 实际形态：Shift+滚轮 → delta.x 且 modifiers.shift = true。
+    cx.update(|window, cx| {
+        dispatch_kanban_scroll(
+            window,
+            120.,
+            300.,
+            ScrollDelta::Lines(point(-3., 0.)),
+            true,
+            cx,
+        );
+    });
+    kanban_frame(cx);
+    cx.update(|_, cx| {
+        let demo = view.read(cx);
+        assert!(
+            f32::from(demo.board.offset().x) < 0.,
+            "Shift+滚轮应横向滚动看板：{:?}",
+            demo.board.offset()
+        );
+        assert_eq!(
+            f32::from(demo.columns[0].offset().y),
+            0.,
+            "Shift+滚轮不得纵向滚动列"
+        );
+    });
+
+    // 合成形态：Shift+滚轮只保留 y 增量 + shift。
+    cx.update(|window, cx| {
+        dispatch_kanban_scroll(
+            window,
+            120.,
+            300.,
+            ScrollDelta::Lines(point(0., -3.)),
+            true,
+            cx,
+        );
+    });
+    kanban_frame(cx);
+    cx.update(|_, cx| {
+        let demo = view.read(cx);
+        assert!(f32::from(demo.board.offset().x) < 0.);
+        assert_eq!(f32::from(demo.columns[0].offset().y), 0.);
+    });
+}

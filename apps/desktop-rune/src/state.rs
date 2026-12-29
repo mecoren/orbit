@@ -198,6 +198,9 @@ impl BoardGroup {
 /// 全局排序档（别名到 logic::SortKey：手动/截止/开始/优先级/标题/创建）。
 pub type TableSort = crate::logic::SortKey;
 
+/// 视图选项浮层键盘槽位数：布局 5 + 密度 3 + 隐藏已完成 1 + 显示详情 1。
+pub const VIEW_OPTIONS_FOCUS_COUNT: usize = 10;
+
 /// 表格五列默认宽（GPUI `Column::default_width`：项目 96 / 标签 104 / 开始 96 / 截止 96 / 时长 58）。
 pub const TABLE_DEFAULT_WIDTHS: [f32; 5] = [120.0, 140.0, 120.0, 120.0, 52.0];
 /// 表格五列最小宽（GPUI `Column::min_width`：项目/时长 48，其余 60）。
@@ -935,6 +938,9 @@ pub struct State {
     pub calendar_reveal_at: f64,
     /// 最近一次完成反馈（任务 id, `anim_t` 起始秒；220ms 浅底淡出 + 勾选弹跳）。
     pub recent_completion: Option<(i64, f64)>,
+    /// 视图选项浮层（布局/密度/隐藏已完成/显示详情 + 键盘闭环）。
+    pub view_options_open: bool,
+    pub view_options_selected: usize,
     pub sidebar_collapsed: bool,
     /// 手动覆盖的侧栏折叠态（None = 未干预，按窄窗断点自动；R47）。
     pub sidebar_manual_collapsed: Option<bool>,
@@ -1537,6 +1543,8 @@ impl Default for State {
             calendar_reveal_dir: 0.0,
             calendar_reveal_at: 0.0,
             recent_completion: None,
+            view_options_open: false,
+            view_options_selected: 0,
             sidebar_collapsed: false,
             sidebar_manual_collapsed: None,
             ungrouped_after: None,
@@ -8652,7 +8660,7 @@ impl State {
 
     pub fn open_settings(&mut self, section: u8) {
         self.page = Page::Settings;
-        self.settings_section = section.min(13);
+        self.settings_section = section.min(12);
         self.settings_message = None;
         self.settings_query = TextEdit::new("");
         self.settings_search_cache.borrow_mut().take();
@@ -11387,6 +11395,7 @@ impl State {
             )
             .separator()
             .submenu("视图", views)
+            .item(rune::PopupItem::new("view-options", "视图选项…"))
             .item(
                 rune::PopupItem::new("hide-done", "隐藏已完成")
                     .checked(self.hide_completed)
@@ -11417,6 +11426,7 @@ impl State {
             "page-more",
             |s: &mut State, picked, tx| match picked {
                 Some("new") => s.open_quick_add(tx),
+                Some("view-options") => s.open_view_options(),
                 Some("hide-done") => {
                     s.hide_completed = !s.hide_completed;
                     s.rebuild_rows();
@@ -14157,6 +14167,10 @@ pub const SHORTCUT_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Alt+Shift+O", "全局快速添加"),
             ("Ctrl+1..8", "快捷视图"),
             ("Ctrl+Tab", "切换主视图"),
+            (
+                "Ctrl+Shift+V",
+                "视图选项（布局 / 密度 / 隐藏已完成 / 详情）",
+            ),
             ("?", "打开本帮助面板"),
         ],
     ),
@@ -14195,7 +14209,7 @@ pub struct CommandSpec {
 }
 
 /// 静态命令表（动作 → 视图 → 页面 → 设置与导航；同组顺序即展示顺序）。
-pub const COMMANDS: [CommandSpec; 47] = [
+pub const COMMANDS: [CommandSpec; 46] = [
     CommandSpec {
         id: "new_task",
         label: "新建任务",
@@ -14395,7 +14409,7 @@ pub const COMMANDS: [CommandSpec; 47] = [
     CommandSpec {
         id: "about",
         label: "关于",
-        keywords: "about page 关于",
+        keywords: "about page 关于 更新 版本 检查更新 重启",
         shortcut: "",
         group: 2,
     },
@@ -14515,13 +14529,6 @@ pub const COMMANDS: [CommandSpec; 47] = [
         id: "settings_diagnostics",
         label: "诊断工具",
         keywords: "settings diagnostics logs 诊断 日志",
-        shortcut: "",
-        group: 3,
-    },
-    CommandSpec {
-        id: "settings_about",
-        label: "关于与更新",
-        keywords: "settings about update version 关于 更新 版本",
         shortcut: "",
         group: 3,
     },
@@ -14772,10 +14779,61 @@ impl State {
             "export_backup" => self.export_backup(false),
             "settings_shortcuts" => self.open_settings(7),
             "settings_diagnostics" => self.open_settings(11),
-            "settings_about" => self.open_settings(13),
             _ => {}
         }
         self.palette_open = false;
+    }
+
+    /// 打开视图选项浮层：焦点复位到当前布局档（键盘 Up/Down/Enter/Esc 闭环）。
+    pub fn open_view_options(&mut self) {
+        self.view_options_selected = ViewMode::ALL
+            .iter()
+            .position(|mode| *mode == self.view_mode)
+            .unwrap_or(0);
+        self.view_options_open = true;
+    }
+
+    pub fn close_view_options(&mut self) {
+        self.view_options_open = false;
+    }
+
+    /// 浮层键盘上下移动（循环）；首尾 Home/End 由 on_key 直接落位。
+    pub fn move_view_options(&mut self, delta: i32) {
+        let count = VIEW_OPTIONS_FOCUS_COUNT as i32;
+        let current = self.view_options_selected.min(VIEW_OPTIONS_FOCUS_COUNT - 1) as i32;
+        self.view_options_selected = (current + delta).rem_euclid(count) as usize;
+    }
+
+    /// 激活视图选项浮层第 `index` 项：布局 0..=4（选后收起）→ 密度 5..=7（保持展开）→
+    /// 隐藏已完成 8 → 显示详情面板 9（保持展开便于连调）；与鼠标点击同一状态路径。
+    pub fn activate_view_option(&mut self, index: usize) {
+        let index = index.min(VIEW_OPTIONS_FOCUS_COUNT - 1);
+        self.view_options_selected = index;
+        match index {
+            0..=4 => {
+                self.set_view_mode(ViewMode::ALL[index]);
+                self.view_options_open = false;
+            }
+            5..=7 => self.set_density(theme::Density::ALL[index - 5]),
+            8 => {
+                self.hide_completed = !self.hide_completed;
+                self.rebuild_rows();
+                save_prefs(self);
+            }
+            9 => {
+                if self.detail_open {
+                    self.close_detail();
+                } else {
+                    self.detail_open = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn activate_selected_view_option(&mut self) {
+        let index = self.view_options_selected.min(VIEW_OPTIONS_FOCUS_COUNT - 1);
+        self.activate_view_option(index);
     }
 
     /// 切换主视图并记录方向感知揭示（分段/命令/快捷键统一入口；同档 no-op）。
@@ -14995,6 +15053,35 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             s.shortcut_help_open = false;
         }
         return true;
+    }
+    if s.view_options_open {
+        match ev.key {
+            Key::Escape => {
+                s.close_view_options();
+                return true;
+            }
+            Key::Enter => {
+                s.activate_selected_view_option();
+                return true;
+            }
+            Key::Up => {
+                s.move_view_options(-1);
+                return true;
+            }
+            Key::Down => {
+                s.move_view_options(1);
+                return true;
+            }
+            Key::Home => {
+                s.view_options_selected = 0;
+                return true;
+            }
+            Key::End => {
+                s.view_options_selected = VIEW_OPTIONS_FOCUS_COUNT - 1;
+                return true;
+            }
+            _ => return false,
+        }
     }
     if s.create_discard {
         if ev.key == Key::Escape {
@@ -15420,6 +15507,10 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             true
         }
         // 快捷键手册声明 Ctrl+Shift+M 多选模式：与工具栏多选钮同一状态口，退出时清选区。
+        Key::Command('v') if ev.mods.shift => {
+            s.open_view_options();
+            true
+        }
         Key::Command('m') if ev.mods.shift && s.page == Page::Todo => {
             s.multi_mode = !s.multi_mode;
             if !s.multi_mode {
@@ -16419,5 +16510,56 @@ mod state_cache_tests {
         assert_eq!(state.completion_pop_scale(42), 1.0);
         assert_eq!(state.view_reveal_offset(), 0.0);
         assert!(!state.reveal_animating());
+    }
+
+    /// 视图选项浮层键盘闭环：上下循环/Home/End/激活（布局收起·密度与显示保持展开）。
+    #[test]
+    fn view_options_keyboard_closed_loop_primitives() {
+        let mut state = State::default();
+        state.view_mode = ViewMode::Table;
+        state.open_view_options();
+        assert!(state.view_options_open);
+        assert_eq!(state.view_options_selected, 3, "打开时焦点落在当前布局档");
+        state.move_view_options(1);
+        assert_eq!(state.view_options_selected, 4);
+        state.move_view_options(1);
+        assert_eq!(state.view_options_selected, 5, "越过布局进入密度档");
+        state.move_view_options(-6);
+        assert_eq!(state.view_options_selected, 9, "循环到末尾显示详情");
+
+        // 密度档保持展开
+        state.activate_view_option(5);
+        assert_eq!(state.density, theme::Density::Compact);
+        assert!(state.view_options_open);
+        assert_eq!(state.view_options_selected, 5);
+
+        // 隐藏已完成保持展开
+        state.activate_view_option(8);
+        assert!(state.hide_completed);
+        assert!(state.view_options_open);
+
+        // 显示详情开关保持展开
+        state.activate_view_option(9);
+        assert!(state.detail_open);
+        assert!(state.view_options_open);
+        state.activate_view_option(9);
+        assert!(!state.detail_open);
+        assert!(state.view_options_open);
+
+        // 布局档选后收起并推进方向揭示
+        state.anim_t = 1.0;
+        state.activate_view_option(1);
+        assert_eq!(state.view_mode, ViewMode::Board);
+        assert_eq!(state.view_options_selected, 1);
+        assert!(!state.view_options_open);
+        assert_eq!(
+            state.view_switch_dir, -1.0,
+            "Table(idx3) → Board(idx1) 为向后"
+        );
+
+        state.open_view_options();
+        state.view_options_selected = 7;
+        state.activate_selected_view_option();
+        assert_eq!(state.density, theme::Density::Spacious);
     }
 }

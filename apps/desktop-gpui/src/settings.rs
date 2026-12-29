@@ -761,6 +761,15 @@ pub fn parse_hex_color(value: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
+/// 标题栏主题钮的下一档：按当前生效亮暗直接取反（浅 ⇄ 深）。
+///
+/// 不沿用三态循环（system → light → dark）：系统浅色且处于 system 档时，
+/// 第一次点击落到 light 与当前画面完全相同，视觉上像“要点两下才切换”。
+/// 「跟随系统」仍可在设置页显式选择。
+pub fn toggled_theme_mode(dark: bool) -> &'static str {
+    if dark { "light" } else { "dark" }
+}
+
 /// 只改亮暗模式并落盘；写失败只记日志（外观不阻断使用）。
 pub fn save_theme_mode(mode: &str) {
     let mut settings = load();

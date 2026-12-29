@@ -76,9 +76,15 @@
 - **测试与审计**：新增 `theme::motion_fn_tests::spring_direction_and_completion_primitives` 与 `state::state_cache_tests::motion_reveal_and_completion_feedback_primitives`；`rune-style-audit` 新增 8 项动效原语/接线守卫（弹簧参数、方向枚举、纯函数、入口统一、视图/日历揭示、完成反馈、poll 续帧），**129/129 → 137/137**。
 - **验证**：`cargo test --lib` **292 passed / 0 failed**；clippy `-D warnings` / rustfmt 0；`RUNE_STYLE_AUDIT_OK（137/137）`。
 
-## 5. 步骤四（功能覆盖）：对齐 GPUI 最新能力面
+## 5. 步骤四（功能覆盖）：视图选项浮层与键盘闭环
 
-（待回填）
+分支 `rune/1000x-step4-view-options`。
+
+- **状态与键盘闭环**：新增 `VIEW_OPTIONS_FOCUS_COUNT = 10`（布局 5 + 密度 3 + 隐藏已完成 1 + 显示详情 1）与 `view_options_open/selected`；`State::{open_view_options, close_view_options, move_view_options, activate_view_option, activate_selected_view_option}` 实现循环上下移动与激活——布局档选后收起并走 `set_view_mode` 方向揭示，密度/隐藏已完成/显示详情保持展开便于连调；`on_key` 在浮层打开时截断其余快捷键，`Esc` 关闭、`Enter` 应用、`↑/↓` 循环、`Home/End` 首尾落位。
+- **入口**：页头「更多」（`open_page_menu`）新增「视图选项…」项；全局快捷键 `Ctrl+Shift+V` 打开；`SHORTCUT_GROUPS` 快捷键手册补录条目。
+- **浮层 UI**（`app.rs::view_options_modal` + `view_option_row`）：接入 `views::dialogs::modal_root` 居中卡片（360 宽、标题「视图选项」+ 键盘提示），分段标题「布局 / 界面密度 / 显示」；每行当前档主题色 MEDIUM + 行尾勾选，键盘选中行 `accent_soft` 底 + 1px accent 描边，支持鼠标点击与键盘同一状态路径；浮层作为模态层随 `s.view_options_open` 压入 `modal_layers`（共享 167ms 退场动效）。
+- **审计与测试**：`rune-style-audit` 新增 4 项守卫（状态原语、键盘闭环、渲染入口、行样式），**137/137 → 141/141**；新增 `state::state_cache_tests::view_options_keyboard_closed_loop_primitives`（循环移动、聚焦当前布局档、密度/隐藏/详情保持展开、布局收起与方向揭示）。
+- **验证**：`cargo test --lib` **293 passed / 0 failed**；clippy `-D warnings` / rustfmt 0；`RUNE_STYLE_AUDIT_OK（141/141）`。
 
 ## 6. 终验与门禁
 

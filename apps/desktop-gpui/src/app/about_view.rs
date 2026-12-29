@@ -238,6 +238,12 @@ impl OrbitApp {
                 "icons/layout.svg",
                 "桌面壳渲染层",
             ),
+            (
+                "数据策略",
+                "全部本地存储 · 无账号 · 无遥测".to_string(),
+                "icons/shield.svg",
+                "数据留在本机，不上报任何遥测",
+            ),
         ];
         let last = rows.len().saturating_sub(1);
         let mut info = widgets::card(p).w_full();
@@ -346,6 +352,8 @@ impl OrbitApp {
             );
         }
 
+        let update_card = self.about_update_card(p, cx);
+
         div()
             .flex()
             .flex_col()
@@ -355,11 +363,277 @@ impl OrbitApp {
             .child(info)
             .child(crate::ui::settings::group_box(
                 p,
+                "更新与运行时",
+                "",
+                update_card,
+            ))
+            .child(crate::ui::settings::group_box(
+                p,
                 "产品能力",
                 "",
                 feature_card,
             ))
             .into_any_element()
+    }
+
+    /// 关于 → 应用信息：运行时（立即重启）与检查更新（手动检查/下载安装/复制链接）。
+    fn about_update_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let label_block = |title: &'static str, desc: &'static str| {
+            div()
+                .w(px(crate::ui::settings::LABEL_WIDTH))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_XXS))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(p.ink)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(desc),
+                )
+        };
+
+        let runtime_row = crate::ui::settings::row_frame(p, false)
+            .child(
+                div()
+                    .w(px(20.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(widgets::icon("icons/layers.svg", ICON_MD, p.muted)),
+            )
+            .child(label_block("运行时", "GPUI + GPUI Kit + orbit-core"))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .child(
+                        widgets::button(p, "about-restart", "立即重启", ButtonKind::Secondary)
+                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                crate::updater::relaunch_app();
+                                cx.quit();
+                            })),
+                    ),
+            );
+
+        // 检查更新：在途走转圈 + 文案；终态才用静态着色文案（不自动轮询、不上报）。
+        let status = if self.update_downloading || self.update_checking {
+            None
+        } else {
+            match &self.update_check {
+                None => None,
+                Some(Ok(None)) => Some(("已是最新版本", p.ok)),
+                Some(Ok(Some(_))) => Some(("", p.accent)),
+                Some(Err(_)) => Some(("检查失败（可稍后重试）", p.danger)),
+            }
+        };
+        let latest_newer = matches!(&self.update_check, Some(Ok(Some(_))));
+        let mut controls = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(SPACE_MD));
+
+        if self.update_downloading {
+            controls = controls.child(
+                crate::ui::spinner::spinner_text(p, "正在下载更新…")
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.accent),
+            );
+        } else if self.update_checking {
+            controls = controls.child(
+                crate::ui::spinner::spinner_text(p, "正在检查…")
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted),
+            );
+        }
+        if let Some((text, color)) = status
+            && !text.is_empty()
+        {
+            controls = controls.child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(color)
+                    .truncate()
+                    .child(SharedString::from(text)),
+            );
+        }
+        if let Some(checked_at) = self.update_checked_at {
+            controls = controls.child(
+                div()
+                    .text_size(crate::theme::font(FONT_TINY))
+                    .text_color(p.faint)
+                    .child(format!(
+                        "上次检查 {}",
+                        crate::views::settings::format_time_ms(checked_at)
+                    )),
+            );
+        }
+        if matches!(self.update_check, Some(Err(_))) {
+            // 检查失败兜底：复制 Release 页链接，让用户改走浏览器下载。
+            controls = controls.child(
+                widgets::button(
+                    p,
+                    "about-update-copy-link",
+                    "复制下载链接",
+                    ButtonKind::Ghost,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                        "https://github.com/mecoren/orbit/releases/latest".to_string(),
+                    ));
+                    this.update_message = Some("已复制 Release 下载链接".into());
+                    cx.notify();
+                })),
+            );
+        }
+        if latest_newer && let Some(Ok(Some(info))) = &self.update_check {
+            controls = controls.child(
+                div()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.accent)
+                    .truncate()
+                    .child(SharedString::from(format!(
+                        "发现新版本 v{}",
+                        info.version.trim_start_matches('v')
+                    ))),
+            );
+            controls = controls.child(
+                widgets::button_with_icon(
+                    p,
+                    "about-install-update",
+                    if self.update_downloading {
+                        "下载中"
+                    } else {
+                        "下载并安装"
+                    },
+                    "icons/download.svg",
+                    ButtonKind::Primary,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.install_update(cx))),
+            );
+        }
+        controls = controls.child(
+            widgets::button_with_icon(
+                p,
+                "about-check-update",
+                if self.update_checking {
+                    "检查中"
+                } else {
+                    "检查更新"
+                },
+                icons::REFRESH,
+                ButtonKind::Ghost,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_update_check(cx))),
+        );
+
+        let update_row = crate::ui::settings::row_frame(p, self.update_message.is_none())
+            .child(
+                div()
+                    .w(px(20.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(widgets::icon(icons::REFRESH, ICON_MD, p.muted)),
+            )
+            .child(label_block("检查更新", "手动检查应用更新（不自动轮询）"))
+            .child(controls);
+
+        let mut card = widgets::card(p)
+            .w_full()
+            .child(runtime_row)
+            .child(update_row);
+        if let Some(message) = &self.update_message {
+            card = card.child(crate::ui::settings::message_line(p, message));
+        }
+        card.into_any_element()
+    }
+
+    /// 启动一次「检查更新」：只在用户点击时发请求，不轮询、不上报。
+    /// 与「下载并安装」共用 `updater::check_available`（`latest-gpui.json`）。
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_message = None;
+        cx.notify();
+        // 不 spawn 到 core runtime：`check_available` 是纯网络调用，
+        // 直接用 GPUI 的 executor 更省一次跨 runtime 调度。
+        cx.spawn(async move |this, cx| {
+            let result = crate::updater::check_available().await;
+            this.update(cx, |this, cx| {
+                this.update_checking = false;
+                this.update_check = Some(result);
+                this.update_checked_at = Some(chrono::Local::now().timestamp_millis());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 下载并安装更新：拉清单 → 下载 → 验签 → 启动 NSIS `/UPDATE` → 退出进程。
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        self.update_downloading = true;
+        self.update_message = Some("正在下载更新包…".into());
+        cx.notify();
+        let handle = self.service.handle();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    let Some(update) = crate::updater::check_available().await? else {
+                        return Err("当前已是最新版本".to_string());
+                    };
+                    let bytes = crate::updater::download_and_verify(&update).await?;
+                    Ok::<(Vec<u8>, String), String>((bytes, update.version))
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("更新任务失败：{error}")));
+            this.update(cx, |this, cx| match result {
+                Ok((bytes, version)) => {
+                    this.update_message =
+                        Some(format!("下载完成（v{version}），正在启动安装程序…"));
+                    cx.notify();
+                    // 直接把安装器拉起结果回传 UI：启动失败（临时目录不可写、
+                    // NSIS 被策略拦截等）不再只进日志。成功拉起后本进程退出，
+                    // 安装器 /UPDATE 等待旧进程退出并覆盖安装、再重启新版本。
+                    match crate::updater::install_and_exit(&bytes, &version) {
+                        Ok(()) => std::process::exit(0),
+                        Err(error) => {
+                            this.update_downloading = false;
+                            this.update_message = Some(format!("更新安装失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                }
+                Err(error) => {
+                    this.update_downloading = false;
+                    this.update_message = Some(format!("更新失败：{error}"));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 关于 → 更新日志：core `models::changelog` 全量（与桌面/移动同源）。

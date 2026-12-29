@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune 三线 1000× 升级：步骤四 功能覆盖——视图选项浮层与键盘闭环（2026-12-29）
+
+- **视图选项浮层**：`State::{open_view_options, move_view_options, activate_view_option}`（布局 5 / 密度 3 / 隐藏已完成 / 显示详情共 10 槽位）；`on_key` 键盘闭环 Esc/Enter/↑↓/Home/End；页头「更多」新增「视图选项…」入口、全局快捷键 `Ctrl+Shift+V`、快捷键手册补录。
+- **浮层 UI**：`app.rs::view_options_modal` 接入 `modal_root` 居中卡片（分段标题 + 当前档主题色勾选 + 键盘选中行 `accent_soft` 底 + accent 描边），鼠标/键盘同一状态路径；密度/隐藏/详情保持展开，布局档选后收起并走方向揭示。
+- **验证**：新增 `view_options_keyboard_closed_loop_primitives`（`cargo test --lib` **293 passed**）；`rune-style-audit` 137→**141/141**；clippy `-D warnings` / rustfmt 0。
+
 ### Rune 三线 1000× 升级：步骤三 UI 表现力——弹簧/方向转场与完成反馈（2026-12-29）
 
 - **动效原语**：`theme.rs` 新增 `MotionDirection`、`spring_progress`（ζ=0.72/ω=8）、`spring_slide_offset`/`slide_only_offset`、`pop_scale`、`flash_opacity`、`reveal_progress`/`reveal_running` 与 `REVEAL_SECS/CALENDAR_REVEAL_SECS/COMPLETION_FLASH_SECS` 常量（对齐 GPUI R67/R68）。

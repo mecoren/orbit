@@ -323,6 +323,36 @@ fn install_linux(bytes: &[u8], version: &str) -> Result<(), String> {
     }
 }
 
+/// 重启当前进程：先起一个 2s 后拉起同 exe 的助手，再退出自身。
+///
+/// 主密码启用/清除后旧连接池已关闭，页面只剩只读快照；用户点「立即重启」
+/// 即可重新进入解锁页（与 Tauri relaunch 同语义）。延迟 2s 让单实例互斥量/
+/// 托盘先释放，避免新进程被判成「已有实例」而退出。
+pub fn relaunch_app() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let exe = exe.display().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", &format!("timeout /t 2 >nul & start \"\" \"{exe}\"")])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("sh")
+            .args(["-c", &format!("sleep 2; open \"{exe}\"")])
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("sh")
+            .args(["-c", &format!("sleep 2; \"{exe}\" &")])
+            .spawn();
+    }
+}
+
 pub fn is_newer(candidate: &str, current: &str) -> bool {
     let normalize = |value: &str| value.trim().trim_start_matches('v').to_string();
     match (

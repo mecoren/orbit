@@ -142,13 +142,13 @@ const sectionKeys = [
   "conflicts",
   "notifications",
   "diagnostics",
-  "about",
 ];
 const sectionPositions = sectionKeys.map((key) => sectionBlock.indexOf(`key: "${key}"`));
 ok(
-  "13 设置分区齐全且顺序与 GPUI/Tauri 一致",
+  "设置分区齐全且顺序与 GPUI/Tauri 一致（关于已迁到独立关于视图）",
   sectionPositions.every((pos) => pos >= 0) &&
-    sectionPositions.every((pos, index) => index === 0 || pos > sectionPositions[index - 1]),
+    sectionPositions.every((pos, index) => index === 0 || pos > sectionPositions[index - 1]) &&
+    !sectionBlock.includes('key: "about"'),
   JSON.stringify(sectionPositions),
 );
 const calendar = read("app/calendar.tsx");
@@ -699,8 +699,8 @@ ok(
   fs.existsSync(path.join(APP, "app/about.ts")) &&
     service.includes('"encrypted": encrypted') &&
     service.includes('"platform": std::env::consts::OS') &&
-    settings.includes("NSH_SHELL_LABEL") &&
-    settings.includes("databaseModeLabel") &&
+    read("app/about_view.tsx").includes("NSH_SHELL_LABEL") &&
+    read("app/about_view.tsx").includes("databaseModeLabel") &&
     settingsAdvanced.includes("perfStats()") &&
     settingsAdvanced.includes("setFpsEnabled(true)") &&
     settingsAdvanced.includes("process.logFile") &&
@@ -729,8 +729,8 @@ ok(
 );
 ok(
   "第 80 轮 U3 关于/诊断信息层级（分组小标题/许可证行/复制路径无障碍标签）",
-  settings.includes("border-b border-border") &&
-    settings.includes('title="许可证"') &&
+  read("app/about_view.tsx").includes("border-b border-border") &&
+    read("app/about_view.tsx").includes('title="许可证"') &&
     settingsAdvanced.includes("运行时与日志") &&
     settingsAdvanced.includes("本地存储与维护") &&
     settingsAdvanced.includes('accessibilityLabel="复制数据目录路径"') &&

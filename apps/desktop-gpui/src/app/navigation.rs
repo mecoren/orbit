@@ -539,15 +539,14 @@ impl OrbitApp {
             page.set_palette(dark);
             cx.notify();
         });
+        // 标题栏切主题时设置页可能正处于打开状态：同步刷新其 segmented 选中项。
+        self.settings_view.update(cx, |page, cx| page.refresh(cx));
         cx.notify();
     }
     pub(super) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Tauri color-theme 同口径：system → light → dark → system 三态循环。
-        let mode = match self.theme_mode.as_str() {
-            "system" => "light",
-            "light" => "dark",
-            _ => "system",
-        };
+        // 一键切亮暗：按当前生效外观直接取反，避免三态循环里
+        // system → light 与当前画面一致导致「第一次点击没反应」。
+        let mode = settings::toggled_theme_mode(self.dark);
         self.set_theme_mode(mode, window, cx);
     }
     /// 切页：所有入口（页签/侧栏/状态栏/快捷键/命令面板）统一走这里，

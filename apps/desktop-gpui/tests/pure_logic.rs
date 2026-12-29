@@ -3438,7 +3438,7 @@ fn scrollbar_thumb_mirrors_in_right_to_left_horizontal_track() {
 fn settings_search_catalog_is_well_formed() {
     use orbit_gpui::ui::settings::{SETTINGS_CATALOG, SETTINGS_SECTIONS};
 
-    assert_eq!(SETTINGS_SECTIONS.len(), 14);
+    assert_eq!(SETTINGS_SECTIONS.len(), 13);
     assert!(
         SETTINGS_CATALOG.len() >= 100,
         "设置搜索目录覆盖不足：{}",
@@ -5285,7 +5285,7 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
         Command, RecentTask, filter_commands, filter_recent_tasks_scored, fuzzy_match,
         sanitize_recent_commands,
     };
-    assert_eq!(Command::ALL.len(), 35, "命令面板扩容到 35 条");
+    assert_eq!(Command::ALL.len(), 34, "命令面板 34 条（设置分区直达移除关于，保留打开关于）");
     let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
     ids.sort_unstable();
     ids.dedup();
