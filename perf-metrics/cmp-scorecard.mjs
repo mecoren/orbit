@@ -189,6 +189,23 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], addCommentAvgMs: 9 } } },
     baseline: { ...base, gates: { '100000.addCommentAvgMs': { op: '<=', limit: 6 } } },
   });
+  // 第四十八轮负向断言（拼音倒排命中/索引体积、根装配 O(1) 摘要）。
+  const lowPinyinHit = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], pinyinHitSpeedup: 499 } } },
+    baseline: { ...base, gates: { '100000.pinyinHitSpeedup': { op: '>=', limit: 500 } } },
+  });
+  const highPinyinIndex = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], pinyinIndexBytes: 25000000 } } },
+    baseline: { ...base, gates: { '100000.pinyinIndexBytes': { op: '<=', limit: 20000000 } } },
+  });
+  const lowHomeSummary = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], homeSummarySpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.homeSummarySpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const highHomeAfterEdit = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], homeSummaryAfterEditMs: 3 } } },
+    baseline: { ...base, gates: { '100000.homeSummaryAfterEditMs': { op: '<=', limit: 2 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -212,6 +229,10 @@ function selfTest() {
     ['reminder lookup speedup below 1000x fails', lowReminderMiss.failures.length > 0],
     ['relation lookup speedup below 1000x fails', lowRelationLookup.failures.length > 0],
     ['comment write latency over cap fails', highCommentLatency.failures.length > 0],
+    ['pinyin hit speedup below threshold fails', lowPinyinHit.failures.length > 0],
+    ['pinyin index size over cap fails', highPinyinIndex.failures.length > 0],
+    ['home summary speedup below 1000x fails', lowHomeSummary.failures.length > 0],
+    ['home summary after edit latency over cap fails', highHomeAfterEdit.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -323,6 +344,19 @@ function sourceGuards() {
   }
   const commentBlock = repo.slice(repo.indexOf('fun addComment('), repo.indexOf('fun deleteComment('));
   if (commentBlock.includes('d.tasks.map')) failures.push('addComment 仍为全表 map 拷贝');
+  // 第四十八轮：拼音检索倒排与根装配 O(1) 摘要不得被绕过。
+  if (!searchIndex.includes('class SearchPinyinCache') || !searchIndex.includes('gramPostings') || !searchIndex.includes('charPostings')) {
+    failures.push('SearchPinyinCache 缺少拼音倒排 posting');
+  }
+  if (!repo.includes('pinyin.candidates(qLower)')) {
+    failures.push('OrbitRepository.search 拼音分支未走候选剪枝');
+  }
+  if (!repo.includes('fun homeSummary(') || !statsAcc.includes('fun homeSummary(')) {
+    failures.push('缺少 homeSummary O(1) 摘要接口');
+  }
+  if (!appShell.includes('repo.homeSummary()') || !appShell.includes('.homeSummary(todayLocal().epochDay())')) {
+    failures.push('App 角标/摘要未接 homeSummary');
+  }
   return failures;
 }
 

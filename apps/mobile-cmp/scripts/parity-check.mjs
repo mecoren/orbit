@@ -804,6 +804,39 @@ check('第四十八轮阶段二：触感反馈总开关、页头双击回顶与�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round48FeatureTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round48FeatureUiTest.kt')));
 
+// 第四十八轮阶段三：根装配 O(1) 摘要 + 拼音检索倒排 + 记分板门禁
+const r48Insights = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/AppInsights.kt');
+const r48Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r48Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/StatsAccumulator.kt');
+const r48SearchIndex = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/SearchIndex.kt');
+const r48HomeShell = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
+const r48Scorecard = read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/CmpScorecardTest.kt');
+const r48ScorecardScript = existsSync(join(repo, 'perf-metrics/cmp-scorecard.mjs'))
+  ? readFileSync(join(repo, 'perf-metrics/cmp-scorecard.mjs'), 'utf8')
+  : '';
+const r48ScorecardBaseline = existsSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json'))
+  ? readFileSync(join(repo, 'perf-metrics/cmp-scorecard-baselines.json'), 'utf8')
+  : '';
+check('第四十八轮阶段三：根装配 O(1) 摘要与拼音检索倒排 + 记分板门禁',
+  r48Insights.includes('data class HomeSummary(') && r48Insights.includes('fun digestBody(') &&
+  r48Stats.includes('fun homeSummary(today: Int): HomeSummary') &&
+  r48Repo.includes('fun homeSummary(') && r48Repo.includes('statsAccumulator.homeSummary(today)') &&
+  r48Repo.includes('pinyin.candidates(qLower)') &&
+  r48SearchIndex.includes('class SearchPinyinCache') &&
+  r48SearchIndex.includes('fun candidates(queryLower: String): SearchCandidates') &&
+  r48SearchIndex.includes('gramPostings') && r48SearchIndex.includes('charPostings') &&
+  r48SearchIndex.includes('class PinyinPostingBuilder') &&
+  r48App.includes('.homeSummary(todayLocal().epochDay()).digestBody') &&
+  r48App.includes('repo.homeSummary().todayActionCount') &&
+  r48HomeShell.includes('homeSummary(today).todayActionCount') &&
+  r48Scorecard.includes('pinyinHitSpeedup') && r48Scorecard.includes('homeSummarySpeedup') &&
+  r48Scorecard.includes('homeSummaryAfterEditMs') && r48Scorecard.includes('pinyinIndexBytes') &&
+  r48ScorecardScript.includes('pinyin hit speedup below threshold fails') &&
+  r48ScorecardScript.includes('home summary speedup below 1000x fails') &&
+  r48ScorecardScript.includes('SearchPinyinCache 缺少拼音倒排 posting') &&
+  r48ScorecardBaseline.includes('100000.pinyinHitSpeedup') && r48ScorecardBaseline.includes('20000.homeSummarySpeedup') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round48RuntimeTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

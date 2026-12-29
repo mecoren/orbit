@@ -52,9 +52,10 @@ internal class SearchDoc(
 }
 
 /**
- * 拼音/首字母按需缓存（第四十六轮）：只对含汉字的标题/评论建投影，不参与
- * 精确检索倒排（避免给常规索引增加常驻体积）；查询前用全语料拼音 bigram 集合
- * 做 O(查询长度) 负向剪枝（如 qz 无命中直接跳过全表扫描），命中时才遍历任务。
+ * 拼音/首字母按需缓存（第四十六轮；第四十八轮增候选倒排）：只对含汉字的标题/评论建投影，
+ * 不参与精确检索倒排（避免给常规索引增加常驻体积）；第四十八轮起在构建投影时同步建立
+ * 全拼/首字母的二元组与单字符 posting（标题 + 评论合并，任务 id 级），查询先按候选 id
+ * 精确校验，命中档不再遍历任务表；候选过大或无元组时回落全表扫描。
  * 标题投影按 source 演出并行数组存储，避免为每个任务分配包装对象。
  */
 internal class SearchPinyinCache private constructor(
@@ -64,6 +65,8 @@ internal class SearchPinyinCache private constructor(
     private val commentFull: Map<Long, Array<String?>>,
     private val commentInitials: Map<Long, Array<String?>>,
     private val bigrams: HashSet<Int>,
+    private val gramPostings: Map<Int, IntArray>,
+    private val charPostings: Map<Int, IntArray>,
 ) {
     /** 查询词任一 bigram 不在全语料拼音投影中即可确定无拼音命中（长度 < 2 不剪枝）。 */
     fun canMatch(queryLower: String): Boolean {
@@ -72,6 +75,47 @@ internal class SearchPinyinCache private constructor(
             if (SearchGramIndex.gramKey(queryLower[i], queryLower[i + 1]) !in bigrams) return false
         }
         return true
+    }
+
+    /**
+     * 拼音候选剪枝（第四十八轮）：长度 ≥2 取查询各 bigram posting 中最稀有的一个作候选超集
+     * （首字母前缀命中必然包含全部查询 bigram，全拼子串命中同理），单字符查字符 posting；
+     * 任一元组缺失即 [SearchCandidates.None]，候选过大回落 [SearchCandidates.Sequential]。
+     * 返回值只保证是真实命中的超集，最终仍由 [taskMatches]/[commentMatches] 精确校验。
+     */
+    fun candidates(queryLower: String): SearchCandidates {
+        if (queryLower.isEmpty()) return SearchCandidates.Sequential
+        if (queryLower.length == 1) {
+            val posting = charPostings[queryLower[0].code] ?: return SearchCandidates.None
+            return postingToCandidates(posting)
+        }
+        var rarest: IntArray? = null
+        for (i in 0 until queryLower.length - 1) {
+            val posting =
+                gramPostings[SearchGramIndex.gramKey(queryLower[i], queryLower[i + 1])]
+                    ?: return SearchCandidates.None
+            if (rarest == null || posting.size < rarest.size) rarest = posting
+        }
+        val chosen = rarest ?: return SearchCandidates.None
+        return postingToCandidates(chosen)
+    }
+
+    private fun postingToCandidates(posting: IntArray): SearchCandidates {
+        if (posting.isEmpty()) return SearchCandidates.None
+        if (posting.size > PINYIN_CANDIDATE_LIMIT) return SearchCandidates.Sequential
+        val set = LongHashSet(posting.size + 1)
+        posting.forEach { index ->
+            if (index in source.indices) set.add(source[index].id)
+        }
+        return SearchCandidates.Ids(set)
+    }
+
+    /** 粗略常驻字节估算（index posting 4B/项 + 哈希桶），供记分板上限观测。 */
+    fun estimatedBytes(): Long {
+        var bytes = 0L
+        for (posting in gramPostings.values) bytes += posting.size * 4L + 64L
+        for (posting in charPostings.values) bytes += posting.size * 4L + 64L
+        return bytes
     }
 
     /** 按 source 下标校验标题拼音命中（无汉字标题不入缓存，返回 false）。 */
@@ -96,17 +140,38 @@ internal class SearchPinyinCache private constructor(
     }
 
     companion object {
+        private const val PINYIN_CANDIDATE_LIMIT = 4096
+
         fun build(tasks: List<Task>): SearchPinyinCache {
             val fulls = arrayOfNulls<String>(tasks.size)
             val initials = arrayOfNulls<String>(tasks.size)
             var commentFulls: HashMap<Long, Array<String?>>? = null
             var commentInitialsMap: HashMap<Long, Array<String?>>? = null
             val bigrams = HashSet<Int>()
+            val gramBuilder = PinyinPostingBuilder()
+            val charBuilder = PinyinPostingBuilder()
+
             fun addBigrams(text: String) {
                 for (i in 0 until text.length - 1) {
                     bigrams.add(SearchGramIndex.gramKey(text[i], text[i + 1]))
                 }
             }
+
+            fun addPostings(
+                index: Int,
+                full: String,
+                init: String,
+            ) {
+                for (ch in full) charBuilder.add(ch.code, index)
+                if (init.isNotEmpty()) charBuilder.add(init[0].code, index)
+                for (i in 0 until full.length - 1) {
+                    gramBuilder.add(SearchGramIndex.gramKey(full[i], full[i + 1]), index)
+                }
+                for (i in 0 until init.length - 1) {
+                    gramBuilder.add(SearchGramIndex.gramKey(init[i], init[i + 1]), index)
+                }
+            }
+
             for (index in tasks.indices) {
                 val task = tasks[index]
                 val titleProjection = Pinyin.project(task.title)
@@ -115,6 +180,7 @@ internal class SearchPinyinCache private constructor(
                     initials[index] = titleProjection.initials
                     addBigrams(titleProjection.full)
                     addBigrams(titleProjection.initials)
+                    addPostings(index, titleProjection.full, titleProjection.initials)
                 }
                 if (task.comments.isNotEmpty()) {
                     val commentFull = arrayOfNulls<String>(task.comments.size)
@@ -127,6 +193,7 @@ internal class SearchPinyinCache private constructor(
                         commentInit[ci] = projection.initials
                         addBigrams(projection.full)
                         addBigrams(projection.initials)
+                        addPostings(index, projection.full, projection.initials)
                     }
                     if (hasAny) {
                         val cf = commentFulls ?: HashMap<Long, Array<String?>>().also { commentFulls = it }
@@ -143,8 +210,41 @@ internal class SearchPinyinCache private constructor(
                 commentFull = commentFulls ?: emptyMap(),
                 commentInitials = commentInitialsMap ?: emptyMap(),
                 bigrams = bigrams,
+                gramPostings = gramBuilder.build(),
+                charPostings = charBuilder.build(),
             )
         }
+    }
+}
+
+/** 拼音 posting 构建器：存 source 下标（4B/项），同一任务连续写入同一键时只保留一次（标题/评论共用）。 */
+private class PinyinPostingBuilder {
+    private class Entry {
+        var values = IntArray(4)
+        var size = 0
+        var lastIndex = -1
+
+        fun add(index: Int) {
+            if (lastIndex == index) return
+            lastIndex = index
+            if (size == values.size) values = values.copyOf(values.size * 2)
+            values[size++] = index
+        }
+    }
+
+    private val map = HashMap<Int, Entry>()
+
+    fun add(
+        key: Int,
+        index: Int,
+    ) {
+        map.getOrPut(key) { Entry() }.add(index)
+    }
+
+    fun build(): Map<Int, IntArray> {
+        val out = HashMap<Int, IntArray>(map.size * 2)
+        for ((key, entry) in map) out[key] = entry.values.copyOf(entry.size)
+        return out
     }
 }
 

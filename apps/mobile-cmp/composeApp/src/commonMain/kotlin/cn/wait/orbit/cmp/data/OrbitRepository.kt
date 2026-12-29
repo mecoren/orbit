@@ -1046,6 +1046,11 @@ class OrbitRepository(
         val value: AppInsights,
     )
 
+    private class HomeSummaryMemo(
+        val key: InsightsKey,
+        val value: HomeSummary,
+    )
+
     @Volatile
     private var taskListMemo: TaskListMemo? = null
 
@@ -1054,6 +1059,9 @@ class OrbitRepository(
 
     @Volatile
     private var insightsMemo: InsightsMemo? = null
+
+    @Volatile
+    private var homeSummaryMemo: HomeSummaryMemo? = null
 
     private fun reconcileSearchIndex(
         previous: DerivedIndexes?,
@@ -1617,6 +1625,20 @@ class OrbitRepository(
                 AppInsightsCalc.compute(derived().activeTasks, today)
             }
         insightsMemo = InsightsMemo(key, value)
+        return value
+    }
+
+    /**
+     * 根装配 O(1) 计数/摘要（第四十八轮）：今日待办数、今日完成与摘要正文直接取
+     * [StatsAccumulator] 直方图（不扫描任务表），底栏今日角标、启动器角标与每日摘要
+     * 改吃此单槽快路径；[insights] 保留给桌面小组件快照（含前 7 条任务列表）。
+     */
+    fun homeSummary(today: Int = todayLocal().epochDay()): HomeSummary {
+        val key = InsightsKey(tasksRevision, projectsRevision, today)
+        val memo = homeSummaryMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value = derived().statsAccumulator.homeSummary(today)
+        homeSummaryMemo = HomeSummaryMemo(key, value)
         return value
     }
 
@@ -3681,7 +3703,7 @@ class OrbitRepository(
             if ((tasksResult.size < SEARCH_LIMIT || commentsResult.size < SEARCH_LIMIT) && pinyin.canMatch(qLower)) {
                 val matchedTasks = ArrayList<Pair<Int, Task>>()
                 val matchedComments = ArrayList<CommentHit>()
-                for (i in active.indices) {
+                fun collectAt(i: Int) {
                     val task = active[i]
                     if (tasksResult.size + matchedTasks.size < SEARCH_LIMIT && pinyin.taskMatches(i, qLower)) {
                         matchedTasks += i to task
@@ -3692,6 +3714,23 @@ class OrbitRepository(
                                 matchedComments += CommentHit(task, task.comments[ci], i, ci)
                             }
                         }
+                    }
+                }
+                when (val pinyinCandidates = pinyin.candidates(qLower)) {
+                    SearchCandidates.None -> Unit
+                    SearchCandidates.Sequential -> {
+                        for (i in active.indices) collectAt(i)
+                    }
+                    is SearchCandidates.Ids -> {
+                        // 候选按 active 下标升序校验，保持「先到先得」截断与结果顺序同旧全表扫描一致。
+                        val order = activeOrderOf(active)
+                        val indices = ArrayList<Int>(minOf(pinyinCandidates.ids.size, active.size))
+                        pinyinCandidates.ids.forEach { id ->
+                            val index = order[id] ?: return@forEach
+                            indices += index
+                        }
+                        if (indices.size > 1) indices.sort()
+                        for (i in indices) collectAt(i)
                     }
                 }
                 if (matchedTasks.isNotEmpty()) {

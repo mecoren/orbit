@@ -1,6 +1,7 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.data.AppInsightsCalc
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.RelationIndex
@@ -103,7 +104,8 @@ class CmpScorecardTest {
             Task(
                 id = i.toLong(),
                 uuid = "score-$i",
-                title = "性能任务 $i",
+                // 第四十八轮：唯一汉字标题（拼音命中基准；其余任务保持同前缀标题）。
+                title = if (i == count / 2) "稀有点检专属" else "性能任务 $i",
                 description =
                     when {
                         // 第四十六轮：唯一稀有词任务（搜索命中候选路径的命中基准）。
@@ -900,6 +902,99 @@ class CmpScorecardTest {
             structuralRepo.flush()
             structuralDeleteRepo.flush()
         }
+
+        // 第四十八轮：拼音检索倒排（命中档）：唯一汉字标题任务（count/2）首字母查询 xydjzs。
+        val pinyinQuery = "xydjzs"
+        val pinyinProbeStart = System.nanoTime()
+        var pinyinBuilt: cn.wait.orbit.cmp.data.SearchPinyinCache? =
+            cn.wait.orbit.cmp.data.SearchPinyinCache.build(activeForSearch)
+        metrics["pinyinIndexBuildMs"] = round3((System.nanoTime() - pinyinProbeStart) / 1_000_000.0)
+        metrics["pinyinIndexBytes"] = pinyinBuilt?.estimatedBytes()?.toDouble() ?: 0.0
+        var pinyinBaselineHits = 0
+        var pinyinProbeRef = pinyinBuilt
+        val pinyinScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                var hits = 0
+                for (i in activeForSearch.indices) {
+                    if (pinyinProbeRef?.taskMatches(i, pinyinQuery) == true) hits++
+                }
+                pinyinBaselineHits = hits
+            }
+        assertTrue(pinyinBaselineHits >= 1, "拼音基线扫描应命中唯一标题任务")
+        val pinyinScanMedian = median(pinyinScanTimes)
+        metrics["pinyinHitScanMs"] = round3(pinyinScanMedian)
+        // 释放基线投影缓存再测仓库路径，避免 100k 双份拼音索引同时常驻触发测试堆上限。
+        pinyinBuilt = null
+        pinyinProbeRef = null
+        System.gc()
+        Thread.sleep(50)
+        repeat(5) { searchRepo.search(pinyinQuery) }
+        val pinyinHitResult = searchRepo.search(pinyinQuery)
+        assertTrue(pinyinHitResult.tasks.any { it.title == "稀有点检专属" }, "拼音命中结果应包含唯一标题任务")
+        val pinyinHitBatch = 200
+        val pinyinHitSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(pinyinHitBatch) { searchRepo.search(pinyinQuery) }
+                (System.nanoTime() - start) / 1_000_000.0 / pinyinHitBatch
+            }
+        val pinyinHitMedian = median(pinyinHitSamples)
+        metrics["pinyinHitMs"] = round6(pinyinHitMedian)
+        metrics["pinyinHitSpeedup"] =
+            if (pinyinHitMedian > 0.0) round3(pinyinScanMedian / pinyinHitMedian) else 0.0
+        val pinyinMissBatch = 200
+        val pinyinMissSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(pinyinMissBatch) { searchRepo.search("qzqz") }
+                (System.nanoTime() - start) / 1_000_000.0 / pinyinMissBatch
+            }
+        metrics["pinyinMissMs"] = round6(median(pinyinMissSamples))
+
+        // 第四十八轮：根装配摘要 O(1)（增量直方图 vs 旧全表扫描；编辑后仍为 O(1)）。
+        val homeScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                AppInsightsCalc.compute(activeForSearch, fixedTodayDay)
+            }
+        val homeScanMedian = median(homeScanTimes)
+        metrics["homeSummaryScanMs"] = round3(homeScanMedian)
+        val homeRepo = OrbitRepository(CountingStorage(encoded), asyncPersist = true)
+        val homeExpected = AppInsightsCalc.compute(activeForSearch, fixedTodayDay)
+        homeRepo.homeSummary(fixedTodayDay)
+        val homeSummaryBatch = 500
+        var homeSummarySink = 0
+        val homeSummarySamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(homeSummaryBatch) {
+                    val summary = homeRepo.homeSummary(fixedTodayDay)
+                    homeSummarySink += summary.todayActionCount + summary.digestBody.length
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / homeSummaryBatch
+            }
+        assertTrue(homeSummarySink > 0)
+        val homeSummaryMedian = median(homeSummarySamples)
+        metrics["homeSummaryIndexedMs"] = round6(homeSummaryMedian)
+        metrics["homeSummarySpeedup"] =
+            if (homeSummaryMedian > 0.0) round3(homeScanMedian / homeSummaryMedian) else 0.0
+        val homeSummaryProbe = homeRepo.homeSummary(fixedTodayDay)
+        assertTrue(
+            homeSummaryProbe.todayActionCount == homeExpected.todayActionCount &&
+                homeSummaryProbe.digestBody == homeExpected.digestBody,
+            "homeSummary 应与全表摘要逐项一致",
+        )
+        val homeEditIds = tasks.filter { !it.done }.drop(40).take(10).map { it.id }
+        val homeAfterEdit =
+            homeEditIds.map { id ->
+                homeRepo.toggleDone(id)
+                val start = System.nanoTime()
+                val summary = homeRepo.homeSummary(fixedTodayDay)
+                val ms = (System.nanoTime() - start) / 1_000_000.0
+                assertTrue(summary.todayActionCount >= 0)
+                ms
+            }
+        runBlocking { homeRepo.flush() }
+        metrics["homeSummaryAfterEditMs"] = round3(median(homeAfterEdit))
 
         return metrics
     }

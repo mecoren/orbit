@@ -45,6 +45,26 @@ internal class StatsAccumulator private constructor(
     /** 未分组未完成数（侧栏未分组行计数）：projectOpen 直方图 O(1)。 */
     fun ungroupedOpenCount(): Int = projectOpen[null] ?: 0
 
+    /**
+     * 根装配 O(1) 摘要（第四十八轮）：今日待办数/今日完成/摘要正文只读
+     * `openDueByDay` / `doneDays` 直方图（键数为截止日种类数，远小于任务数），不扫描任务表。
+     */
+    fun homeSummary(today: Int): HomeSummary {
+        val dueToday = openDueByDay[today] ?: 0
+        var overdue = 0
+        for ((day, count) in openDueByDay) {
+            if (day < today) overdue += count
+        }
+        val doneToday = doneDays[today] ?: 0
+        return HomeSummary(
+            todayActionCount = overdue + dueToday,
+            digestBody = AppInsightsCalc.digestBody(dueToday, overdue, doneToday),
+            dueToday = dueToday,
+            overdue = overdue,
+            doneToday = doneToday,
+        )
+    }
+
     /** 快捷视图计数：只读直方图（截止日键数级），不扫描任务表。 */
     fun quickViewCounts(
         views: List<cn.wait.orbit.cmp.data.model.QuickView>,

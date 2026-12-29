@@ -454,7 +454,7 @@ private fun OrbitBottomNav(
     val colors = OrbitTheme.colors
     val today = todayLocal().epochDay()
     val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
-        state.repo.insights(today).todayActionCount
+        state.repo.homeSummary(today).todayActionCount
     }
     val modules = state.bottomModules
     val selectedIndex = modules.indexOf(state.activeModule).let { if (it >= 0) it else modules.size }
@@ -627,7 +627,7 @@ private fun OrbitNavigationRail(
     val overlay = LocalOverlay.current
     val today = todayLocal().epochDay()
     val todayCount = remember(state.repo.tasksRevision, state.repo.projectsRevision, today) {
-        state.repo.insights(today).todayActionCount
+        state.repo.homeSummary(today).todayActionCount
     }
     NavigationRail(
         modifier = Modifier.fillMaxHeight(),
