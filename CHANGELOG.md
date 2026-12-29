@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### CMP 第四十八轮端到端交付：依赖最新线 / 参考交互 2 / 运行时性能 5.0（2026-12-30）
+
+- **依赖最新线**：Miuix 全家桶 `0.9.5-rc06 → 0.9.5-rc07`（Maven Central 2026-12-29，7 模块同版本），其余依赖线上核验均最新稳定线；新增 `scripts/deps-check.mjs` 依赖新鲜度巡检（SemVer 预发布排序/稳定与预发布通道规则/7 模块版本交集/fail-closed，18 项正负向自检），`--check` 实跑 13 项 `DEPS_LATEST_OK`；`parity-report` 13→**14 项**门禁、`mobile-cmp-nightly.yml` 每日实跑 `deps-check --check`、`release-readiness --self-test` 11→**12 项**。
+- **参考项目交互 2**：外观页「触感反馈」总开关（`AppSettings.hapticFeedback = true`，本机偏好/导入保留/旧数据默认）经 `gateHapticFeedback` + `LocalHapticFeedback` 全链路门控（含 `scrollEndHaptic`）；页头双击回顶（`OrbitTopBarScrollBus`/`OrbitTopBarScrollEffect`，任务列表/侧栏/设置/搜索四主滚动页）；Miuix `scrollEndHaptic()` 滚动尽头触感；`Round48FeatureTest` 3 例 + `Round48FeatureUiTest` 2 例。
+- **运行时性能 5.0**：根装配摘要 `HomeSummary` 直读 `StatsAccumulator` 直方图 O(1)（底栏/导航栏今日角标、启动器角标、每日摘要），20k **14,125×** / 100k **18,275×**、编辑后 0.11/0.35ms；`SearchPinyinCache` 增标题+评论字符/二元组 posting（`IntArray` 源下标 4B/项）与 `candidates()`，20k **386×** / 100k **972×**（多次实测 972–1,058×；1.86ms → 0.0019ms）、索引 13.15MB/构建 385ms；记分板扩至 **166 条 gate** / `requiredMetrics` 110 / 自检 **27/27**，`Round48RuntimeTest` 3 例。
+- **验证**：`desktopTest --rerun-tasks` **509/509 ×2**（143 suites，0 fail / 0 skip，11m51s / 11m32s）；14 项静态/发版门禁 ×2 全绿；`deps-check --check` `DEPS_LATEST_OK`；`parity-report` 14/14 → `docs/对齐报告-CMP-2026-12-30.md`；构建冒烟 Debug APK **24,963,129 B** / Release unsigned **4,230,076 B** / desktop app **137,413,866 B（246 文件）**；满分验收矩阵 40/40 → `docs/满分验收矩阵-CMP-2026-12-30-round48.md`；详见 `docs/PLAN-2026-12-30-round48.md`。
+
 ### GPUI R72 三线 1000× 升级：收口（2026-12-30）
 
 - **三线交付**：步骤一运行时性能（项目/未分组反查索引 + 投影热路径去 chrono，`projectFilterSpeedup` 20k **16,320×** / 100k **87,308×**、`projectProjectionSpeedup` 100k **6,284×**、`labelProjectionSpeedup` 100k **8,870×**）→ 步骤二功能覆盖（列表关键词拼音全拼/首字母 + 勾选框 Shift 区间多选）→ 步骤三 UI 表现力（跨视图完成反馈 + 详情/设置切换轻过渡）；每步独立分支提交并 `--no-ff` 合入 `main` 推送（`c3f952a` / `e4682f3` / `e437a38`）。

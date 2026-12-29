@@ -246,7 +246,11 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 > 仍为当前最新稳定线（更高版本均为 alpha/beta/rc）。新增 `scripts/deps-check.mjs` 依赖新鲜度巡检
 > （稳定通道忽略预览版、预发布通道允许新 rc/正式版、多模块取交集、元数据失败 fail-closed），
 > 夜间工作流每日实跑 `--check`，常态报告跑 `--self-test`（18 项正/负向断言）。
-> **外观与交互（第四十八轮）**：继续补齐参考项目交互（见 PARITY 第四十八轮节）。
+> **交互与性能（第四十八轮）**：外观页新增「触感反馈」总开关（`gateHapticFeedback` + `LocalHapticFeedback` 全链路门控），
+> 页头双击回顶（任务列表/侧栏/设置主页/搜索页）与 Miuix `scrollEndHaptic()` 滚动尽头触感；根装配摘要
+> `HomeSummary` 直读 `StatsAccumulator` 直方图 O(1)（20k **14,125×** / 100k **18,275×**、编辑后 0.11/0.35ms）；
+> 拼音检索 `SearchPinyinCache` 增字符/二元组 posting 候选剪枝（100k 命中 **972×**、索引 13.15MB / 构建 385ms）；
+> 记分板扩至 **166 条 gate**（requiredMetrics 110、自检 27/27）。
 
 AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 
