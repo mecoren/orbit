@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI R71：gpui-kit 1.2.0 追新 / 功能对齐审计 / UI 优化 / 渲染热路径（2026-12-29）
+
+- **技术栈追新**：`gpui-kit 1.1.0 → 1.2.0`（crates.io 最新；`gpui 0.3.0` 维持最新官方后端），同步 `gpui-base`/`gpui-component`/`gpui-kit-assets` 1.2.0 与传递 `gpui-fast 0.1.25`（官方后端不编译）；关于页 / core OSS / docs/20 / `parity-report` 引擎项全链同步并逐条核对 1.2 行为变更（无 API 删除、无需迁移调用点）。修复主线撤除状态栏后 `gpui-style-audit` 仍校验 `STATUS_HEIGHT` 的陈旧红（124/125→124/124）。
+- **功能对齐（Tauri 基准）**：复核顶层/设置 14 分区/详情 9 区块/视图/快加 NLP/模板/筛选/回顾/分诊/同步备份/诊断更新/托盘自启热键——无遗漏功能点；核心 API 对齐 138/23/15。修复缓存标题栏/页面动作行丢原生 `WindowControlArea` 命中（`ViewElement::cached` 复用帧不重放 `window_control_hitboxes`；标题栏与动作行改回根视图每帧绘制并恢复 `window_control_chrome_is_not_cached` 回归测试）；列表隐藏态行尾「我的一天/收藏」改 `tab_stop(false)`，不再落隐形 Tab 焦点。按 Arke 现有 UI 保留（不恢复已撤的预设/自定义强调色 UI）。
+- **UI 优化**：列表行元信息标签/项目名优先收缩（min 36/48）保留右侧提醒/截止；表格默认列宽 项目 120 / 标签 140 / 开始 120 / 截止 120 / 时长 52 完整显示中文项目与相对日期；详情 348 窄面板标题 `line_clamp(3)` 完整展示常见标题；Logbook 标签列按枚数自适应 156/78/56；行键盘焦点补 2px 内描边环。debug 实机隔离数据 10 场景截图目检通过（本机 `docs/screenshots/gpui/2026-12-29-r71/`，不入库）；`check-geometry` OK ×2。
+- **性能优化（渲染热路径）**：项目/标签共享映射值改 `SharedString`（行渲染按 id 取用只增引用计数）；新增 `task_labels_shared` 单趟只收集前 2 枚标签并返回总数，列表/表格/Logbook/日历/矩阵 5 处热路径复用；`gpui-style-audit` 新增共享文本守卫（126/126）。
+- **验证**：`cargo fmt --check` / `check --bins --examples` / `clippy --lib -D warnings` 0；`pure_logic` **221** / `workflow` **4** / `ui_behavior` **11**；`gpui-style-audit` **126/126**；`gpui-parity` 138/23/15；`parity-report` **14/14**；`gpui-scorecard --self-test` / `--gate` 全绿；`gpui-gate --gate` 14 项；`audit-unbounded --gate` 0 违规；release `orbit-gpui.exe` **39,112,704 B（37.30 MiB）** + `check-geometry` OK ×2 + 20k `perf-probe` 首帧中位 376ms / WS 85.7MB（sanity，不改基线）；UIA `e2e-smoke` 因当前会话 `SendKeys` 拒绝访问（环境边界）未取得 21/21，如实登记；详细交付记录见 [`docs/73`](docs/73_gpui-r71-three-line-upgrade-2026-12-29.md)。
+
 ### Rune / NSH 对齐 GPUI 视觉真值 + 两壳追新（2026-12-29）
 
 - **口径**：`apps/desktop-gpui` 源码（`skin.rs` / `theme.rs` / `ui/tokens.rs` / `ui/settings.rs` / `ui/segmented.rs` / `views/table.rs`）成为唯一视觉真值，Rune 与 NSH 逐项复刻；详细记录见 [`docs/72`](docs/72_rune-nsh-gpui-parity-2026-12-29.md)。
