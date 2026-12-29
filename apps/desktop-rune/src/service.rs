@@ -154,6 +154,10 @@ pub struct Snapshot {
     pub tasks_truncated: bool,
     /// 待回顾项目（回顾中心徽标与列表；只读聚合）。
     pub review_due: Vec<orbit_core::api::project_review_api::ProjectReviewStatus>,
+    /// 计数/今日条缓存是否已由装载或增量写路径维护（false 时首次派生刷新走一次全量兜底）。
+    pub counts_valid: bool,
+    /// 今日条聚合（装载初始化 + 本地写增量维护；读取 O(1)，不逐帧扫全表）。
+    pub today_load: crate::logic::TodayLoad,
 }
 
 /// 项目域局部快照：项目增删改归档/回顾节奏写后只重载这三块，不重拉全部任务。
@@ -271,6 +275,45 @@ impl Snapshot {
         self.planned = planned;
         self.project_undone = project_undone;
         self.ungrouped_undone = ungrouped_undone;
+        self.today_load = crate::logic::today_load(&self.tasks);
+        self.counts_valid = true;
+    }
+
+    /// 计数缓存未初始化时做一次全量兜底（装载快照与增量写路径正常恒 true）。
+    fn ensure_counts_valid(&mut self) {
+        if !self.counts_valid {
+            self.recompute_counts();
+        }
+    }
+
+    fn adjust_project_undone(&mut self, id: i64, delta: i64) {
+        let entry = self.project_undone.entry(id).or_insert(0);
+        *entry += delta;
+        if *entry == 0 {
+            self.project_undone.remove(&id);
+        }
+    }
+
+    /// 应用任务计数差量（O(1)；与 [`Snapshot::recompute_counts`] 同口径）。
+    pub fn apply_count_delta(&mut self, delta: &crate::logic::TaskCountDelta) {
+        self.done += delta.done;
+        self.undone += delta.undone;
+        self.all = self.done + self.undone;
+        self.today += delta.today;
+        self.week += delta.week;
+        self.favorite += delta.favorite;
+        self.myday += delta.myday;
+        self.planned += delta.planned;
+        self.ungrouped_undone += delta.ungrouped;
+        if let Some(id) = delta.old_project {
+            self.adjust_project_undone(id, -1);
+        }
+        if let Some(id) = delta.new_project {
+            self.adjust_project_undone(id, 1);
+        }
+        self.today_load.done_today =
+            (self.today_load.done_today as i64 + delta.today_done).max(0) as usize;
+        self.today_load.load_minutes += delta.today_load_minutes;
     }
 
     /// 详情写局部 patch：用写后重载的详情包更新快照里的该任务行与只读投影，
@@ -283,7 +326,7 @@ impl Snapshot {
     /// - 附件旗标 = 存活附件列表非空；未完成子任务旗标 = 存在 `done == 0` 的子任务；
     /// - 关联旗标只看出边（`relation.task_id == 当前任务`，与 `task_dependency_flags`
     ///   的 `GROUP BY task_id` 同口径；入边不计）；
-    /// - 计数用 [`Snapshot::recompute_counts`] 全量重算（与装载循环同式）。
+    /// - 计数用增量差量维护（[`Snapshot::apply_count_delta`]，与全量重算同口径）。
     ///
     /// 返回 `false` 表示无法局部收敛（详情缺失或任务行不在快照里），调用方应回落
     /// 整量 reload。会新增全局实体/新任务的写（新建标签、子任务转独立任务、完成重复
@@ -295,14 +338,15 @@ impl Snapshot {
         let Some(&index) = self.task_by_id.get(&data.task_id) else {
             return false;
         };
-        self.apply_detail_row(index, &detail.task);
+        self.ensure_counts_valid();
+        let today_zero = local_today_zero();
+        self.apply_detail_row(index, &detail.task, today_zero);
         self.apply_detail_projections(data, detail);
-        self.recompute_counts();
         true
     }
 
     /// 批量单任务写局部 patch：所有详情均对应快照里已存在的存活任务才收敛，
-    /// 任一缺失返回 false（调用方回落整量 reload）。投影逐任务更新、计数只重算一次。
+    /// 任一缺失返回 false（调用方回落整量 reload）。投影逐任务更新、计数按差量维护。
     pub fn patch_tasks_from_details(&mut self, details: &[DetailData]) -> bool {
         if details.is_empty() {
             return false;
@@ -317,6 +361,8 @@ impl Snapshot {
         if !valid {
             return false;
         }
+        self.ensure_counts_valid();
+        let today_zero = local_today_zero();
         for data in details {
             let Some(detail) = data.detail.as_ref() else {
                 return false;
@@ -324,15 +370,14 @@ impl Snapshot {
             let Some(&index) = self.task_by_id.get(&data.task_id) else {
                 return false;
             };
-            self.apply_detail_row(index, &detail.task);
+            self.apply_detail_row(index, &detail.task, today_zero);
             self.apply_detail_projections(data, detail);
         }
-        self.recompute_counts();
         true
     }
 
     /// 完成写合并局部收敛：`patched` 为快照已有任务（完成实例），`upserted` 为
-    /// 派生/新建任务（重复下一期）。全部校验通过才应用，计数只重算一次。
+    /// 派生/新建任务（重复下一期）。全部校验通过才应用，计数按差量维护。
     pub fn patch_and_upsert_details(
         &mut self,
         patched: &[DetailData],
@@ -356,6 +401,8 @@ impl Snapshot {
         if !valid_patched || !valid_upserted {
             return false;
         }
+        self.ensure_counts_valid();
+        let today_zero = local_today_zero();
         for data in patched {
             let Some(detail) = data.detail.as_ref() else {
                 return false;
@@ -363,7 +410,7 @@ impl Snapshot {
             let Some(&index) = self.task_by_id.get(&data.task_id) else {
                 return false;
             };
-            self.apply_detail_row(index, &detail.task);
+            self.apply_detail_row(index, &detail.task, today_zero);
             self.apply_detail_projections(data, detail);
         }
         for data in upserted {
@@ -371,23 +418,28 @@ impl Snapshot {
                 return false;
             };
             if let Some(&index) = self.task_by_id.get(&data.task_id) {
-                self.apply_detail_row(index, &detail.task);
+                self.apply_detail_row(index, &detail.task, today_zero);
             } else {
-                self.tasks
-                    .insert(0, task_list_item_from_detail(&detail.task));
+                let row = task_list_item_from_detail(&detail.task);
+                let delta = crate::logic::task_count_delta(
+                    None,
+                    Some(crate::logic::TaskCountFact::of(&row)),
+                    today_zero,
+                );
+                self.tasks.insert(0, row);
                 self.task_by_id.clear();
                 for (index, task) in self.tasks.iter().enumerate() {
                     self.task_by_id.insert(task.id, index);
                 }
+                self.apply_count_delta(&delta);
             }
             self.apply_detail_projections(data, detail);
         }
-        self.recompute_counts();
         true
     }
 
     /// 完成撤销局部收敛：恢复 `patched` 任务行并摘除派生下一期 `removed` 行；
-    /// 校验全部命中后才应用，计数只重算一次。
+    /// 校验全部命中后才应用，计数按差量维护。
     pub fn patch_and_remove_details(&mut self, patched: &[DetailData], removed: &[i64]) -> bool {
         if patched.is_empty() && removed.is_empty() {
             return false;
@@ -409,6 +461,8 @@ impl Snapshot {
         {
             return false;
         }
+        self.ensure_counts_valid();
+        let today_zero = local_today_zero();
         let mut index_changed = false;
         for data in patched {
             let Some(detail) = data.detail.as_ref() else {
@@ -417,10 +471,22 @@ impl Snapshot {
             let Some(&index) = self.task_by_id.get(&data.task_id) else {
                 return false;
             };
-            self.apply_detail_row(index, &detail.task);
+            self.apply_detail_row(index, &detail.task, today_zero);
             self.apply_detail_projections(data, detail);
         }
         if !removed_set.is_empty() {
+            for id in &removed_set {
+                if let Some(&index) = self.task_by_id.get(id)
+                    && let Some(task) = self.tasks.get(index)
+                {
+                    let delta = crate::logic::task_count_delta(
+                        Some(crate::logic::TaskCountFact::of(task)),
+                        None,
+                        today_zero,
+                    );
+                    self.apply_count_delta(&delta);
+                }
+            }
             self.tasks.retain(|task| !removed_set.contains(&task.id));
             index_changed = true;
             for id in &removed_set {
@@ -439,7 +505,6 @@ impl Snapshot {
                 self.task_by_id.insert(task.id, index);
             }
         }
-        self.recompute_counts();
         true
     }
 
@@ -454,33 +519,66 @@ impl Snapshot {
         if source.id != data.task_id || source.is_deleted != 0 {
             return false;
         }
+        self.ensure_counts_valid();
+        let today_zero = local_today_zero();
         if let Some(&index) = self.task_by_id.get(&data.task_id) {
-            self.apply_detail_row(index, source);
+            self.apply_detail_row(index, source, today_zero);
         } else {
-            self.tasks.insert(0, task_list_item_from_detail(source));
+            let row = task_list_item_from_detail(source);
+            let delta = crate::logic::task_count_delta(
+                None,
+                Some(crate::logic::TaskCountFact::of(&row)),
+                today_zero,
+            );
+            self.tasks.insert(0, row);
             self.task_by_id.clear();
             for (index, task) in self.tasks.iter().enumerate() {
                 self.task_by_id.insert(task.id, index);
             }
+            self.apply_count_delta(&delta);
         }
         self.apply_detail_projections(data, detail);
-        self.recompute_counts();
         true
     }
 
     /// 删除/批量删除的局部收敛：所有 id 均在快照里才摘行并清理该任务的投影映射，
     /// 任一缺失返回 false（调用方回落整量 reload，避免半摘行）。
     pub fn remove_tasks(&mut self, ids: &[i64]) -> bool {
-        if ids.is_empty() || ids.iter().any(|id| !self.task_by_id.contains_key(id)) {
-            return false;
+        self.remove_tasks_tracked(ids).is_some()
+    }
+
+    /// 同 [`Snapshot::remove_tasks`]，但返回按顺序被摘除的旧下标序列（`swap_remove`
+    /// 语义；壳层派生缓存按同样下标序列同步，无需整表重建）。
+    pub fn remove_tasks_tracked(&mut self, ids: &[i64]) -> Option<Vec<usize>> {
+        if ids.is_empty() {
+            return None;
         }
-        let set: HashSet<i64> = ids.iter().copied().collect();
-        self.tasks.retain(|task| !set.contains(&task.id));
-        self.task_by_id.clear();
-        for (index, task) in self.tasks.iter().enumerate() {
-            self.task_by_id.insert(task.id, index);
+        let mut unique: Vec<i64> = Vec::with_capacity(ids.len());
+        let mut seen: HashSet<i64> = HashSet::with_capacity(ids.len());
+        for id in ids {
+            if seen.insert(*id) {
+                unique.push(*id);
+            }
         }
-        for id in &set {
+        if unique.iter().any(|id| !self.task_by_id.contains_key(id)) {
+            return None;
+        }
+        self.ensure_counts_valid();
+        let today_zero = local_today_zero();
+        let mut removed_indices = Vec::with_capacity(unique.len());
+        for id in &unique {
+            let index = self.task_by_id.remove(id)?;
+            let task = self.tasks.swap_remove(index);
+            let delta = crate::logic::task_count_delta(
+                Some(crate::logic::TaskCountFact::of(&task)),
+                None,
+                today_zero,
+            );
+            self.apply_count_delta(&delta);
+            if index < self.tasks.len() {
+                let moved_id = self.tasks[index].id;
+                self.task_by_id.insert(moved_id, index);
+            }
             self.task_label_index.remove(id);
             self.task_reminders.remove(id);
             self.reminder_task_ids.remove(id);
@@ -488,31 +586,42 @@ impl Snapshot {
             self.open_subtask_task_ids.remove(id);
             self.relation_task_ids.remove(id);
             self.relation_counts.remove(id);
+            removed_indices.push(index);
         }
-        self.recompute_counts();
-        true
+        Some(removed_indices)
     }
 
-    fn apply_detail_row(&mut self, index: usize, source: &orbit_core::models::business::TodoTask) {
-        let row = &mut self.tasks[index];
-        row.title = source.title.clone();
-        row.description = source.description.clone();
-        row.project_id = source.project_id;
-        row.priority = source.priority;
-        row.status = source.status.clone();
-        row.done = source.done;
-        row.done_at = source.done_at;
-        row.due_date = source.due_date;
-        row.start_date = source.start_date;
-        row.repeat_mode = source.repeat_mode;
-        row.percent_done = source.percent_done;
-        row.position = source.position;
-        row.is_favorite = source.is_favorite;
-        row.my_day_date = source.my_day_date;
-        row.duration_minutes = source.duration_minutes;
-        row.is_deleted = source.is_deleted;
-        row.created_at = source.created_at;
-        row.updated_at = source.updated_at;
+    fn apply_detail_row(
+        &mut self,
+        index: usize,
+        source: &orbit_core::models::business::TodoTask,
+        today_zero: i64,
+    ) {
+        let old_fact = crate::logic::TaskCountFact::of(&self.tasks[index]);
+        {
+            let row = &mut self.tasks[index];
+            row.title = source.title.clone();
+            row.description = source.description.clone();
+            row.project_id = source.project_id;
+            row.priority = source.priority;
+            row.status = source.status.clone();
+            row.done = source.done;
+            row.done_at = source.done_at;
+            row.due_date = source.due_date;
+            row.start_date = source.start_date;
+            row.repeat_mode = source.repeat_mode;
+            row.percent_done = source.percent_done;
+            row.position = source.position;
+            row.is_favorite = source.is_favorite;
+            row.my_day_date = source.my_day_date;
+            row.duration_minutes = source.duration_minutes;
+            row.is_deleted = source.is_deleted;
+            row.created_at = source.created_at;
+            row.updated_at = source.updated_at;
+        }
+        let new_fact = crate::logic::TaskCountFact::of(&self.tasks[index]);
+        let delta = crate::logic::task_count_delta(Some(old_fact), Some(new_fact), today_zero);
+        self.apply_count_delta(&delta);
     }
 
     fn apply_detail_projections(
@@ -1297,6 +1406,7 @@ async fn load_snapshot_with_limit_and_page(
     )
     .await
     .unwrap_or_default();
+    let today_load = crate::logic::today_load(&tasks);
     Ok(Snapshot {
         all: undone + done,
         undone,
@@ -1332,6 +1442,8 @@ async fn load_snapshot_with_limit_and_page(
         relation_counts,
         tasks_truncated,
         review_due,
+        counts_valid: true,
+        today_load,
     })
 }
 
@@ -5548,6 +5660,112 @@ mod tests {
             ))
             .expect("left");
         assert!(left.is_empty(), "陈旧提醒也要被推进，避免下一轮重复命中");
+
+        ok_test_cleanup(&rt, &pool, &dir);
+    }
+
+    /// 增量计数/今日条随 patch/删除收敛：每步与全量重算逐字段一致，
+    /// swap_remove 后 task_by_id 与 tasks 同步。
+    #[test]
+    fn incremental_counts_and_today_load_match_full_recompute() {
+        let dir = unique_dir("incremental-counts");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let project = rt
+            .block_on(create_project(&pool, "项目".to_string()))
+            .expect("project");
+        let first = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "一".to_string(),
+                    project_id: Some(project),
+                    due_date: Some(local_today_zero() + 3_600_000),
+                    duration_minutes: Some(60),
+                    ..Default::default()
+                },
+            ))
+            .expect("first");
+        let second = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "二".to_string(),
+                    ..Default::default()
+                },
+            ))
+            .expect("second");
+        let third = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "三".to_string(),
+                    project_id: Some(project),
+                    is_favorite: Some(1),
+                    my_day_date: Some(local_today_zero()),
+                    ..Default::default()
+                },
+            ))
+            .expect("third");
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        let check = |snap: &Snapshot| {
+            let mut expected = snap.clone();
+            expected.recompute_counts();
+            assert_eq!(
+                (
+                    snap.all,
+                    snap.undone,
+                    snap.done,
+                    snap.today,
+                    snap.week,
+                    snap.favorite,
+                    snap.myday,
+                    snap.planned
+                ),
+                (
+                    expected.all,
+                    expected.undone,
+                    expected.done,
+                    expected.today,
+                    expected.week,
+                    expected.favorite,
+                    expected.myday,
+                    expected.planned
+                )
+            );
+            assert_eq!(snap.project_undone, expected.project_undone);
+            assert_eq!(snap.ungrouped_undone, expected.ungrouped_undone);
+            assert_eq!(snap.today_load, expected.today_load);
+            assert_eq!(snap.task_by_id.len(), snap.tasks.len());
+            for (id, index) in &snap.task_by_id {
+                assert_eq!(snap.tasks[*index].id, *id);
+            }
+        };
+        check(&snapshot);
+
+        // 完成第一条：done/undone/today_load.done_today 增量更新。
+        rt.block_on(complete(&pool, first)).expect("complete");
+        let detail = rt.block_on(load_detail(&pool, first)).expect("detail");
+        assert!(snapshot.patch_from_detail(&detail));
+        check(&snapshot);
+
+        // 摘除第二条（swap_remove 搬末行，索引表同步）。
+        rt.block_on(delete_task(&pool, second)).expect("delete");
+        assert!(snapshot.remove_tasks(&[second]));
+        check(&snapshot);
+        assert!(!snapshot.task_by_id.contains_key(&second));
+
+        // 取消第三条收藏与「我的一天」：favorite/myday 归零，projects 计数不变。
+        rt.block_on(set_favorite(&pool, third, false))
+            .expect("fav off");
+        rt.block_on(set_my_day(&pool, third, false))
+            .expect("myday off");
+        let detail = rt.block_on(load_detail(&pool, third)).expect("detail3");
+        assert!(snapshot.patch_from_detail(&detail));
+        check(&snapshot);
+        assert_eq!((snapshot.favorite, snapshot.myday), (0, 0));
 
         ok_test_cleanup(&rt, &pool, &dir);
     }

@@ -25,6 +25,25 @@
 
 ## [Unreleased]
 
+### Rune 三线 1000× 升级：步骤一 运行时写路径 O(1) 化与记分板门禁（2026-12-29）
+
+- **增量计数/今日条原语**：`apps/desktop-rune/src/logic.rs` 新增 `TaskCountFact` / `TaskCountDelta` / `task_count_delta`（零堆分配，覆盖全部侧栏计数、项目未完成计数与今日条）与 `refresh_task_ref`（单行刷新 `TaskRef`，未变文本复用 `Arc`、零分配）；`now_ms` 改直读 `SystemTime`，`local_today_zero` 加 250ms 线程本地缓存并在当日最后 500ms 主动失效（跨午夜精确重算）。
+- **Snapshot/State 写路径**：`patch_from_detail` / 批量 patch / upsert / remove 全部改用增量计数，不再写后全表 `recompute_counts`；`remove_tasks` 改 `remove_tasks_tracked`（`swap_remove` + 搬移行下标修正 + 增量计数，返回摘除下标序列）；`State::rebuild_rows` 对单任务 patch 用 `refresh_task_ref` 原地刷新基线行、删除按同序 `swap_remove` 同步 `base_refs`、乐观 `task_mut` 写入前记录计数事实并在重建入口统一结算；项目域 patch 不再重扫任务表；`today_load_cache` 直取增量维护的 `Snapshot.today_load`。
+- **记分板与门禁**：新增 `examples/scorecard.rs`（无窗口 `GlobalAlloc` + `dev_seed_api` 夹具 + 均摊计时）、`perf-metrics/rune-scorecard.mjs`（`--gate/--self-test/--check/--record` + 源码守卫）、`perf-metrics/rune-scorecard-baselines.json`；`Cargo.toml` 新增 `[profile.scorecard]`；CI `perf-gate` 增挂 Rune 记分板门禁与自检。
+- **实测（Windows 11，1000/20000/100000 夹具）**：100k `localPatchSpeedup` **1,710.8×**、`localDeleteSpeedup` **5,637.3×**；`summaryAfterWriteSpeedup` 42,228×（20k）/ 275,376×（100k）；`taskRefRefreshSpeedup` 2,619,155× / 11,479,562×；`taskRefRefreshAllocRatio` 7,359,492× / 36,621,228×；`RUNE_SCORECARD_OK` + `--self-test` 全过。测试 `286 passed / 0 failed`（新增 5 例）；`rustfmt --check` / clippy `-D warnings` 0。
+
+### 加载指示器修复与 HyperOS 口径四壳统一（2026-12-29）
+
+- **P0 修复（分诊巨型加载动画）**：`apps/desktop-gpui/src/ui/spinner.rs` 旧实现拼 SVG 弧时 `arc_to` 终点漏加圆心，lyon 按 SVG 规范在「端点距离 > 2r」时把半径放大到半弦长——14px 转圈被放大成覆盖窗口的巨型蓝盘（分诊/筛选器/标签/设置/退出同步遮罩等所有 `spinner` 调用点均会触发，分诊打开最显眼）。重写为 canvas 内四段三次贝塞尔闭合圆（径向误差 < 0.03% 半径），全部坐标由 `bounds` 显式推导，严格收敛在 `size × size` 占位内；不再使用 `arc_to`。
+- **HyperOS（澎湃 OS）口径统一**：转圈改为 `MiuixInfiniteProgressIndicator` 同款「静止细环 + 环内绕行实心点」（不画进度弧）：描边 = 边长 8%、环半径 = (边长 − 描边) / 2、点半径 = 边长 10%、点心轨道 = 环半径 − 2 × 点半径、环与点同色实心、点自 3 点方向顺时针 800ms 线性一圈、多实例共享全局相位；减少动效只画静止首帧。GPUI 新增 `spinner_colored(color, size)` 供主色按钮/深底显式传前景色。
+- **GPUI 全壳盘查收敛**：项目回顾「正在检查待回顾项目…」、统计「刷新中…」、详情关联任务「搜索中…」、设置页冲突记录/模板列表/通知历史/诊断快照/云端孤儿扫描/同步账本/云端备份/检查更新/下载更新/CSV 解析等纯文字载入态统一为「HyperOS 转圈 + 文案」（新增 `loading_empty_row`）；新建任务提交按钮不再用 gpui-component 内置 Loader 图标缓动旋转，改本仓转圈（`on_accent`）+「创建中…」；启动检查数据库卡片补 18px 转圈。确定进度条（`widgets::progress`）与内容占位骨架（`skeleton::pulse`）按语义保留。
+- **其余桌面壳同步（用户确认全部桌面壳）**：
+  - Tauri：`components/ui/spinner.tsx` 几何与周期改 HyperOS 口径（轨道 1.92 / 环半径 11.04 / 点半径 2.4 / 轨道半径 6.24、环改实心同色、`motion-reduce:animate-none`），`index.css` `--animate-orbit-spin` 1.2s → 0.8s，单测同步；全壳既有 `<Spinner>` 调用点随原语生效。
+  - Rune：`ui/widgets.rs::ring_spinner` 由「36 淡点轨道 + 12 点 90° 弧」改为静止细环（圆角边框）+ 环内绕行实心点（800ms 相位不变）；云备份列表/CSV 预览/规划今天加载行、启动检查页、搜索等待态补转圈。
+  - NSH：`app/kit.tsx` 新增原生 Canvas `Spinner`（signal + rAF 推进相位、800ms、`reduceMotion()` 时静止首帧、减少动效/卸载自动停帧）；启动/退出同步遮罩/详情/统计/全局搜索/CSV 导入/节假日进度/开源清单/更新日志等加载态替换原线性 `ProgressIndicator variant="infinite"`（`ProgressIndicator` 的 infinite/circular 分支也统一委托 `Spinner`，确定进度 linear 不变）。
+- **文档**：新增 [`prd/gpui-hyperos-spinner/`](prd/gpui-hyperos-spinner/)（需求 + 设计 + 全壳盘查清单）；`docs/05` 的 `OrbitSpinner` 口径同步为 HyperOS / miuix 800ms 实心细环 + 点。
+- **验证**：GPUI `cargo fmt --check` 0 / `clippy --lib -D warnings` 0 / `pure_logic` **231 passed**（含新增 3 项几何用例：比例、轨道、四方位偏移、极小尺寸下限）；实机目检示例截图确认分诊样卡内 14px 细环 + 点正常、无溢出图形，相隔 350ms 两帧像素差 450px（圆点绕行）；Tauri `typecheck` + `pnpm test` 78 文件 / 840 用例全过；NSH `nsh check` 0/0（`nsh test .` 164 项中 2 项与本批无关的既有用例失败如实登记）；Rune `cargo check --all-targets` 0（`cargo test --lib` 282 passed，1 项与本批无关的 service 同步解锁用例失败如实登记）；`gpui-style-audit` 126/126 / `rune-style-audit` 129/129 / `nsh-style-audit` 76/76 / `cross-shell-geometry` / `ui-entry-parity` / `audit-unbounded --gate` 全绿。
+
 ### GPUI R71：gpui-kit 1.2.0 追新 / 功能对齐审计 / UI 优化 / 渲染热路径（2026-12-29）
 
 - **技术栈追新**：`gpui-kit 1.1.0 → 1.2.0`（crates.io 最新；`gpui 0.3.0` 维持最新官方后端），同步 `gpui-base`/`gpui-component`/`gpui-kit-assets` 1.2.0 与传递 `gpui-fast 0.1.25`（官方后端不编译）；关于页 / core OSS / docs/20 / `parity-report` 引擎项全链同步并逐条核对 1.2 行为变更（无 API 删除、无需迁移调用点）。修复主线撤除状态栏后 `gpui-style-audit` 仍校验 `STATUS_HEIGHT` 的陈旧红（124/125→124/124）。

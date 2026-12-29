@@ -1,0 +1,191 @@
+{
+  "$comment": "Rune 壳无窗口三线性能记分板（examples/scorecard.rs 产出）。thresholds 是防数量级回归的拦停值（约 4–5× 抖动余量），--record 只回写 datasets，不动 thresholds/gates。",
+  "schema": 1,
+  "measuredAt": "2026-12-29",
+  "$measuredSource": "apps/desktop-rune/examples/scorecard.rs（scorecard profile，Windows 11 本机 1000/20000/100000 夹具，--record 回写）",
+  "gates": {
+    "requiredDatasets": [
+      "1000",
+      "20000",
+      "100000"
+    ],
+    "requiredMetrics": [
+      "snapshotLoadMs",
+      "snapshotLoadAllocBytes",
+      "snapshotRetainedBytes",
+      "summaryFullScanMs",
+      "summaryFullScanAllocBytes",
+      "summaryDeltaMs",
+      "summaryDeltaAllocBytes",
+      "localPatchMs",
+      "localPatchAllocBytes",
+      "localPatchBaselineMs",
+      "localPatchBaselineAllocBytes",
+      "localDeleteMs",
+      "localDeleteAllocBytes",
+      "localDeleteBaselineMs",
+      "localDeleteBaselineAllocBytes",
+      "taskRefBuildMs",
+      "taskRefBuildAllocBytes",
+      "taskRefRefreshMs",
+      "taskRefRefreshAllocBytes"
+    ],
+    "ratioGates": [
+      {
+        "name": "summaryAfterWriteSpeedup",
+        "numerator": "summaryFullScanMs",
+        "denominator": "summaryDeltaMs",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      },
+      {
+        "name": "taskRefRefreshSpeedup",
+        "numerator": "taskRefBuildMs",
+        "denominator": "taskRefRefreshMs",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      },
+      {
+        "name": "taskRefRefreshAllocRatio",
+        "numerator": "taskRefBuildAllocBytes",
+        "denominator": "taskRefRefreshAllocBytes",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
+      },
+      {
+        "name": "localPatchSpeedup",
+        "numerator": "localPatchBaselineMs",
+        "denominator": "localPatchMs",
+        "min": 1000,
+        "datasets": [
+          "100000"
+        ]
+      },
+      {
+        "name": "localDeleteSpeedup",
+        "numerator": "localDeleteBaselineMs",
+        "denominator": "localDeleteMs",
+        "min": 1000,
+        "datasets": [
+          "100000"
+        ]
+      }
+    ],
+    "maxGates": []
+  },
+  "thresholds": {
+    "1000": {
+      "snapshotLoadMs": 100,
+      "snapshotRetainedBytes": 4194304,
+      "summaryFullScanMs": 2,
+      "summaryDeltaMs": 0.01,
+      "localPatchMs": 0.1,
+      "localPatchBaselineMs": 5,
+      "localDeleteMs": 0.1,
+      "localDeleteBaselineMs": 5,
+      "taskRefBuildMs": 50,
+      "taskRefRefreshMs": 0.01
+    },
+    "20000": {
+      "snapshotLoadMs": 1500,
+      "snapshotRetainedBytes": 33554432,
+      "summaryFullScanMs": 20,
+      "summaryDeltaMs": 0.01,
+      "localPatchMs": 0.1,
+      "localPatchBaselineMs": 50,
+      "localDeleteMs": 0.1,
+      "localDeleteBaselineMs": 100,
+      "taskRefBuildMs": 1000,
+      "taskRefRefreshMs": 0.01
+    },
+    "100000": {
+      "snapshotLoadMs": 6000,
+      "snapshotRetainedBytes": 134217728,
+      "summaryFullScanMs": 100,
+      "summaryDeltaMs": 0.01,
+      "localPatchMs": 0.1,
+      "localPatchBaselineMs": 200,
+      "localDeleteMs": 0.1,
+      "localDeleteBaselineMs": 400,
+      "taskRefBuildMs": 6000,
+      "taskRefRefreshMs": 0.01
+    }
+  },
+  "datasets": {
+    "1000": {
+      "localDeleteAllocBytes": 68,
+      "localDeleteBaselineAllocBytes": 288,
+      "localDeleteBaselineMs": 0.06516,
+      "localDeleteMs": 0.003702,
+      "localPatchAllocBytes": 261,
+      "localPatchBaselineAllocBytes": 497,
+      "localPatchBaselineMs": 0.02711,
+      "localPatchMs": 0.003168,
+      "snapshotLoadAllocBytes": 1560134,
+      "snapshotLoadMs": 12.5804,
+      "snapshotRetainedBytes": 427164,
+      "summaryDeltaAllocBytes": 0,
+      "summaryDeltaMs": 0.000022,
+      "summaryFullScanAllocBytes": 236,
+      "summaryFullScanMs": 0.0272,
+      "taskRefBuildAllocBytes": 391572,
+      "taskRefBuildMs": 4.4943,
+      "taskRefRefreshAllocBytes": 0,
+      "taskRefRefreshMs": 0.000034,
+      "tasks": 981
+    },
+    "20000": {
+      "localDeleteAllocBytes": 68,
+      "localDeleteBaselineAllocBytes": 288,
+      "localDeleteBaselineMs": 2.777145,
+      "localDeleteMs": 0.003297,
+      "localPatchAllocBytes": 266,
+      "localPatchBaselineAllocBytes": 502,
+      "localPatchBaselineMs": 0.452403,
+      "localPatchMs": 0.003413,
+      "snapshotLoadAllocBytes": 32469533,
+      "snapshotLoadMs": 289.2846,
+      "snapshotRetainedBytes": 10787022,
+      "summaryDeltaAllocBytes": 0,
+      "summaryDeltaMs": 0.000021,
+      "summaryFullScanAllocBytes": 236,
+      "summaryFullScanMs": 0.8868,
+      "taskRefBuildAllocBytes": 7359492,
+      "taskRefBuildMs": 89.0513,
+      "taskRefRefreshAllocBytes": 0,
+      "taskRefRefreshMs": 0.000034,
+      "tasks": 19601
+    },
+    "100000": {
+      "localDeleteAllocBytes": 68,
+      "localDeleteBaselineAllocBytes": 288,
+      "localDeleteBaselineMs": 21.946105,
+      "localDeleteMs": 0.003893,
+      "localPatchAllocBytes": 282,
+      "localPatchBaselineAllocBytes": 518,
+      "localPatchBaselineMs": 5.74139,
+      "localPatchMs": 0.003356,
+      "snapshotLoadAllocBytes": 156150473,
+      "snapshotLoadMs": 3218.1273,
+      "snapshotRetainedBytes": 46581858,
+      "summaryDeltaAllocBytes": 0,
+      "summaryDeltaMs": 0.000021,
+      "summaryFullScanAllocBytes": 236,
+      "summaryFullScanMs": 5.7829,
+      "taskRefBuildAllocBytes": 36621228,
+      "taskRefBuildMs": 424.7438,
+      "taskRefRefreshAllocBytes": 0,
+      "taskRefRefreshMs": 0.000037,
+      "tasks": 98001
+    }
+  }
+}

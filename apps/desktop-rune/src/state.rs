@@ -1432,6 +1432,12 @@ pub struct State {
     pub label_task_index_cache: LabelTaskIndexCache,
     /// 基线行的「今日」口径（跨日强制重建 due_text）。
     base_today: i64,
+    /// 基线行增量刷新队列（本地单任务 patch / 乐观写只刷新变更行，不重建整表 TaskRef）。
+    base_dirty_ids: Vec<i64>,
+    /// 基线行失效标记（整快照装入 / 新增行 / 跨日 / 不可增量同步时置 true → 全量重建）。
+    base_needs_full: bool,
+    /// 乐观字段写（`task_mut`）前的计数事实队列；`rebuild_rows` 入口统一结算差量。
+    count_dirty: Vec<(i64, logic::TaskCountFact)>,
     pub task_refs: std::rc::Rc<Vec<TaskRef>>,
     /// 关联任务搜索索引：按 `snapshot_gen` 缓存（id、小写标题、原标题）；输入清空
     /// 或详情关闭即释放，不在常驻内存里留全表小写副本（2026-12-15 性能审计）。
@@ -1872,6 +1878,9 @@ impl Default for State {
             base_key: (0, 0, 0, 0),
             label_task_index_cache: std::cell::RefCell::new(None),
             base_today: 0,
+            base_dirty_ids: Vec::new(),
+            base_needs_full: true,
+            count_dirty: Vec::new(),
             task_refs: std::rc::Rc::new(Vec::new()),
             relation_index: std::cell::RefCell::new(None),
             rows: Vec::new(),
@@ -2300,7 +2309,37 @@ impl State {
         );
     }
 
+    /// 结算 `task_mut` 乐观字段写的计数/今日条差量（O(脏行数)）；计数缓存未初始化时全量兜底一次。
+    fn flush_count_dirty(&mut self) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            self.count_dirty.clear();
+            return;
+        };
+        if !snapshot.counts_valid {
+            snapshot.recompute_counts();
+            self.count_dirty.clear();
+            return;
+        }
+        if self.count_dirty.is_empty() {
+            return;
+        }
+        let today_zero = logic::local_today_zero();
+        let dirty = std::mem::take(&mut self.count_dirty);
+        for (id, old_fact) in dirty {
+            let Some(&index) = snapshot.task_by_id.get(&id) else {
+                continue;
+            };
+            let Some(task) = snapshot.tasks.get(index) else {
+                continue;
+            };
+            let new_fact = logic::TaskCountFact::of(task);
+            let delta = logic::task_count_delta(Some(old_fact), Some(new_fact), today_zero);
+            snapshot.apply_count_delta(&delta);
+        }
+    }
+
     pub fn rebuild_rows(&mut self) {
+        self.flush_count_dirty();
         let Some(snapshot) = &self.snapshot else {
             self.task_refs = std::rc::Rc::new(Vec::new());
             self.rows.clear();
@@ -2324,15 +2363,58 @@ impl State {
         if self.base_key != key {
             self.base_key = key;
             self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+            self.base_needs_full = true;
+            self.base_dirty_ids.clear();
         }
         let today = logic::local_today_zero();
         if self.base_today != today {
             self.base_today = today;
             self.base_gen = u64::MAX;
+            self.base_needs_full = true;
+            self.base_dirty_ids.clear();
         }
         if self.base_gen != self.snapshot_gen {
             let now = logic::now_ms();
-            self.base_refs = std::rc::Rc::new(logic::build_task_refs(&snapshot.tasks, today, now));
+            let needs_full = self.base_needs_full || self.base_refs.len() != snapshot.tasks.len();
+            if needs_full {
+                self.base_refs =
+                    std::rc::Rc::new(logic::build_task_refs(&snapshot.tasks, today, now));
+                self.base_needs_full = false;
+                self.base_dirty_ids.clear();
+            } else {
+                // 增量刷新：先释放 task_refs 对 base_refs 的共享引用，make_mut 原地更新。
+                self.task_refs = std::rc::Rc::new(Vec::new());
+                let dirty = std::mem::take(&mut self.base_dirty_ids);
+                let mut fallback = false;
+                {
+                    let refs = std::rc::Rc::make_mut(&mut self.base_refs);
+                    for id in dirty {
+                        match snapshot
+                            .task_by_id
+                            .get(&id)
+                            .and_then(|&idx| snapshot.tasks.get(idx).map(|task| (idx, task)))
+                        {
+                            Some((idx, task)) => {
+                                if let Some(slot) = refs.get_mut(idx) {
+                                    logic::refresh_task_ref(slot, idx, task, today, now);
+                                } else {
+                                    fallback = true;
+                                    break;
+                                }
+                            }
+                            None => {
+                                fallback = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if fallback {
+                    self.base_refs =
+                        std::rc::Rc::new(logic::build_task_refs(&snapshot.tasks, today, now));
+                    self.base_dirty_ids.clear();
+                }
+            }
             self.base_gen = self.snapshot_gen;
         }
         let logbook_filtered = self.quick == QuickView::Done
@@ -2458,7 +2540,8 @@ impl State {
             .is_none_or(|(generation, _)| *generation != self.snapshot_gen)
             && let Some(snapshot) = &self.snapshot
         {
-            let load = logic::today_load(&snapshot.tasks);
+            // 今日条由快照增量维护（装载初始化 + 写路径差量），不再全表重扫。
+            let load = snapshot.today_load.clone();
             self.today_load_cache = Some((self.snapshot_gen, load));
         }
     }
@@ -2859,6 +2942,9 @@ impl State {
     fn install_snapshot(&mut self, snapshot: Snapshot) {
         self.snapshot = Some(snapshot);
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        self.base_needs_full = true;
+        self.base_dirty_ids.clear();
+        self.count_dirty.clear();
     }
 
     /// 项目域写路径（局部 patch）：写成功后只重载项目列表/归档/待回顾，不重拉全部任务。
@@ -3513,6 +3599,10 @@ impl State {
 
     fn task_mut(&mut self, id: i64) -> Option<&mut orbit_core::models::business::TodoTaskListItem> {
         let index = *self.snapshot.as_ref()?.task_by_id.get(&id)?;
+        let old_fact = logic::TaskCountFact::of(self.snapshot.as_ref()?.tasks.get(index)?);
+        // 乐观字段写不改走 Snapshot patch：记录旧事实与脏行，rebuild_rows 入口按差量结算。
+        self.count_dirty.push((id, old_fact));
+        self.base_dirty_ids.push(id);
         // 原地改快照（乐观 patch）后基线行必须重建成新内容，且今日条/关联索引/
         // 命令面板最近任务等按 snapshot_gen 缓存的派生数据同步失效。
         self.base_gen = u64::MAX;
@@ -6874,7 +6964,8 @@ impl State {
         });
     }
 
-    /// 用详情包局部 patch 快照；成功时推进快照代次（派生缓存失效）。返回是否收敛。
+    /// 用详情包局部 patch 快照；成功时推进快照代次（派生缓存失效）。
+    /// 返回是否收敛。
     pub(crate) fn apply_detail_patch(&mut self, data: &service::DetailData) -> bool {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
@@ -6883,6 +6974,7 @@ impl State {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        self.base_dirty_ids.push(data.task_id);
         true
     }
 
@@ -6895,16 +6987,28 @@ impl State {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        // 新任务插到快照首位会推移所有基线下标：置全量重建标记。
+        self.base_needs_full = true;
+        self.base_dirty_ids.clear();
         true
     }
 
     /// 项目域局部收敛：替换项目/归档/待回顾并推进代际；快照未就绪返回 false。
     pub(crate) fn apply_project_patch(&mut self, patch: service::ProjectPatch) -> bool {
+        let base_synced = self.snapshot.is_some()
+            && self.base_gen == self.snapshot_gen
+            && !self.base_needs_full
+            && self.base_dirty_ids.is_empty()
+            && self.count_dirty.is_empty();
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
         snapshot.apply_project_patch(patch);
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        // 项目实体不进 TaskRef（只存 project id）：基线行保持有效，不重扫任务表。
+        if base_synced {
+            self.base_gen = self.snapshot_gen;
+        }
         true
     }
 
@@ -6917,6 +7021,8 @@ impl State {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        self.base_dirty_ids
+            .extend(details.iter().map(|data| data.task_id));
         true
     }
 
@@ -6933,6 +7039,8 @@ impl State {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        self.base_needs_full = true;
+        self.base_dirty_ids.clear();
         true
     }
 
@@ -6949,6 +7057,8 @@ impl State {
             return false;
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        self.base_needs_full = true;
+        self.base_dirty_ids.clear();
         true
     }
 
@@ -6971,18 +7081,58 @@ impl State {
             }
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        self.base_needs_full = true;
+        self.base_dirty_ids.clear();
         true
     }
 
-    /// 删除局部收敛：从快照摘除任务行并清理该任务投影。
+    /// 删除局部收敛：从快照摘除任务行并清理该任务投影（O(1) swap_remove，
+    /// 基线行按同一下标序列同步，不整表重建）。
     pub(crate) fn apply_detail_remove(&mut self, ids: &[i64]) -> bool {
+        let base_synced = self.snapshot.as_ref().is_some_and(|snapshot| {
+            self.base_gen == self.snapshot_gen
+                && !self.base_needs_full
+                && self.base_dirty_ids.is_empty()
+                && self.count_dirty.is_empty()
+                && self.base_refs.len() == snapshot.tasks.len()
+        });
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
-        if !snapshot.remove_tasks(ids) {
+        let Some(removed_indices) = snapshot.remove_tasks_tracked(ids) else {
             return false;
-        }
+        };
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
+        if base_synced {
+            self.task_refs = std::rc::Rc::new(Vec::new());
+            let mut synced = false;
+            if let Some(refs) = std::rc::Rc::get_mut(&mut self.base_refs) {
+                for idx in removed_indices {
+                    if idx < refs.len() {
+                        refs.swap_remove(idx);
+                        if idx < refs.len() {
+                            refs[idx].idx = idx;
+                            refs[idx].row_idx = idx;
+                        }
+                    }
+                }
+                synced = true;
+                self.base_gen = self.snapshot_gen;
+                if let Some(snapshot) = &self.snapshot {
+                    self.base_key = (
+                        snapshot.tasks.len(),
+                        snapshot.tasks.first().map(|t| t.id).unwrap_or(0),
+                        snapshot.tasks.last().map(|t| t.id).unwrap_or(0),
+                        snapshot.all,
+                    );
+                }
+            }
+            if !synced {
+                self.base_needs_full = true;
+            }
+        } else {
+            self.base_needs_full = true;
+        }
         true
     }
 
@@ -15797,5 +15947,66 @@ mod state_cache_tests {
             45,
             "今日容量缓存应随乐观 patch 即时刷新"
         );
+    }
+
+    fn sample_task(id: i64, title: &str) -> TodoTaskListItem {
+        TodoTaskListItem {
+            id,
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        }
+    }
+
+    /// 乐观写后基线行按脏行增量刷新（不整表重建），删除按 swap_remove 下标同步。
+    #[test]
+    fn incremental_base_refs_and_remove_match_snapshot() {
+        let mut state = State {
+            snapshot: Some(crate::service::Snapshot {
+                tasks: vec![today_task(), sample_task(2, "二"), sample_task(3, "三")],
+                task_by_id: [(1, 0), (2, 1), (3, 2)].into_iter().collect(),
+                all: 3,
+                undone: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state.rebuild_rows();
+        assert_eq!(state.task_refs.len(), 3);
+        state.task_mut(2).expect("task").done = 1;
+        state.task_mut(2).expect("task").done_at = Some(logic::now_ms());
+        state.rebuild_rows();
+        let snapshot = state.snapshot.as_ref().unwrap();
+        assert_eq!((snapshot.done, snapshot.undone), (1, 2));
+        assert!(state.task_refs.iter().find(|row| row.id == 2).unwrap().done);
+
+        // 摘除 id 1：swap_remove 把末行搬到 0 下标，基线行与快照顺序/下标保持一致。
+        assert!(state.apply_detail_remove(&[1]));
+        assert!(state.base_dirty_ids.is_empty());
+        state.rebuild_rows();
+        let snapshot = state.snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.tasks.len(), 2);
+        assert_eq!(state.task_refs.len(), 2);
+        assert_eq!((snapshot.done, snapshot.undone), (1, 1));
+        for (pos, row) in state.task_refs.iter().enumerate() {
+            assert_eq!(row.idx, pos);
+            assert_eq!(row.row_idx, pos);
+            assert_eq!(row.id, snapshot.tasks[pos].id);
+        }
     }
 }
