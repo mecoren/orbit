@@ -1038,6 +1038,9 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let marked = s.multi.contains(&id);
     let keyword = s.search.text.trim();
     let title_color = if done { p.faint } else { p.ink };
+    // 完成反馈：刚勾选的单行 220ms 浅底淡出 + 勾选框弹跳（减弱动效恒 0/1）。
+    let flash = s.completion_flash(id);
+    let pop = s.completion_pop_scale(id);
 
     let mut title = if keyword.is_empty() {
         text(&*task.title)
@@ -1317,6 +1320,11 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         )
         .fill(if marked || selected {
             widgets::selection_fill(p)
+        } else if flash > 0.0 {
+            Color {
+                a: 0.14 * flash,
+                ..p.accent
+            }
         } else {
             NONE
         })
@@ -1349,25 +1357,29 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 }
             },
         )
-        .child(
-            row().key("check-cell").w(32.0).center_y().child(
-                widgets::checkbox(
-                    p,
-                    format!("check-{id}"),
-                    done,
-                    format!("完成 {}", &*task.title),
-                    if done {
-                        None
-                    } else {
-                        Some(p.priority(task.priority))
-                    },
-                    move |s: &mut State| s.toggle_complete(id),
-                )
-                .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
-                    s.toggle_multi_shift(id)
-                }),
-            ),
-        )
+        .child(row().key("check-cell").w(32.0).center_y().child({
+            let mut check = widgets::checkbox(
+                p,
+                format!("check-{id}"),
+                done,
+                format!("完成 {}", &*task.title),
+                if done {
+                    None
+                } else {
+                    Some(p.priority(task.priority))
+                },
+                move |s: &mut State| s.toggle_complete(id),
+            )
+            .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+                s.toggle_multi_shift(id)
+            });
+            if pop != 1.0 {
+                // 围绕 18px 勾选框中心缩放（避免左上角锚点位移）。
+                let shift = 9.0 * (1.0 - pop);
+                check = check.transform_matrix([pop, 0.0, 0.0, pop, shift, shift]);
+            }
+            check
+        }))
         .child(content)
         .child(trailing)
 }

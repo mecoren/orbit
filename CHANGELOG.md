@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### Rune 三线 1000× 升级：步骤三 UI 表现力——弹簧/方向转场与完成反馈（2026-12-29）
+
+- **动效原语**：`theme.rs` 新增 `MotionDirection`、`spring_progress`（ζ=0.72/ω=8）、`spring_slide_offset`/`slide_only_offset`、`pop_scale`、`flash_opacity`、`reveal_progress`/`reveal_running` 与 `REVEAL_SECS/CALENDAR_REVEAL_SECS/COMPLETION_FLASH_SECS` 常量（对齐 GPUI R67/R68）。
+- **方向感知揭示**：`State::set_view_mode` 统一分段/命令/`Ctrl+Tab` 入口并记录方向；`todo_page` 280ms 弹簧横移 12px；`State::calendar_nav` 统一日历前后翻页/滚轮并驱动 `calendar-card` 180ms 方向揭示；`poll` 在动效窗口内续帧。
+- **完成反馈**：`toggle_complete` 记录 `recent_completion`，列表行 220ms 浅底淡出 + 勾选框中心弹跳缩放，取消完成/减弱动效不播。
+- **验证**：新增 2 项动效纯函数/状态用例（`cargo test --lib` **292 passed**）；`rune-style-audit` 129→**137/137**（8 项新守卫）；clippy `-D warnings` / rustfmt 0。
+
 ### Rune 三线 1000× 升级：步骤二 关键词倒排索引与统计写后增量（2026-12-29）
 
 - **关键词倒排索引**：新增 `apps/desktop-rune/src/search_index.rs`（字符二元组 `u64` 键 → `u32` 槽位 posting、`GramHasher`、槽位双向映射与空闲复用、候选后用 `logic::contains_ci` 精确校验）；`Snapshot` 懒构建（首次 ≥2 字符搜索才付费）、`apply_detail_row` 增量替换、`remove_tasks_tracked` 按 swap_remove 语义同步槽位、首位插入/retain 路径丢弃懒重建；`State::rebuild_rows` 关键词 ≥2 字符直接走索引候选（1 字符回落全量扫描）。

@@ -3325,6 +3325,11 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
         ViewMode::Table => views::table::render(s, p),
         ViewMode::Matrix => views::matrix::render(s, p),
     });
+    // 方向感知视图揭示：切换主视图后 280ms 弹簧横向滑入（减弱动效/无方向为 0）。
+    let reveal_dx = s.view_reveal_offset();
+    if reveal_dx != 0.0 {
+        content = content.transform_matrix([1.0, 0.0, 0.0, 1.0, reveal_dx, 0.0]);
+    }
     let detail_overlay = s.detail_overlay_active();
     if s.detail_open && !detail_overlay {
         content = content.child(views::detail::render(s, p, dark));
@@ -3515,7 +3520,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .hover(if on { NONE } else { p.hover })
                 .press(p.press)
                 .on_hover_change(widgets::icon_hover_play(key.to_string()))
-                .on_press(move |s: &mut State| s.view_mode = mode)
+                .on_press(move |s: &mut State| s.set_view_mode(mode))
                 .child(glyph),
         );
     }

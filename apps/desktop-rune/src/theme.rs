@@ -235,6 +235,99 @@ pub fn motion_reduced() -> bool {
     MOTION_REDUCED.load(Ordering::Relaxed)
 }
 
+/// 方向感知转场方向（与 GPUI `ui/motion.rs` 同口径）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MotionDirection {
+    #[default]
+    Forward,
+    Backward,
+}
+
+impl MotionDirection {
+    pub fn sign(self) -> f32 {
+        match self {
+            Self::Forward => 1.0,
+            Self::Backward => -1.0,
+        }
+    }
+
+    /// 按两个序号的大小关系决定方向（目标序号更大 = Forward）。
+    pub fn from_ranks(from: usize, to: usize) -> Self {
+        if to >= from {
+            Self::Forward
+        } else {
+            Self::Backward
+        }
+    }
+}
+
+/// 视图切换揭示时长（秒）。
+pub const REVEAL_SECS: f32 = 0.28;
+/// 日历翻页揭示时长（秒）。
+pub const CALENDAR_REVEAL_SECS: f32 = 0.18;
+/// 单条任务完成反馈时长（秒）。
+pub const COMPLETION_FLASH_SECS: f32 = 0.22;
+
+/// 阻尼弹簧阶跃响应：进度 0..1 → 过冲有界的位移进度（0→1，终态精确 1）。
+///
+/// 参数 ζ=0.72、ω=8：峰值过冲约 3.7%，端点显式钳制，保证静态终态与既有像素基线一致。
+pub fn spring_progress(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return 1.0;
+    }
+    const ZETA: f32 = 0.72;
+    const OMEGA: f32 = 8.0;
+    let root = (1.0 - ZETA * ZETA).sqrt();
+    let damped = OMEGA * root;
+    let envelope = (-ZETA * OMEGA * p).exp();
+    1.0 - envelope * ((damped * p).cos() + (ZETA / root) * (damped * p).sin())
+}
+
+/// 方向滑入偏移：进度 0 时位于 `direction * distance`，终态 0。
+pub fn spring_slide_offset(progress: f32, distance: f32, direction: MotionDirection) -> f32 {
+    let p = spring_progress(progress);
+    direction.sign() * distance * (1.0 - p)
+}
+
+/// 无方向纯横移偏移：`dir == 0` 即时落位恒为 0；过冲钳到 0 避免回弹抖动。
+pub fn slide_only_offset(dir: f32, progress: f32, distance: f32) -> f32 {
+    if dir == 0.0 {
+        return 0.0;
+    }
+    dir.signum() * distance * (1.0 - progress.clamp(0.0, 1.0))
+}
+
+/// 完成打勾的弹跳缩放：1→约 1.13→1（端点精确 1）。
+pub fn pop_scale(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    if p <= 0.0 || p >= 1.0 {
+        return 1.0;
+    }
+    1.0 + 0.16 * (std::f32::consts::PI * p).sin() * (1.0 - 0.35 * p)
+}
+
+/// 完成行浅底淡出透明度（进度 0 最强，终态 0）。
+pub fn flash_opacity(progress: f32) -> f32 {
+    (1.0 - progress.clamp(0.0, 1.0)).powi(2)
+}
+
+/// 已过秒数 → 0..1 线性进度（负值/零时长钳到 1，避免首帧误播）。
+pub fn reveal_progress(elapsed: f64, duration: f32) -> f32 {
+    if duration <= 0.0 {
+        return 1.0;
+    }
+    (elapsed / f64::from(duration)).clamp(0.0, 1.0) as f32
+}
+
+/// 揭示转场是否仍在播放（供 poll 续帧；减弱动效/无方向立即结束）。
+pub fn reveal_running(elapsed: f64, duration: f32, dir: f32, reduced: bool) -> bool {
+    !reduced && dir != 0.0 && elapsed >= 0.0 && elapsed < f64::from(duration)
+}
+
 /// sRGB 8-bit 通道 → 线性 sRGB（IEC 61966-2-1）。
 pub fn srgb_decode(c: f32) -> f32 {
     if c <= 0.040_45 {
@@ -1544,5 +1637,42 @@ mod tests {
         set_font_family("   ");
         assert_eq!(font_family(), rune::Family::Sans);
         assert_eq!(style(TEXT_UI).family, rune::Family::Sans);
+    }
+}
+
+#[cfg(test)]
+mod motion_fn_tests {
+    use super::*;
+
+    /// 弹簧/方向/完成反馈纯函数端点、过冲与单调性回归。
+    #[test]
+    fn spring_direction_and_completion_primitives() {
+        assert_eq!(spring_progress(0.0), 0.0);
+        assert_eq!(spring_progress(1.0), 1.0);
+        assert_eq!(spring_progress(-1.0), 0.0);
+        assert_eq!(spring_progress(2.0), 1.0);
+        let peak = (0..=100)
+            .map(|step| spring_progress(step as f32 / 100.0))
+            .fold(0.0_f32, f32::max);
+        assert!(peak > 1.0 && peak < 1.05, "过冲应约 3.7% 且有界: {peak}");
+        assert_eq!(MotionDirection::from_ranks(1, 3), MotionDirection::Forward);
+        assert_eq!(MotionDirection::from_ranks(3, 1), MotionDirection::Backward);
+        assert_eq!(MotionDirection::from_ranks(2, 2), MotionDirection::Forward);
+        assert!(spring_slide_offset(0.0, 12.0, MotionDirection::Forward) > 11.9);
+        assert_eq!(
+            spring_slide_offset(1.0, 12.0, MotionDirection::Backward),
+            0.0
+        );
+        assert_eq!(slide_only_offset(0.0, 0.0, 12.0), 0.0);
+        assert!(slide_only_offset(1.0, 0.0, 12.0) > 11.9);
+        assert_eq!(pop_scale(0.0), 1.0);
+        assert_eq!(pop_scale(1.0), 1.0);
+        assert!(pop_scale(0.35) > 1.1);
+        assert_eq!(flash_opacity(0.0), 1.0);
+        assert_eq!(flash_opacity(1.0), 0.0);
+        assert!(reveal_running(0.05, REVEAL_SECS, 1.0, false));
+        assert!(!reveal_running(0.05, REVEAL_SECS, 1.0, true));
+        assert!(!reveal_running(0.05, REVEAL_SECS, 0.0, false));
+        assert_eq!(reveal_progress(-1.0, 0.0), 1.0);
     }
 }

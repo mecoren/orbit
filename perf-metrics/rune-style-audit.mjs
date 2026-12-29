@@ -244,6 +244,51 @@ for (const [runeName, gpuiName] of pairs) {
   ok(`对照 GPUI ${gpuiName}=${want}`, got === want, `Rune ${runeName}=${got}`);
 }
 
+// ── 8. 动效原语与接线（GPUI R67/R68 对齐） ──────────────────────────────────
+const stateSrc = stripTests(read("state.rs"));
+const listView = stripTests(read("views/list.rs"));
+const calendarView = stripTests(read("views/calendar.rs"));
+ok(
+  "弹簧原语：spring_progress ζ=0.72 ω=8 + 端点钳制",
+  /pub fn spring_progress[\s\S]*?const ZETA: f32 = 0\.72;[\s\S]*?const OMEGA: f32 = 8\.0;/.test(theme),
+);
+ok(
+  "方向原语 MotionDirection Forward/Backward + from_ranks",
+  /pub enum MotionDirection[\s\S]*?Forward[\s\S]*?Backward[\s\S]*?pub fn from_ranks[\s\S]*?to >= from/.test(theme),
+);
+ok(
+  "揭示/完成反馈纯函数：spring_slide_offset/pop_scale/flash_opacity/reveal_running",
+  /pub fn spring_slide_offset/.test(theme) &&
+    /pub fn pop_scale[\s\S]*?0\.16/.test(theme) &&
+    /pub fn flash_opacity[\s\S]*?powi\(2\)/.test(theme) &&
+    /pub fn reveal_running/.test(theme),
+);
+ok(
+  "视图切换走 set_view_mode 方向感知入口（分段按钮 + 命令 + Ctrl+Tab）",
+  /on_press\(move \|s: &mut State\| s\.set_view_mode\(mode\)\)/.test(app) &&
+    /"view_cycle"[\s\S]*?set_view_mode\(ViewMode::ALL/.test(stateSrc) &&
+    /Key::Tab && ev\.mods\.ctrl[\s\S]*?set_view_mode/.test(stateSrc),
+);
+ok(
+  "视图揭示 280ms 弹簧横移接线（todo_page transform）",
+  /pub const REVEAL_SECS: f32 = 0\.28;/.test(theme) &&
+    /fn todo_page[\s\S]*?view_reveal_offset\(\)[\s\S]*?transform_matrix/.test(app),
+);
+ok(
+  "日历翻页 180ms 方向揭示（calendar_nav + calendar-card transform）",
+  /pub const CALENDAR_REVEAL_SECS: f32 = 0\.18;/.test(theme) &&
+    /pub fn calendar_nav[\s\S]*?calendar_reveal_dir/.test(stateSrc) &&
+    /fn render[\s\S]*?calendar_reveal_offset\(\)[\s\S]*?transform_matrix/.test(calendarView),
+);
+ok(
+  "完成反馈 220ms 浅底淡出 + 勾选弹跳（减弱动效门控）",
+  /pub const COMPLETION_FLASH_SECS: f32 = 0\.22;/.test(theme) &&
+    /completion_flash\(id\)/.test(listView) &&
+    /completion_pop_scale\(id\)/.test(listView) &&
+    /fn completion_flash[\s\S]*?reduced_motion\.get\(\)/.test(stateSrc),
+);
+ok("poll 续帧覆盖揭示/完成动效", /if s\.reveal_animating\(\)/.test(stateSrc));
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

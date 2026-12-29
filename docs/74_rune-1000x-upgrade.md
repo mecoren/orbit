@@ -67,7 +67,14 @@
 
 ## 4. 步骤三（UI 表现力）：弹簧/方向转场与完成反馈
 
-（待回填）
+分支 `rune/1000x-step3-motion`。
+
+- **动效纯函数原语**（`theme.rs`，对齐 GPUI R67/R68）：`MotionDirection`（Forward/Backward + `from_ranks`）、`spring_progress`（ζ=0.72、ω=8 阻尼弹簧阶跃，过冲约 3.7% 有界，端点精确 0/1）、`spring_slide_offset` / `slide_only_offset`、`pop_scale`（1→约 1.13→1）、`flash_opacity`、`reveal_progress` / `reveal_running`；时长常量 `REVEAL_SECS=0.28` / `CALENDAR_REVEAL_SECS=0.18` / `COMPLETION_FLASH_SECS=0.22`。
+- **视图切换方向感知揭示**：`State::set_view_mode` 统一入口按 `ViewMode::ALL` 序号计算方向并记录 `view_switch_dir/at`；`todo_page` 内容区按 `view_reveal_offset()` 施加 280ms 弹簧横移（`transform_matrix` 12px 方向滑入）；分段按钮、命令面板 `view_*`/`view_cycle`、`Ctrl+Tab` 循环全部改走该入口；`poll` 在揭示/完成窗口内续帧（结束后零开销）。
+- **日历方向翻页**：新增 `State::calendar_nav(dir)`（月/周/年/议程偏移 + 方向记录），前后翻页按钮与 `calendar_wheel_step` 统一走该入口；`calendar-card` 按 `calendar_reveal_offset()` 180ms 弹簧横移；「今天」回跳清方向即时落位。
+- **完成反馈**：`toggle_complete` 标记完成时记录 `recent_completion=(id, anim_t)`；列表行 220ms 浅底淡出（`completion_flash` → `flash_opacity` 叠加 accent 14%）+ 勾选框 `completion_pop_scale` 围绕中心弹跳（`transform_matrix` 中心校正）；取消完成清空；减弱动效下提示/缩放/揭示全部归零（`reduced_motion` 闸门贯穿 State 与 `poll`）。
+- **测试与审计**：新增 `theme::motion_fn_tests::spring_direction_and_completion_primitives` 与 `state::state_cache_tests::motion_reveal_and_completion_feedback_primitives`；`rune-style-audit` 新增 8 项动效原语/接线守卫（弹簧参数、方向枚举、纯函数、入口统一、视图/日历揭示、完成反馈、poll 续帧），**129/129 → 137/137**。
+- **验证**：`cargo test --lib` **292 passed / 0 failed**；clippy `-D warnings` / rustfmt 0；`RUNE_STYLE_AUDIT_OK（137/137）`。
 
 ## 5. 步骤四（功能覆盖）：对齐 GPUI 最新能力面
 
