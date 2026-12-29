@@ -113,6 +113,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.shortcut_help_open {
         modal_layers.push(shortcut_help_modal(&p));
     }
+    if s.view_options_open {
+        modal_layers.push(view_options_modal(s, &p));
+    }
     // 右键弹层先压栈：其中的「选择提醒时间」再把日期弹层压到其上（否则被盖住）。
     if s.quick_reminder.is_some() {
         modal_layers.push(views::dialogs::quick_reminder_modal(s, &p, dark));
@@ -3732,6 +3735,141 @@ fn boot_failed_page(p: &Palette, error: &str) -> El {
                     .wrap(),
             ),
     )
+}
+
+/// 视图选项浮层：布局 5 档 + 界面密度 3 档 + 隐藏已完成 / 显示详情；
+/// 键盘 Up/Down 循环、Home/End、Enter 应用、Esc 关闭（on_key 与鼠标同一状态路径）。
+fn view_options_modal(s: &State, p: &Palette) -> El {
+    let selected = s
+        .view_options_selected
+        .min(crate::state::VIEW_OPTIONS_FOCUS_COUNT - 1);
+    let mut list = col().key("view-options-list").w_full().gap(2.0);
+    let mut index = 0usize;
+    list = list.child(view_options_section(p, "布局"));
+    for mode in ViewMode::ALL {
+        let slot = index;
+        index += 1;
+        list = list.child(view_option_row(
+            p,
+            format!("view-opt-{slot}"),
+            mode.label(),
+            s.view_mode == mode,
+            selected == slot,
+            move |s: &mut State| s.activate_view_option(slot),
+        ));
+    }
+    list = list.child(view_options_section(p, "界面密度"));
+    for density in theme::Density::ALL {
+        let slot = index;
+        index += 1;
+        list = list.child(view_option_row(
+            p,
+            format!("view-opt-{slot}"),
+            density.label(),
+            s.density == density,
+            selected == slot,
+            move |s: &mut State| s.activate_view_option(slot),
+        ));
+    }
+    list = list.child(view_options_section(p, "显示"));
+    let hide_slot = index;
+    index += 1;
+    let hide_label = if s.hide_completed {
+        "隐藏已完成 · 开"
+    } else {
+        "隐藏已完成 · 关"
+    };
+    list = list.child(view_option_row(
+        p,
+        format!("view-opt-{hide_slot}"),
+        hide_label,
+        s.hide_completed,
+        selected == hide_slot,
+        move |s: &mut State| s.activate_view_option(hide_slot),
+    ));
+    let detail_slot = index;
+    let detail_label = if s.detail_open {
+        "显示详情面板 · 开"
+    } else {
+        "显示详情面板 · 关"
+    };
+    list = list.child(view_option_row(
+        p,
+        format!("view-opt-{detail_slot}"),
+        detail_label,
+        s.detail_open,
+        selected == detail_slot,
+        move |s: &mut State| s.activate_view_option(detail_slot),
+    ));
+    views::dialogs::modal_root(
+        p,
+        "view-options",
+        State::close_view_options,
+        col()
+            .w(360.0)
+            .padding(SPACE_XXL)
+            .gap(SPACE_MD)
+            .child(
+                text("视图选项")
+                    .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                    .color(p.ink),
+            )
+            .child(
+                text("↑↓ 选择 · Enter 应用 · Esc 关闭")
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.muted),
+            )
+            .child(list),
+    )
+}
+
+fn view_options_section(p: &Palette, label: &str) -> El {
+    row().w_full().px(SPACE_MD).pt(SPACE_MD).pb(SPACE_XS).child(
+        text(label.to_string())
+            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+            .color(p.muted),
+    )
+}
+
+fn view_option_row(
+    p: &Palette,
+    key: String,
+    label: &str,
+    active: bool,
+    focused: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let mut option = row()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .w_full()
+        .h(36.0)
+        .px(SPACE_MD)
+        .gap(SPACE_SM)
+        .center_y()
+        .radius(RADIUS)
+        .hover(p.hover)
+        .press(p.press)
+        .on_press(on_press)
+        .child(
+            text(label.to_string())
+                .font(theme::style(if active {
+                    theme::TEXT_UI_MEDIUM
+                } else {
+                    theme::TEXT_UI
+                }))
+                .color(if active || focused { p.accent } else { p.ink })
+                .grow(1.0),
+        );
+    if active {
+        option = option.child(icon(&icons::CHECK, ICON_SM).color(p.accent));
+    }
+    if focused {
+        option = option.fill(p.accent_soft()).border(1.0, p.accent);
+    }
+    option
 }
 
 /// `?` 快捷键手册：按 `SHORTCUT_GROUPS` 分组只读列表，Esc / ? 关闭。
