@@ -210,35 +210,6 @@ impl RepeatEditor {
             .into_any_element()
     }
 
-    fn weekday_chips(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let single = self.draft.mode == 3 && self.draft.month_mode == 1;
-        let mut row = div().flex().items_center().gap(px(4.));
-        for (bit, label) in [
-            (1, "一"),
-            (2, "二"),
-            (4, "三"),
-            (8, "四"),
-            (16, "五"),
-            (32, "六"),
-            (64, "日"),
-        ] {
-            let active = self.draft.weekdays & bit != 0;
-            row = row.child(
-                chip(p, ("repeat-weekday", bit as usize), label, active).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _window, cx| {
-                        if single {
-                            this.draft.weekdays = bit;
-                        } else {
-                            this.draft.weekdays ^= bit;
-                        }
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        row.into_any_element()
-    }
-
     fn end_chip(
         &self,
         p: &Palette,
@@ -264,6 +235,33 @@ impl RepeatEditor {
     }
 }
 
+/// 规则行左侧标签列宽：固定列宽让「每 / 按 / 序数 / 星期几 / 结束」各行控件左缘对齐。
+const ROW_LABEL_W: f32 = 42.;
+
+/// 规则表单行：左侧固定标签列 + 右侧自适应控件区。
+///
+/// 标签列定宽并压到 24 高首行中线，控件区 `flex_1 + min_w_0` 占满剩余宽度，
+/// 让各行控件左缘对齐且不随标签字数左右漂移。
+fn rule_row(p: &Palette, label: &'static str, control: Div) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(SPACE_SM))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .w(px(ROW_LABEL_W))
+                .h(px(CONTROL_XS))
+                .text_size(crate::theme::font(FONT_TINY))
+                .text_color(p.muted)
+                .child(label),
+        )
+        .child(control.flex_1().min_w_0())
+}
+
 impl Render for RepeatEditor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
@@ -271,8 +269,8 @@ impl Render for RepeatEditor {
             .id("repeat-editor")
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(12.))
+            .gap(px(SPACE_MD))
+            .p(px(SPACE_LG))
             .rounded(px(crate::theme::radius_card()))
             .border_1()
             .border_color(p.stroke)
@@ -281,9 +279,10 @@ impl Render for RepeatEditor {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(SPACE_MD))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(crate::theme::font(FONT_XS))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
@@ -292,6 +291,8 @@ impl Render for RepeatEditor {
                     .child(div().flex_1())
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(crate::theme::font(FONT_TINY))
                             .text_color(p.muted)
                             .child(self.draft.label()),
@@ -300,8 +301,9 @@ impl Render for RepeatEditor {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(SPACE_XS))
                     .child(self.mode_chip(&p, "不重复", 0, cx))
                     .child(self.mode_chip(&p, "天", 1, cx))
                     .child(self.mode_chip(&p, "周", 2, cx))
@@ -316,180 +318,192 @@ impl Render for RepeatEditor {
                 3 => "个月",
                 _ => "年",
             };
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.muted)
-                            .child("每"),
+            // 数字步进：重复间隔除键入外可 ±（等价 NumberInput 的步进钮）。
+            let interval = div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .child(
+                    crate::ui::widgets::icon_button(
+                        &p,
+                        "repeat-interval-minus",
+                        crate::ui::widgets::icons::MINUS,
+                        22.,
+                        false,
                     )
-                    // 数字步进：重复间隔除键入外可 ±（等价 NumberInput 的步进钮）。
-                    .child(
-                        crate::ui::widgets::icon_button(
-                            &p,
-                            "repeat-interval-minus",
-                            crate::ui::widgets::icons::MINUS,
-                            22.,
-                            false,
-                        )
-                        .aria_label("减少重复间隔")
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| {
-                                let current = this
-                                    .interval
-                                    .read(cx)
-                                    .value()
-                                    .trim()
-                                    .parse::<i64>()
-                                    .unwrap_or(1);
-                                let next = (current - 1).max(1);
-                                this.interval.update(cx, |state, cx| {
-                                    state.set_value(next.to_string(), window, cx)
-                                });
-                            },
-                        )),
+                    .aria_label("减少重复间隔")
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            let current = this
+                                .interval
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .parse::<i64>()
+                                .unwrap_or(1);
+                            let next = (current - 1).max(1);
+                            this.interval.update(cx, |state, cx| {
+                                state.set_value(next.to_string(), window, cx)
+                            });
+                        },
+                    )),
+                )
+                .child(div().w(px(56.)).child(field::input(&self.interval)))
+                .child(
+                    crate::ui::widgets::icon_button(
+                        &p,
+                        "repeat-interval-plus",
+                        crate::ui::widgets::icons::PLUS,
+                        22.,
+                        false,
                     )
-                    .child(div().w(px(56.)).child(field::input(&self.interval)))
-                    .child(
-                        crate::ui::widgets::icon_button(
-                            &p,
-                            "repeat-interval-plus",
-                            crate::ui::widgets::icons::PLUS,
-                            22.,
-                            false,
-                        )
-                        .aria_label("增加重复间隔")
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| {
-                                let current = this
-                                    .interval
-                                    .read(cx)
-                                    .value()
-                                    .trim()
-                                    .parse::<i64>()
-                                    .unwrap_or(1);
-                                let next = current.saturating_add(1).min(999);
-                                this.interval.update(cx, |state, cx| {
-                                    state.set_value(next.to_string(), window, cx)
-                                });
-                            },
-                        )),
+                    .aria_label("增加重复间隔")
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            let current = this
+                                .interval
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .parse::<i64>()
+                                .unwrap_or(1);
+                            let next = current.saturating_add(1).min(999);
+                            this.interval.update(cx, |state, cx| {
+                                state.set_value(next.to_string(), window, cx)
+                            });
+                        },
+                    )),
+                )
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(unit),
+                );
+            card = card.child(rule_row(&p, "每", interval));
+        }
+
+        // 月档先选「按日号 / 第 N 个星期」，再按需展开序数网格与星期单选；
+        // 顺序对齐阅读路径（每 N 个月 → 按 → 序数 → 星期）。
+        if self.draft.mode == 3 {
+            let month_mode = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .child(
+                    chip(
+                        &p,
+                        ("repeat-month-mode", 0),
+                        "日号",
+                        self.draft.month_mode == 0,
                     )
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.muted)
-                            .child(unit),
-                    ),
-            );
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.draft.month_mode = 0;
+                            this.draft.nth_week = 0;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    chip(
+                        &p,
+                        ("repeat-month-mode", 1),
+                        "第 N 个星期",
+                        self.draft.month_mode == 1,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            this.draft.month_mode = 1;
+                            if this.draft.weekdays.count_ones() != 1 {
+                                this.draft.weekdays = 1;
+                            }
+                            if this.draft.nth_week == 0 {
+                                this.draft.nth_week = 1;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                );
+            card = card.child(rule_row(&p, "按", month_mode));
+            if self.draft.month_mode == 1 {
+                // 6 档按 3 列 × 2 行等宽铺开：详情栏 348 宽下「最后一个」
+                // 不再被右侧裁切，标签完整可读且点击区整齐。
+                let mut nth = div().flex().flex_col().gap(px(SPACE_XS));
+                for chunk in [1..=3, 4..=6] {
+                    let mut row = div().flex().items_center().gap(px(SPACE_XS));
+                    for value in chunk {
+                        let label = logic::nth_week_label(value).unwrap_or("—");
+                        row = row.child(
+                            chip(
+                                &p,
+                                ("repeat-nth", value as usize),
+                                label,
+                                self.draft.nth_week == value,
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(SPACE_XS))
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.draft.nth_week = value;
+                                    cx.notify();
+                                },
+                            )),
+                        );
+                    }
+                    nth = nth.child(row);
+                }
+                card = card.child(rule_row(&p, "序数", nth));
+            }
         }
 
         if self.draft.mode == 2 || (self.draft.mode == 3 && self.draft.month_mode == 1) {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.muted)
-                            .child(if self.draft.mode == 2 {
-                                "星期几"
+            let single = self.draft.mode == 3;
+            let mut weekdays = div().flex().items_center().gap(px(SPACE_XS));
+            for (bit, label) in [
+                (1, "一"),
+                (2, "二"),
+                (4, "三"),
+                (8, "四"),
+                (16, "五"),
+                (32, "六"),
+                (64, "日"),
+            ] {
+                let active = self.draft.weekdays & bit != 0;
+                weekdays = weekdays.child(
+                    chip(&p, ("repeat-weekday", bit as usize), label, active)
+                        .flex_1()
+                        .min_w_0()
+                        .px(px(0.))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if single {
+                                this.draft.weekdays = bit;
                             } else {
-                                "星期"
-                            }),
-                    )
-                    .child(self.weekday_chips(&p, cx)),
-            );
-        }
-
-        if self.draft.mode == 3 {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.muted)
-                            .child("按"),
-                    )
-                    .child(
-                        chip(
-                            &p,
-                            ("repeat-month-mode", 0),
-                            "日号",
-                            self.draft.month_mode == 0,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _window, cx| {
-                                this.draft.month_mode = 0;
-                                this.draft.nth_week = 0;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        chip(
-                            &p,
-                            ("repeat-month-mode", 1),
-                            "第 N 个星期",
-                            self.draft.month_mode == 1,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _window, cx| {
-                                this.draft.month_mode = 1;
-                                if this.draft.weekdays.count_ones() != 1 {
-                                    this.draft.weekdays = 1;
-                                }
-                                if this.draft.nth_week == 0 {
-                                    this.draft.nth_week = 1;
-                                }
-                                cx.notify();
-                            },
-                        )),
-                    ),
-            );
-            if self.draft.month_mode == 1 {
-                let mut nth = div().flex().items_center().gap(px(4.));
-                for value in 1..=6 {
-                    let label = logic::nth_week_label(value).unwrap_or("—");
-                    nth = nth.child(
-                        chip(
-                            &p,
-                            ("repeat-nth", value as usize),
-                            label,
-                            self.draft.nth_week == value,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _window, cx| {
-                                this.draft.nth_week = value;
-                                cx.notify();
-                            },
-                        )),
-                    );
-                }
-                card = card.child(nth);
+                                this.draft.weekdays ^= bit;
+                            }
+                            cx.notify();
+                        })),
+                );
             }
+            card = card.child(rule_row(
+                &p,
+                if self.draft.mode == 2 {
+                    "星期几"
+                } else {
+                    "星期"
+                },
+                weekdays,
+            ));
         }
 
         if self.draft.mode != 0 {
             let mut end = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(crate::theme::font(FONT_TINY))
-                        .text_color(p.muted)
-                        .child("结束"),
-                )
+                .gap(px(SPACE_XS))
                 .child(self.end_chip(&p, "永不", 0, cx))
                 .child(self.end_chip(&p, "次数", 2, cx))
                 .child(self.end_chip(&p, "日期", 1, cx));
@@ -514,9 +528,10 @@ impl Render for RepeatEditor {
                         .aria_label("选择结束日期")
                         .tab_index(0)
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
                         .gap(px(SPACE_XS))
-                        .h(px(28.))
+                        .h(px(CONTROL_XS))
                         .px(px(SPACE_SM))
                         .rounded(px(crate::theme::radius_control()))
                         .border_1()
@@ -525,6 +540,7 @@ impl Render for RepeatEditor {
                         .bg(p.control)
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if has_value { p.ink } else { p.muted })
+                        .whitespace_nowrap()
                         .cursor_pointer()
                         .hover(move |style| style.bg(p.hover))
                         .child(crate::ui::widgets::icon("icons/calendar.svg", 13., p.muted))
@@ -536,82 +552,72 @@ impl Render for RepeatEditor {
                         })),
                 );
             }
-            card = card.child(end);
-            card = card.child(
-                div().flex().items_center().gap(px(6.)).child(
-                    crate::ui::tooltip::trigger(
-                        "tip-repeat-from-done",
-                        "默认按原定日期推进（节奏恒定）；勾选后按实际完成日推进（迟到完成，下次顺延一个完整周期）",
-                        chip(
-                            &p,
-                            ("repeat-from-done", 0),
-                            "按完成日推进",
-                            self.draft.from_done != 0,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _window, cx| {
-                                this.draft.from_done =
-                                    if this.draft.from_done != 0 { 0 } else { 1 };
-                                cx.notify();
-                            },
-                        ))
-                        .into_any_element(),
-                        cx,
-                    ),
-                ),
-            );
+            card = card.child(rule_row(&p, "结束", end));
+            // 无行标签的开关项保持与上方控件同列缩进。
+            card = card.child(rule_row(
+                &p,
+                "",
+                div().flex().items_center().child(crate::ui::tooltip::trigger(
+                    "tip-repeat-from-done",
+                    "默认按原定日期推进（节奏恒定）；勾选后按实际完成日推进（迟到完成，下次顺延一个完整周期）",
+                    chip(
+                        &p,
+                        ("repeat-from-done", 0),
+                        "按完成日推进",
+                        self.draft.from_done != 0,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.draft.from_done = if this.draft.from_done != 0 { 0 } else { 1 };
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                    cx,
+                )),
+            ));
         }
 
         if let Some(error) = &self.error {
-            card = card.child(
-                div()
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.danger)
-                    .child(error.clone()),
-            );
+            card = card.child(rule_row(
+                &p,
+                "",
+                div().flex().items_center().child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.danger)
+                        .child(error.clone()),
+                ),
+            ));
         }
 
+        // 底部动作统一走共享小按钮：文字水平/垂直居中、高 26 与悬停/按压/焦点环同全站口径。
         card.child(
             div()
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(px(6.))
+                .gap(px(SPACE_MD))
+                .pt(px(SPACE_XS))
                 .child(
-                    div()
-                        .id("repeat-cancel")
-                        .role(Role::Button)
-                        .aria_label("取消重复规则编辑")
-                        .tab_index(0)
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded(px(crate::theme::radius_control()))
-                        .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.muted)
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(p.hover))
-                        .focus_visible(move |style| style.bg(p.hover))
-                        .child("取消")
-                        .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
-                            cx.emit(RepeatEditorEvent::Cancelled)
-                        })),
+                    crate::ui::widgets::button_small(
+                        &p,
+                        "repeat-cancel",
+                        "取消",
+                        crate::ui::widgets::ButtonKind::Ghost,
+                    )
+                    .aria_label("取消重复规则编辑")
+                    .on_click(cx.listener(
+                        |_this, _: &ClickEvent, _window, cx| cx.emit(RepeatEditorEvent::Cancelled),
+                    )),
                 )
                 .child(
-                    div()
-                        .id("repeat-apply")
-                        .role(Role::Button)
-                        .aria_label("应用重复规则")
-                        .tab_index(0)
-                        .h(px(28.))
-                        .px(px(12.))
-                        .rounded(px(crate::theme::radius_control()))
-                        .bg(p.accent)
-                        .text_color(p.on_accent)
-                        .text_size(crate::theme::font(FONT_XS))
-                        .cursor_pointer()
-                        .focus_visible(move |style| style.bg(p.accent.opacity(0.85)))
-                        .child("应用")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.apply(cx))),
+                    crate::ui::widgets::button_small(
+                        &p,
+                        "repeat-apply",
+                        "应用",
+                        crate::ui::widgets::ButtonKind::Primary,
+                    )
+                    .aria_label("应用重复规则")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.apply(cx))),
                 ),
         )
     }
@@ -635,6 +641,8 @@ fn chip(
         .px(px(8.))
         .flex()
         .items_center()
+        .justify_center()
+        .whitespace_nowrap()
         .rounded(px(6.))
         .border_1()
         .border_color(if active { p.accent } else { p.stroke })
