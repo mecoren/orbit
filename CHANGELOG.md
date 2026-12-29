@@ -25,6 +25,29 @@
 
 ## [Unreleased]
 
+### GPUI R72 三线 1000× 升级：收口（2026-12-30）
+
+- **三线交付**：步骤一运行时性能（项目/未分组反查索引 + 投影热路径去 chrono，`projectFilterSpeedup` 20k **16,320×** / 100k **87,308×**、`projectProjectionSpeedup` 100k **6,284×**、`labelProjectionSpeedup` 100k **8,870×**）→ 步骤二功能覆盖（列表关键词拼音全拼/首字母 + 勾选框 Shift 区间多选）→ 步骤三 UI 表现力（跨视图完成反馈 + 详情/设置切换轻过渡）；每步独立分支提交并 `--no-ff` 合入 `main` 推送（`c3f952a` / `e4682f3` / `e437a38`）。
+- **验证**：`pure_logic` **235 passed**、`workflow` **4 passed**、`ui_behavior` **29 passed**、`fmt -- --check` 0、`clippy --lib -- -D warnings` 0、`gpui-style-audit` **128/128**、`gpui-scorecard --gate` / `--self-test` 绿、`gpui-gate` 14 项、`gpui-parity` 137/24/15、`parity-report` 14/14、`audit-unbounded` 0 违规；详见 `docs/75_gpui-r72-three-line-upgrade-2026-12-30.md`。
+
+### GPUI R72 步骤三：UI 表现力——跨视图完成反馈与详情/设置切换轻过渡（2026-12-30）
+
+- **跨视图完成反馈**：新增 `OrbitApp::completion_flash_seq` 统一判据，看板卡片与四象限行接入 220ms 强调浅底淡出（与列表行同口径），并修正列表行 `completion-flash` 原先取反的 `done` 条件。
+- **切换轻过渡**：`ui/motion.rs` 新增 `SWITCH_MS=160` 与纯函数 `switch_reveal`（0.60→1.0 不透明度 + 4px 上移、越界夹紧）；详情面板换任务按 `task_id` 键、设置换分区按分区键挂同档过渡（减弱动效跳过）。
+- **验证**：`pure_logic` 新增 `switch_reveal_light_transition_primitive`（**235 passed**）；`ui_behavior` **29 passed**；`gpui-style-audit` **128/128**；fmt/clippy 0。
+
+### GPUI R72 步骤二：功能覆盖——列表关键词拼音全拼/首字母 + 勾选框 Shift 区间多选（2026-12-30）
+
+- **拼音检索通道**：`TaskSearchIndex` 为标题追加拼音二元组（全拼 + 首字母，与字符二元组共用 posting 表、键空间天然不重叠）；新增 `logic::{title_pinyin_matches, keyword_matches}` 作为索引校验与全量扫描可见性的单一判定（标题/描述子串 + 纯 ASCII 字母查询的标题拼音）；`searchIndexSpeedup` 保持 **4,826× / 33,547×**，100k 索引常驻 21.86MB / 构建 129.85ms 在阈值内。
+- **勾选框 Shift 区间多选**：列表/表格/看板/四象限勾选框 Shift+点击统一走 `select_range`（新增 `select_range_public`），与快捷键手册口径一致。
+- **验证**：`pure_logic` 新增 `search_index_pinyin_full_and_initials_match_list_scan`（**234 passed**）；`gpui-style-audit` **127/127**；fmt/clippy 0。
+
+### GPUI R72 步骤一：运行时性能——项目/未分组反查索引与投影热路径去 chrono（2026-12-30）
+
+- **项目反查索引**：`Snapshot` 新增 `project_task_index` / `ungrouped_task_index`（装载同批构建，本地插入/`swap_remove` 删除/更换项目按差量维护），项目/未分组视图投影改走候选集（含后代项目作用域合并升序 + `snapshot_rev` 缓存），不再全表逐任务判 `project_id`。
+- **投影热路径去 chrono**：`date_utils::now_ms` 直读 `SystemTime`、`local_today_zero` 250ms 线程本地缓存（当日最后 500ms 失效保跨午夜精确）、`QuickViewBounds` 线程本地缓存；候选投影单次 ~3.3µs → ~0.16µs。
+- **记分板与门禁**：新增 `projectFilterSpeedup`（20k/100k）与 `projectProjectionSpeedup`（100k）≥1000× 硬门禁及源码守卫；`pure_logic` 新增投影对拍（**233 passed**）、`workflow` 扩展项目索引不变量与项目迁移对拍（**4 passed**）。
+
 ### Rune 三线 1000× 升级：步骤四 功能覆盖——视图选项浮层与键盘闭环（2026-12-29）
 
 - **视图选项浮层**：`State::{open_view_options, move_view_options, activate_view_option}`（布局 5 / 密度 3 / 隐藏已完成 / 显示详情共 10 槽位）；`on_key` 键盘闭环 Esc/Enter/↑↓/Home/End；页头「更多」新增「视图选项…」入口、全局快捷键 `Ctrl+Shift+V`、快捷键手册补录。
