@@ -2044,15 +2044,16 @@ impl CreateDrawer {
                                         this.request_close(window, cx);
                                     })),
                             )
-                            .child(
-                                Button::new("create-submit")
+                            .child({
+                                // 提交中改用本仓 HyperOS 转圈（前景色），不再用 gpui-component
+                                // 内置的 Loader 图标旋转；占位尺寸与「创建」保持一致。
+                                let submit = Button::new("create-submit")
                                     .primary()
                                     .h(px(32.))
                                     .px(px(SPACE_XL))
                                     .rounded(px(crate::theme::radius_menu()))
                                     .text_size(crate::theme::font(13.))
-                                    .loading(self.submitting)
-                                    .label(if self.submitting {
+                                    .accessibility_label(if self.submitting {
                                         "创建中…"
                                     } else {
                                         "创建"
@@ -2060,8 +2061,18 @@ impl CreateDrawer {
                                     .disabled(disabled)
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                         this.submit(window, cx);
-                                    })),
-                            ),
+                                    }));
+                                if self.submitting {
+                                    submit
+                                        .child(crate::ui::spinner::spinner_colored(
+                                            p.on_accent,
+                                            14.,
+                                        ))
+                                        .child("创建中…")
+                                } else {
+                                    submit.label("创建")
+                                }
+                            }),
                     ),
             )
             .into_any_element()

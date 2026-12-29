@@ -10,7 +10,7 @@ import {
   HorizontalDivider,
   Icon,
   IconButton,
-  ProgressIndicator,
+  Spinner,
   UiText,
   ScrollArea,
   SmallTitle,
@@ -445,7 +445,7 @@ export function DetailPanel() {
       </View>
       <If when={detail() == null && detailLoading()}>
         <View class="flex-1 items-center justify-center gap-[8px]">
-          <ProgressIndicator variant="infinite" class="w-[120px]" />
+          <Spinner size={22} />
           <UiText textType="body2" tone="muted">
             正在加载任务…
           </UiText>

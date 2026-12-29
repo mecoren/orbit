@@ -283,10 +283,17 @@ pub fn plan_day_modal(s: &State, p: &Palette, dark: bool) -> El {
     let mut body = col().key("plan-day-body").w_full().gap(SPACE_MD);
     if state.loading {
         body = body.child(
-            text("正在生成今日排程…")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint)
-                .py(SPACE_LG),
+            row()
+                .key("plan-day-loading")
+                .gap(SPACE_SM)
+                .center_y()
+                .py(SPACE_LG)
+                .child(widgets::ring_spinner(p, s.spinner_phase(), 14.0))
+                .child(
+                    text("正在生成今日排程…")
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.faint),
+                ),
         );
     }
     if let Some(message) = &state.message {

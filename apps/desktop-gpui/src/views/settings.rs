@@ -38,8 +38,9 @@ use crate::settings::{self, Settings};
 use crate::theme::{self, Palette, PaletteId};
 use crate::ui::settings::{
     LABEL_WIDTH, LOCATED_DURATION_SECS, LocatedScope, SETTINGS_SECTIONS, card_footer, empty_row,
-    group_box, group_header, info_row, label_cell, located_tint, message_line, nav_selection,
-    row_frame, search_settings, section_card, section_subtitle, setting_meta, warning_line,
+    group_box, group_header, info_row, label_cell, loading_empty_row, located_tint, message_line,
+    nav_selection, row_frame, search_settings, section_card, section_subtitle, setting_meta,
+    warning_line,
 };
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
@@ -4602,19 +4603,17 @@ impl SettingsPage {
         );
 
         if self.conflicts.is_empty() {
-            card = card.child(
-                div()
-                    .py(px(SPACE_XXL))
-                    .flex()
-                    .justify_center()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child(if self.conflicts_loaded {
-                        "没有冲突记录"
-                    } else {
-                        "正在加载冲突记录…"
-                    }),
-            );
+            let empty = div()
+                .py(px(SPACE_XXL))
+                .flex()
+                .justify_center()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(p.muted);
+            card = card.child(if self.conflicts_loaded {
+                empty.child("没有冲突记录")
+            } else {
+                empty.child(crate::ui::spinner::spinner_text(p, "正在加载冲突记录…"))
+            });
         } else {
             // P-P2-22：行数据按引用遍历，渲染帧不再克隆整张冲突表。
             for conflict in self.conflicts.iter().filter(|conflict| {
@@ -5366,14 +5365,11 @@ impl SettingsPage {
                 ),
         );
         if self.templates.is_empty() {
-            card = card.child(empty_row(
-                p,
-                if self.templates_loaded {
-                    "还没有任务模板。新建一个，把常用任务骨架存下来。"
-                } else {
-                    "正在读取模板列表…"
-                },
-            ));
+            card = card.child(if self.templates_loaded {
+                empty_row(p, "还没有任务模板。新建一个，把常用任务骨架存下来。")
+            } else {
+                loading_empty_row(p, "正在读取模板列表…")
+            });
         } else {
             for template in &self.templates {
                 let subtitle = template_summary(&template.payload);
@@ -5623,14 +5619,11 @@ impl SettingsPage {
     fn notifications_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut card = widgets::card(p);
         if self.notifications.is_empty() {
-            card = card.child(empty_row(
-                p,
-                if self.notifications_loaded {
-                    "还没有通知记录。提醒到期后会在此留下一条。"
-                } else {
-                    "正在读取通知历史…"
-                },
-            ));
+            card = card.child(if self.notifications_loaded {
+                empty_row(p, "还没有通知记录。提醒到期后会在此留下一条。")
+            } else {
+                loading_empty_row(p, "正在读取通知历史…")
+            });
         } else {
             card = card.child(info_row(
                 p,
@@ -6052,14 +6045,11 @@ impl SettingsPage {
                 card = card.child(section_subtitle(p, "各表活行数")).child(table);
             }
             None => {
-                card = card.child(empty_row(
-                    p,
-                    if self.diagnostics_loaded {
-                        "暂无诊断数据。"
-                    } else {
-                        "正在采集诊断快照…"
-                    },
-                ));
+                card = card.child(if self.diagnostics_loaded {
+                    empty_row(p, "暂无诊断数据。")
+                } else {
+                    loading_empty_row(p, "正在采集诊断快照…")
+                });
             }
         }
         card = card.child(section_subtitle(p, "诊断日志")).child(
@@ -7288,11 +7278,15 @@ impl SettingsPage {
                                     .text_size(crate::theme::font(FONT_XS))
                                     .text_color(p.muted)
                                     .child(match cloud_count {
-                                        Some(count) => format!(
+                                        Some(count) => SharedString::from(format!(
                                             "发现 {count} 个未引用对象（已选 {cloud_selected}）"
-                                        ),
-                                        None if self.cloud_unused_busy => "扫描中…".to_string(),
-                                        None => "尚未扫描".to_string(),
+                                        ))
+                                        .into_any_element(),
+                                        None if self.cloud_unused_busy => {
+                                            crate::ui::spinner::spinner_text(p, "扫描中…")
+                                                .into_any_element()
+                                        }
+                                        None => SharedString::from("尚未扫描").into_any_element(),
                                     }),
                             )
                             .when(cloud_pending > 0, |row| {
@@ -8089,7 +8083,7 @@ impl SettingsPage {
                         "指纹 = 桶内数据（按 uuid 排序、排除时间戳与自增 id）的 sha256 前 8 位；两台设备同一桶指纹相同即该桶内容一致。",
                     ));
             } else {
-                card = card.child(empty_row(p, "正在读取同步账本…"));
+                card = card.child(loading_empty_row(p, "正在读取同步账本…"));
             }
         }
         card = card
@@ -9276,9 +9270,9 @@ impl SettingsPage {
                             .text_size(crate::theme::font(FONT_SM))
                             .text_color(p.muted)
                             .child(if self.cloud_backups_loaded {
-                                "云端暂无备份"
+                                div().child("云端暂无备份")
                             } else {
-                                "加载中…"
+                                crate::ui::spinner::spinner_text(p, "加载中…")
                             }),
                     ),
                 );
@@ -9778,10 +9772,9 @@ impl SettingsPage {
             );
 
         // ── 检查更新 ──
-        let status = if self.update_downloading {
-            Some(("正在下载更新…", p.accent))
-        } else if self.update_checking {
-            Some(("正在检查…", p.muted))
+        // 在途（检查/下载）走转圈 + 文案；终态才用静态着色文案。
+        let status = if self.update_downloading || self.update_checking {
+            None
         } else {
             match &self.update_check {
                 None => None,
@@ -9806,6 +9799,19 @@ impl SettingsPage {
                 .min_w_0(),
         );
 
+        if self.update_downloading {
+            row = row.child(
+                crate::ui::spinner::spinner_text(p, "正在下载更新…")
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.accent),
+            );
+        } else if self.update_checking {
+            row = row.child(
+                crate::ui::spinner::spinner_text(p, "正在检查…")
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted),
+            );
+        }
         if let Some((text, color)) = status
             && !text.is_empty()
         {
@@ -10190,7 +10196,7 @@ impl SettingsPage {
                     .py(px(SPACE_LG))
                     .text_size(crate::theme::font(FONT_SM))
                     .text_color(p.muted)
-                    .child("正在解析…"),
+                    .child(crate::ui::spinner::spinner_text(p, "正在解析…")),
             );
         } else if let Some(preview) = preview {
             card = card.child(

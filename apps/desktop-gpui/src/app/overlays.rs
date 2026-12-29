@@ -64,6 +64,7 @@ impl OrbitApp {
                             .text_color(p.ink)
                             .child("正在打开本地数据库…"),
                     )
+                    .child(crate::ui::spinner::spinner(&p, 18.))
                     .into_any_element(),
                 div()
                     .text_size(crate::theme::font(FONT_TINY))

@@ -718,3 +718,15 @@ pub fn empty_row(p: &Palette, text: &str) -> Div {
         .text_color(p.muted)
         .child(text.to_string())
 }
+
+/// 空态加载行：与 `empty_row` 同高同字阶，载入态用 HyperOS 环 + 点替代纯文案。
+pub fn loading_empty_row(p: &Palette, text: &str) -> Div {
+    div()
+        .px(px(SPACE_XL))
+        .py(px(SPACE_XL * 2.))
+        .flex()
+        .justify_center()
+        .text_size(crate::theme::font(FONT_XS))
+        .text_color(p.muted)
+        .child(crate::ui::spinner::spinner_text(p, text.to_string()))
+}

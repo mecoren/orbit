@@ -8,10 +8,12 @@ import {
   linkedSignal,
   Path2D,
   Overlay,
+  reduceMotion,
   Scroll,
   setColorScheme,
   setFontScale,
   setTheme,
+  signal,
   Text,
   token,
   untracked,
@@ -530,23 +532,91 @@ export function ScrollArea(props: {
   );
 }
 
-/** 进度条：linear 取 0..1 比值；infinite 为不定长脉冲段。 */
+// ── 加载指示器：HyperOS / Miuix InfiniteProgressIndicator 口径 ──────────────
+// 几何与 GPUI / 移动端同源：描边 = 边长 × 8%，环半径 = (边长 − 描边) / 2，
+// 点半径 = 边长 × 10%，点心轨道半径 = 环半径 − 2 × 点半径；点自 3 点方向起
+// 顺时针匀速绕行，800ms 一圈。用 signal + rAF 推进相位，Canvas 在 draw 里读
+// 相位即逐帧重绘；减少动效时只画首帧、不排帧。
+const SPINNER_STROKE_RATIO = 0.08;
+const SPINNER_DOT_RATIO = 0.1;
+const SPINNER_PERIOD_MS = 800;
+const SPINNER_DEFAULT_SIZE = 14;
+
+/** 加载指示器：静止细环 + 环内绕行实心点（不定态加载一律用它，确定进度仍用 ProgressIndicator linear）。 */
+export function Spinner(props: {
+  size?: number;
+  color?: string;
+  class?: string;
+  accessibilityLabel?: string;
+}) {
+  const phase = signal(0);
+  effect(() => {
+    if (reduceMotion()) {
+      phase.set(0);
+      return;
+    }
+    let raf: number | undefined;
+    let alive = true;
+    const tick = (now: number) => {
+      if (!alive) return;
+      phase.set((now % SPINNER_PERIOD_MS) / SPINNER_PERIOD_MS);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      alive = false;
+      if (raf != null) cancelAnimationFrame(raf);
+    };
+  });
+  return (
+    <Canvas
+      class={cn("shrink-0", props.class)}
+      style={{
+        width: props.size ?? SPINNER_DEFAULT_SIZE,
+        height: props.size ?? SPINNER_DEFAULT_SIZE,
+        pointerEvents: "none",
+      }}
+      role="progressbar"
+      accessibilityLabel={props.accessibilityLabel ?? "加载中"}
+      draw={(cx) => {
+        const side = props.size ?? SPINNER_DEFAULT_SIZE;
+        const t = phase();
+        const color = props.color ?? token("primary");
+        const stroke = side * SPINNER_STROKE_RATIO;
+        const ring = Math.max(0, (side - stroke) / 2);
+        const dot = side * SPINNER_DOT_RATIO;
+        const orbit = Math.max(0, ring - 2 * dot);
+        const center = side / 2;
+        cx.strokeStyle = color;
+        cx.lineWidth = stroke;
+        cx.lineCap = "round";
+        cx.beginPath();
+        cx.arc(center, center, ring, 0, Math.PI * 2);
+        cx.stroke();
+        const angle = t * Math.PI * 2;
+        cx.fillStyle = color;
+        cx.beginPath();
+        cx.arc(
+          center + orbit * Math.cos(angle),
+          center + orbit * Math.sin(angle),
+          dot,
+          0,
+          Math.PI * 2,
+        );
+        cx.fill();
+      }}
+    />
+  );
+}
+
+/** 进度条：linear 取 0..1 比值；infinite / circular 统一走 HyperOS 环 + 点。 */
 export function ProgressIndicator(props: {
   variant?: "linear" | "infinite" | "circular";
   value?: number;
   class?: string;
 }) {
-  if (props.variant === "infinite") {
-    return (
-      <View class={cn("w-full", props.class)}>
-        <Progress
-          indeterminate
-          accessibilityLabel="正在载入"
-          trackClass="h-[3px] w-full overflow-hidden rounded-full bg-muted"
-          indicatorClass="h-full w-[35%] rounded-full bg-primary"
-        />
-      </View>
-    );
+  if (props.variant === "infinite" || props.variant === "circular") {
+    return <Spinner size={16} class={props.class} accessibilityLabel="正在载入" />;
   }
   return (
     <View class={cn("w-full", props.class)}>

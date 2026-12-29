@@ -967,39 +967,39 @@ pub fn segment_pill_rect(widths: &[f32], selected: usize) -> (f32, f32) {
     (SEGMENT_PAD + prefix - 1.0, width)
 }
 
-/// 环形加载指示（Argus 口径）：36 点低透明轨道 + 90° 亮弧（12 点渐变），
-/// 整环按时间旋转（R8-7：替代旧的全环衰减点）。
+/// HyperOS 口径加载指示：静止细环 + 环内绕行实心点（与 GPUI / 移动端同源）。
 ///
-/// 调用方传单调秒（`State::anim_t`）；宿主在加载期应 `tx.request_poll()` 驱动。
+/// 几何：描边 = 边长 × 8%，环半径 = (边长 − 描边) / 2，点半径 = 边长 × 10%，
+/// 点心轨道半径 = 环半径 − 2 × 点半径；点自 3 点方向起顺时针匀速绕行，
+/// 800ms 一圈（`t * 1.25` 取小数即相位）。环只作轨道，不画进度弧。
+/// 调用方传单调秒（`State::spinner_phase()`）；加载期由宿主 `request_poll()` 驱动，
+/// 减少动效时相位由宿主冻结。
 pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
-    let mut ring = el().size(size, size);
-    let radius = size / 2.0 - 1.25;
+    let stroke = size * 0.08;
+    let radius = ((size - stroke) / 2.0).max(0.0);
+    let dot_radius = size * 0.10;
+    let orbit = (radius - 2.0 * dot_radius).max(0.0);
     let center = size / 2.0;
-    let track_dots = 36usize;
-    for index in 0..track_dots {
-        let angle = index as f64 / track_dots as f64 * std::f64::consts::TAU;
-        let x = center + (angle.cos() as f32) * radius - 1.0;
-        let y = center + (angle.sin() as f32) * radius - 1.0;
-        ring = ring.child(el().absolute(x, y).size(2.0, 2.0).radius(1.0).fill(Color {
-            a: 0.22,
-            ..p.accent
-        }));
-    }
-    // 90° 弧 = 圆周的 1/4：12 个更密的点，头亮尾淡；800ms/圈（Argus 0.8s）。
     let phase = (t * 1.25).rem_euclid(1.0);
-    let arc_dots = 12usize;
-    for index in 0..arc_dots {
-        let arc = index as f64 / (arc_dots as f64 * 4.0);
-        let angle = (phase + arc) * std::f64::consts::TAU;
-        let x = center + (angle.cos() as f32) * radius - 1.25;
-        let y = center + (angle.sin() as f32) * radius - 1.25;
-        let alpha = 0.18 + 0.82 * (index as f32 / (arc_dots as f32 - 1.0));
-        ring = ring.child(el().absolute(x, y).size(2.5, 2.5).radius(1.25).fill(Color {
-            a: alpha,
-            ..p.accent
-        }));
-    }
-    ring
+    let angle = phase * std::f64::consts::TAU;
+    let dot_x = center + orbit * angle.cos() as f32 - dot_radius;
+    let dot_y = center + orbit * angle.sin() as f32 - dot_radius;
+    el()
+        .size(size, size)
+        // 细环：外框即占位；border 画在框内，视觉环中心线半径 = (size − stroke) / 2。
+        .child(
+            el().absolute(0.0, 0.0)
+                .size(size, size)
+                // 圆角取半边（全圆），border 画在框内：环中心线半径 = (size − stroke) / 2。
+                .radius(size / 2.0)
+                .border(stroke, p.accent),
+        )
+        .child(
+            el().absolute(dot_x, dot_y)
+                .size(dot_radius * 2.0, dot_radius * 2.0)
+                .radius(dot_radius)
+                .fill(p.accent),
+        )
 }
 
 /// 空态：图标 22 置于 48 圆形柔和底 + 标题 15 SEMIBOLD + 说明 12 muted，垂直居中。

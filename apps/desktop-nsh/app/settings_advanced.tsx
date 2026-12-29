@@ -26,6 +26,7 @@ import {
   Checkbox,
   Dialog,
   ProgressIndicator,
+  Spinner,
   ScrollArea,
   UiText,
   SettingsTitle,
@@ -1120,7 +1121,7 @@ export function CalendarSection() {
               </If>
             </View>
             <If when={progressPct() == null}>
-              <ProgressIndicator variant="infinite" />
+              <Spinner size={14} />
             </If>
             <If when={progressPct() != null}>
               <ProgressIndicator variant="linear" value={(progressPct() ?? 0) / 100} />
