@@ -122,7 +122,7 @@ impl OrbitApp {
                 .text_color(color)
                 .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(move |_, window, cx: &mut App| {
-                    let anchor = crate::ui::menu::trigger_anchor(&trigger_bounds, window);
+                    let anchor = crate::ui::menu::trigger_anchor_end(&trigger_bounds, window);
                     sync.update(cx, |this, cx| this.open_sync_menu(anchor, window, cx));
                 });
             // 失败红点在按钮右上角（套一层相对容器，不动按钮内部布局）。
@@ -628,7 +628,7 @@ impl OrbitApp {
                         );
                     }
                     this.open_menu_at(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                         menu.into_vec(),
                         window,
                         cx,
@@ -790,7 +790,7 @@ impl OrbitApp {
         let trigger_bounds = crate::ui::menu::trigger_bounds();
         let slot = trigger_bounds.clone();
         // Argus `tool_face`：32 方形、1px stroke、控件面 + 底缘强边；菜单贴
-        // 触发钮右下展开（`Side::Below`），不是无面 ghost。
+        // 触发钮下沿并右对齐（对齐工具栏 align=end），不是无面 ghost。
         let button = widgets::toolbar_icon_button(&p, "page-more", icons::MORE)
             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -809,7 +809,7 @@ impl OrbitApp {
                 );
                 host.update(cx, |host, cx| {
                     host.open_with_rebuild(
-                        crate::ui::menu::trigger_anchor_below_right(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                         items,
                         rebuild,
                         window,

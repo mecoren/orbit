@@ -529,7 +529,12 @@ impl OrbitApp {
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                this.open_task_menu(id, event.position, window, cx);
+                                this.open_task_menu(
+                                    id,
+                                    MenuAnchor::Point(event.position),
+                                    window,
+                                    cx,
+                                );
                                 cx.stop_propagation();
                             }),
                         )
@@ -975,6 +980,8 @@ impl OrbitApp {
     /// 看板分组下拉：原先挂在卡片头 `extra`，卡头并入页工具行后由 `page_bar` 在
     /// 看板视图下渲染（紧邻视图切换之前）。
     pub(super) fn kanban_group_button(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let trigger_bounds = crate::ui::menu::trigger_bounds();
+        let slot = trigger_bounds.clone();
         widgets::button_with_icon(
             p,
             "kanban-group",
@@ -982,9 +989,10 @@ impl OrbitApp {
             icons::KANBAN,
             ButtonKind::Ghost,
         )
+        .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+            cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                 let current = this.prefs.kanban_group;
                 let app = cx.entity().downgrade();
                 let items: Vec<OrbitMenuItem> = kanban_group::GroupBy::ALL
@@ -1002,7 +1010,12 @@ impl OrbitApp {
                             })
                     })
                     .collect();
-                this.open_menu_at(MenuAnchor::Point(event.position), items, window, cx);
+                this.open_menu_at(
+                    crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
+                    items,
+                    window,
+                    cx,
+                );
                 cx.stop_propagation();
             }),
         )

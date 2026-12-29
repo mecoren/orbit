@@ -1370,7 +1370,7 @@ impl TableView {
                 MouseButton::Right,
                 move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                     let _ = app_menu.update(cx, |app, cx| {
-                        app.open_task_menu(task_id, event.position, window, cx)
+                        app.open_task_menu(task_id, MenuAnchor::Point(event.position), window, cx)
                     });
                     cx.stop_propagation();
                 },
@@ -1757,7 +1757,8 @@ impl TableView {
                             .flex_shrink_0()
                             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                             .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                let anchor = orbit_menu::trigger_anchor(&trigger_bounds, window);
+                                let anchor =
+                                    orbit_menu::trigger_anchor_end(&trigger_bounds, window);
                                 let _ = table_entity.update(cx, |this, cx| {
                                     this.open_column_menu(anchor, window, cx)
                                 });

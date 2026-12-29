@@ -6044,3 +6044,119 @@ fn window_control_chrome_is_not_cached() {
         );
     }
 }
+
+/// 菜单定位辅助：触发区 (x, y, w, h) + 对齐方式 + 菜单尺寸 + 视口 → 落位 (x, y)。
+fn menu_origin_for(
+    bounds: (f32, f32, f32, f32),
+    align: orbit_gpui::ui::menu::MenuAlign,
+    menu: (f32, f32),
+    viewport: (f32, f32),
+) -> (f32, f32) {
+    use gpui::{Bounds, point, px, size};
+    use orbit_gpui::ui::menu::{MenuAnchor, menu_origin};
+    let anchor = MenuAnchor::Bounds {
+        bounds: Bounds {
+            origin: point(px(bounds.0), px(bounds.1)),
+            size: size(px(bounds.2), px(bounds.3)),
+        },
+        align,
+    };
+    let origin = menu_origin(
+        anchor,
+        size(px(menu.0), px(menu.1)),
+        size(px(viewport.0), px(viewport.1)),
+    );
+    (f32::from(origin.x), f32::from(origin.y))
+}
+
+/// 菜单下方放不下时必须翻到触发区上方并留 4px 间距，不能盖住触发区（底栏快捷添加曾中招）。
+#[test]
+fn menu_flips_above_trigger_without_covering_it() {
+    use orbit_gpui::ui::menu::MenuAlign;
+    let (x, y) = menu_origin_for(
+        (100., 650., 300., 30.),
+        MenuAlign::Start,
+        (220., 200.),
+        (1280., 800.),
+    );
+    assert_eq!((x, y), (100., 446.));
+    assert!(y + 200. <= 650. - 4., "菜单底边须停在触发区上沿之外：y={y}");
+}
+
+/// 上下都放不下超高菜单时选空间更大的一侧并钳在视口内，不能翻到顶部压住触发区。
+#[test]
+fn tall_menu_stays_below_when_below_has_more_space() {
+    use orbit_gpui::ui::menu::MenuAlign;
+    let (x, y) = menu_origin_for(
+        (100., 60., 300., 30.),
+        MenuAlign::Start,
+        (220., 700.),
+        (1280., 800.),
+    );
+    assert_eq!((x, y), (100., 92.));
+    assert!(y > 60. + 30. - 1., "菜单不得盖住触发区：y={y}");
+}
+
+/// 左对齐触发区贴近右缘时，菜单按视口边距最小左移，不整体甩到触发区左侧。
+#[test]
+fn start_menu_shifts_inside_right_viewport_margin() {
+    use orbit_gpui::ui::menu::MenuAlign;
+    let (x, y) = menu_origin_for(
+        (1180., 100., 60., 30.),
+        MenuAlign::Start,
+        (220., 200.),
+        (1280., 800.),
+    );
+    assert_eq!((x, y), (1052., 134.));
+    assert_eq!(x + 220., 1280. - 8.);
+}
+
+/// 右对齐（行尾值区）：菜单右缘贴触发区右缘，左侧放不下时钳到视口左边距。
+#[test]
+fn end_menu_aligns_to_trigger_right_edge() {
+    use orbit_gpui::ui::menu::MenuAlign;
+    assert_eq!(
+        menu_origin_for(
+            (900., 100., 300., 30.),
+            MenuAlign::End,
+            (220., 200.),
+            (1280., 800.),
+        ),
+        (980., 134.)
+    );
+    assert_eq!(
+        menu_origin_for(
+            (100., 100., 60., 30.),
+            MenuAlign::End,
+            (220., 200.),
+            (1280., 800.),
+        ),
+        (8., 134.)
+    );
+}
+
+/// 居中对齐（批量图标条）：菜单水平中线对齐触发区中线。
+#[test]
+fn center_menu_aligns_to_trigger_midpoint() {
+    use orbit_gpui::ui::menu::MenuAlign;
+    let (x, y) = menu_origin_for(
+        (1000., 100., 32., 30.),
+        MenuAlign::Center,
+        (220., 200.),
+        (1280., 800.),
+    );
+    assert_eq!((x, y), (906., 134.));
+}
+
+/// 光标锚点（右键菜单）：右/下越界时翻到光标另一侧，并统一收进 8px 视口边距。
+#[test]
+fn point_menu_flips_and_clamps_to_viewport_margin() {
+    use gpui::{point, px, size};
+    use orbit_gpui::ui::menu::{MenuAnchor, menu_origin};
+    let origin = menu_origin(
+        MenuAnchor::Point(point(px(1279.), px(799.))),
+        size(px(220.), px(200.)),
+        size(px(1280.), px(800.)),
+    );
+    assert_eq!((f32::from(origin.x), f32::from(origin.y)), (1052., 592.));
+}

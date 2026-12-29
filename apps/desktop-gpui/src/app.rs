@@ -4794,7 +4794,12 @@ impl Render for OrbitApp {
                 .and_then(|index| self.snapshot_tasks().get(index))
                 .map(|task| task.id);
             if let Some(task_id) = first_id {
-                self.open_task_menu(task_id, point(px(420.), px(220.)), window, cx);
+                self.open_task_menu(
+                    task_id,
+                    MenuAnchor::Point(point(px(420.), px(220.))),
+                    window,
+                    cx,
+                );
             }
         }
         if !self.menu_probed && self.phase == Phase::Ready && probes.menu_more {
@@ -5448,7 +5453,12 @@ impl Render for OrbitApp {
                         })
                     });
                     if let Some(id) = target {
-                        this.open_task_menu(id, window.mouse_position(), window, cx);
+                        this.open_task_menu(
+                            id,
+                            MenuAnchor::Point(window.mouse_position()),
+                            window,
+                            cx,
+                        );
                         cx.stop_propagation();
                         return;
                     }

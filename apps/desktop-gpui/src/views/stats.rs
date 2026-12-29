@@ -418,7 +418,7 @@ impl StatsPage {
                         })
                         .collect();
                     crate::ui::menu::open_global(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_center(&trigger_bounds, window),
                         items,
                         window,
                         cx,

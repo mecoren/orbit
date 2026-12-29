@@ -1032,7 +1032,7 @@ impl CreateDrawer {
             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    orbit_menu::trigger_anchor(&trigger_bounds, window),
+                    orbit_menu::trigger_anchor_end(&trigger_bounds, window),
                     items.clone(),
                     window,
                     cx,
@@ -1070,7 +1070,7 @@ impl CreateDrawer {
                 let items = builder(cx.entity(), MenuItems::default()).into_vec();
                 cx.listener(move |_this, _: &ClickEvent, window, cx| {
                     orbit_menu::open_global(
-                        orbit_menu::trigger_anchor(&trigger_bounds, window),
+                        orbit_menu::trigger_anchor_end(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,

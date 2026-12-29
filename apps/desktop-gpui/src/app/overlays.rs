@@ -848,7 +848,7 @@ impl OrbitApp {
                             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_menu_at(
-                                    crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                                    crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                                     (*menu_items).clone(),
                                     window,
                                     cx,

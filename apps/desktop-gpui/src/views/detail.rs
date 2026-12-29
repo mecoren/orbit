@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::logic;
 use crate::service;
 use crate::theme::{self, Palette, PaletteId};
-use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem, MenuItems};
+use crate::ui::menu::{self as orbit_menu, MenuAlign, MenuItem as OrbitMenuItem, MenuItems};
 use crate::ui::motion;
 use crate::ui::skeleton;
 use crate::ui::tokens::{
@@ -2083,6 +2083,7 @@ impl DetailDrawer {
                             .rounded(px(crate::theme::radius_control()))
                             .label("快捷"),
                         quick_items,
+                        MenuAlign::End,
                         cx,
                     )),
             )
@@ -2142,6 +2143,7 @@ impl DetailDrawer {
                     .rounded(px(crate::theme::radius_control()))
                     .label(interval_label),
                 items,
+                MenuAlign::Start,
                 cx,
             ));
         }
@@ -3058,7 +3060,8 @@ impl DetailDrawer {
     }
 
     /// 可编辑属性行：整行即触发区（hover 浅底 / Tab + Enter/Space / UIA Click），
-    /// 菜单贴行左下展开（与行左缘对齐，双列下只覆盖本列下方内容，不压到右列）。
+    /// 菜单贴行下沿并右对齐值区（对齐 Tauri Popover align=end）；双列下右缘贴本列
+    /// 右缘，不压到右列，单列下落在右侧值下方而非卡片左缘。
     fn property_row<F>(
         p: &Palette,
         id: &'static str,
@@ -3098,7 +3101,7 @@ impl DetailDrawer {
                 // N7：属性菜单在点击时才拼装，渲染期不再急切构建整份条目。
                 let items = click_builder(click_entity.clone(), MenuItems::default()).into_vec();
                 orbit_menu::open_global(
-                    orbit_menu::trigger_anchor(&click_bounds, window),
+                    orbit_menu::trigger_anchor_end(&click_bounds, window),
                     items,
                     window,
                     cx,
@@ -3109,7 +3112,7 @@ impl DetailDrawer {
                     cx.stop_propagation();
                     let items = key_builder(key_entity.clone(), MenuItems::default()).into_vec();
                     orbit_menu::open_global(
-                        orbit_menu::trigger_anchor(&key_bounds, window),
+                        orbit_menu::trigger_anchor_end(&key_bounds, window),
                         items,
                         window,
                         cx,
@@ -3119,7 +3122,7 @@ impl DetailDrawer {
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 let items = a11y_builder(a11y_entity.clone(), MenuItems::default()).into_vec();
                 orbit_menu::open_global(
-                    orbit_menu::trigger_anchor(&a11y_bounds, window),
+                    orbit_menu::trigger_anchor_end(&a11y_bounds, window),
                     items,
                     window,
                     cx,
@@ -3132,13 +3135,19 @@ impl DetailDrawer {
     fn menu_button(
         button: Button,
         items: Vec<OrbitMenuItem>,
+        align: MenuAlign,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        Self::menu_button_lazy(button, move || items.clone(), cx)
+        Self::menu_button_lazy(button, align, move || items.clone(), cx)
     }
 
     /// 菜单条目惰性构建：渲染帧只挂回调，点击时才拼装（N7）。
-    fn menu_button_lazy<F>(button: Button, builder: F, cx: &mut Context<Self>) -> AnyElement
+    fn menu_button_lazy<F>(
+        button: Button,
+        align: MenuAlign,
+        builder: F,
+        cx: &mut Context<Self>,
+    ) -> AnyElement
     where
         F: Fn() -> Vec<OrbitMenuItem> + 'static,
     {
@@ -3148,7 +3157,7 @@ impl DetailDrawer {
             .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
             .on_click(cx.listener(move |_this, _: &ClickEvent, window, cx| {
                 orbit_menu::open_global(
-                    orbit_menu::trigger_anchor(&trigger_bounds, window),
+                    orbit_menu::trigger_anchor_aligned(&trigger_bounds, window, align),
                     builder(),
                     window,
                     cx,
@@ -4320,6 +4329,7 @@ impl DetailDrawer {
                     .px(px(SPACE_SM))
                     .text_size(crate::theme::font(FONT_XS))
                     .label("+ 标签"),
+                MenuAlign::Start,
                 move || {
                     let mut menu = MenuItems::default();
                     for label in labels_for_menu.iter().cloned() {
@@ -4420,6 +4430,7 @@ impl DetailDrawer {
                         .compact()
                         .rounded(px(crate::theme::radius_control()))
                         .icon(widgets::icon(widgets::icons::PLUS, 13., p.muted)),
+                    MenuAlign::End,
                     move || {
                         reminder_menu_items(entity.clone(), &detail_for_menu.task, &menu_palette)
                     },

@@ -272,14 +272,26 @@ impl MenuItems {
     }
 }
 
+/// 菜单相对触发区的水平对齐方式（对齐 Radix/Argus 弹层 align 口径）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAlign {
+    /// 左缘对齐触发区左缘（默认：左侧值区/条件行/日志筛选）。
+    Start,
+    /// 水平居中于触发区（短图标批量条）。
+    Center,
+    /// 右缘对齐触发区右缘（右侧值区/行尾/工具栏触发钮）。
+    End,
+}
+
 /// 菜单锚点：右键/点击位置，或触发控件矩形（优先从下沿展开）。
 #[derive(Clone, Copy)]
 pub enum MenuAnchor {
     Point(Point<Pixels>),
-    /// 触发钮矩形：菜单贴其左下展开（Argus `Side::Under`）。
-    Bounds(Bounds<Pixels>),
-    /// 触发钮矩形：菜单贴其右下展开（Argus `Side::Below`，页签栏「⋯」同款）。
-    BoundsBelowRight(Bounds<Pixels>),
+    /// 触发区矩形：贴其下沿 +4 展开，水平按 `align` 对齐。
+    Bounds {
+        bounds: Bounds<Pixels>,
+        align: MenuAlign,
+    },
 }
 
 /// 触发钮 bounds 捕获槽：配合 `.on_prepaint(...)` 让菜单锚在该控件下沿。
@@ -290,25 +302,37 @@ pub fn trigger_bounds() -> MenuTriggerBounds {
     Rc::new(std::cell::Cell::new(None))
 }
 
-/// 打开菜单的锚点：优先触发钮 bounds（贴下沿 +4，SHUT_CLICK 才生效）；
-/// 未捕获到（键盘触发等）退回鼠标点。
+/// 打开菜单的锚点：优先触发钮 bounds（贴下沿 +4，SHUT_CLICK 才生效），
+/// 水平按 `align` 对齐；未捕获到（键盘触发等）退回鼠标点。
+pub fn trigger_anchor_aligned(
+    slot: &MenuTriggerBounds,
+    window: &mut Window,
+    align: MenuAlign,
+) -> MenuAnchor {
+    slot.get()
+        .map(|bounds| MenuAnchor::Bounds { bounds, align })
+        .unwrap_or_else(|| MenuAnchor::Point(window.mouse_position()))
+}
+
+/// 打开菜单的锚点：触发区左对齐（默认）。
 pub fn trigger_anchor(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnchor {
-    slot.get()
-        .map(MenuAnchor::Bounds)
-        .unwrap_or_else(|| MenuAnchor::Point(window.mouse_position()))
+    trigger_anchor_aligned(slot, window, MenuAlign::Start)
 }
 
-/// 同 [`trigger_anchor`]，菜单贴触发钮右下角展开（Argus `Side::Below`）。
-pub fn trigger_anchor_below_right(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnchor {
-    slot.get()
-        .map(MenuAnchor::BoundsBelowRight)
-        .unwrap_or_else(|| MenuAnchor::Point(window.mouse_position()))
+/// 打开菜单的锚点：触发区右对齐（行尾值区/右侧工具钮）。
+pub fn trigger_anchor_end(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnchor {
+    trigger_anchor_aligned(slot, window, MenuAlign::End)
 }
 
-/// 锚点对应的触发钮矩形（SHUT_CLICK 判定两种 Bounds 同源）。
+/// 打开菜单的锚点：触发区水平居中（短图标批量条）。
+pub fn trigger_anchor_center(slot: &MenuTriggerBounds, window: &mut Window) -> MenuAnchor {
+    trigger_anchor_aligned(slot, window, MenuAlign::Center)
+}
+
+/// 锚点对应的触发钮矩形（SHUT_CLICK 判定按触发区同源）。
 fn anchor_bounds(anchor: MenuAnchor) -> Option<Bounds<Pixels>> {
     match anchor {
-        MenuAnchor::Bounds(bounds) | MenuAnchor::BoundsBelowRight(bounds) => Some(bounds),
+        MenuAnchor::Bounds { bounds, .. } => Some(bounds),
         MenuAnchor::Point(_) => None,
     }
 }
@@ -396,32 +420,72 @@ fn measure(items: &[MenuItem], window: &Window, cx: &App) -> MenuLayout {
     }
 }
 
-fn menu_origin(anchor: MenuAnchor, size: Size<Pixels>, viewport: Size<Pixels>) -> Point<Pixels> {
-    let margin = px(MARGIN);
-    let (x, y) = match anchor {
-        MenuAnchor::Point(point) => (point.x, point.y),
-        MenuAnchor::Bounds(bounds) => (
-            bounds.origin.x,
-            // Argus `open_anchored`：控件下沿 +4 展开，不压住触发钮。
-            bounds.origin.y + bounds.size.height + px(4.),
-        ),
-        MenuAnchor::BoundsBelowRight(bounds) => (
-            // Argus `Side::Below`：贴触发钮右下，菜单朝右下方展开。
-            bounds.origin.x + bounds.size.width,
-            bounds.origin.y + bounds.size.height + px(4.),
-        ),
-    };
-    let x = if x + size.width > viewport.width - margin {
-        (x - size.width).max(margin)
-    } else {
-        x
-    };
-    let y = if y + size.height > viewport.height - margin {
-        (y - size.height).max(margin)
-    } else {
-        y
-    };
-    point(x.max(px(0.)), y.max(px(0.)))
+/// 菜单落位（f32 几何供宿主与纯逻辑单测共用）。
+///
+/// - 水平：按 `MenuAlign` Start/Center/End 对齐触发区，越界时在视口 8px 边距内
+///   最小平移（不再整体甩到触发区另一侧）；
+/// - 垂直：优先触发区下沿 +4px；下方放不下且上方放得下时翻到触发区上方
+///   `bounds.top - 4 - height`（不压住触发区）；上下都放不下时选空间更大的一侧
+///   再钳进视口边距；
+/// - `Point`（右键/光标锚点）：越界时翻到光标另一侧，统一收进 8px 边距。
+pub fn menu_origin(
+    anchor: MenuAnchor,
+    size: Size<Pixels>,
+    viewport: Size<Pixels>,
+) -> Point<Pixels> {
+    let vw = f32::from(viewport.width);
+    let vh = f32::from(viewport.height);
+    let mw = f32::from(size.width);
+    let mh = f32::from(size.height);
+    let max_x = (vw - MARGIN - mw).max(MARGIN);
+    let max_y = (vh - MARGIN - mh).max(MARGIN);
+    match anchor {
+        MenuAnchor::Point(origin) => {
+            let px0 = f32::from(origin.x);
+            let py0 = f32::from(origin.y);
+            let x = if px0 + mw > vw - MARGIN {
+                px0 - mw
+            } else {
+                px0
+            };
+            let y = if py0 + mh > vh - MARGIN {
+                py0 - mh
+            } else {
+                py0
+            };
+            point(px(x.clamp(MARGIN, max_x)), px(y.clamp(MARGIN, max_y)))
+        }
+        MenuAnchor::Bounds { bounds, align } => {
+            let left = f32::from(bounds.origin.x);
+            let top = f32::from(bounds.origin.y);
+            let bw = f32::from(bounds.size.width);
+            let bh = f32::from(bounds.size.height);
+            let aligned = match align {
+                MenuAlign::Start => left,
+                MenuAlign::Center => left + (bw - mw) / 2.,
+                MenuAlign::End => left + bw - mw,
+            };
+            let x = aligned.clamp(MARGIN, max_x);
+            // 垂直：下方 +4 优先；下方放不下且上方能放下时翻到上方并留 4px；
+            // 两侧都放不下时比较可用空间，选更宽松的一侧再钳进视口边距。
+            let below = top + bh + 4.;
+            let above = top - 4. - mh;
+            let y = if below <= max_y {
+                below
+            } else if above >= MARGIN {
+                above
+            } else {
+                let space_below = (vh - MARGIN - below).max(0.);
+                let space_above = (top - 4. - MARGIN).max(0.);
+                if space_above > space_below {
+                    above
+                } else {
+                    below
+                }
+            };
+            point(px(x), px(y.clamp(MARGIN, max_y)))
+        }
+    }
 }
 
 /// 子菜单落位（Argus `submenu_origin` + `Submenu::place`，f32 供纯逻辑单测）。

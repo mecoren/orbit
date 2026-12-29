@@ -796,15 +796,19 @@ impl OrbitApp {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.toggle_task(id, true, cx)
                 }));
+            let more_bounds = crate::ui::menu::trigger_bounds();
+            let more_slot = more_bounds.clone();
             let more_button =
                 widgets::icon_button(&p, ("more-task", id as usize), icons::MORE, 24., false)
                     .aria_label("更多操作")
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        let position = match event {
-                            ClickEvent::Mouse(click) => click.down.position,
-                            _ => window.mouse_position(),
-                        };
-                        this.open_task_menu(id, position, window, cx);
+                    .on_prepaint(move |bounds, _window, _cx| more_slot.set(Some(bounds)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_task_menu(
+                            id,
+                            crate::ui::menu::trigger_anchor_end(&more_bounds, window),
+                            window,
+                            cx,
+                        );
                     }));
             row = row
                 .child(crate::ui::tooltip::trigger_styled(
@@ -917,7 +921,7 @@ impl OrbitApp {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.open_task_menu(id, event.position, window, cx);
+                    this.open_task_menu(id, MenuAnchor::Point(event.position), window, cx);
                     cx.stop_propagation();
                 }),
             );

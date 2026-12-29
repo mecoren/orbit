@@ -165,11 +165,12 @@ impl OrbitApp {
     /// 任务右键菜单：列表 / 表格 / 看板 / 矩阵 / 日历共用同一动作集。
     ///
     /// 菜单数据在弹出时从快照一次性取（渲染路径不查库）；各视图只负责把
-    /// `(task_id, position)` 交回来，动作全部走既有公开入口，避免多套菜单漂移。
+    /// `(task_id, anchor)` 交回来（右键传光标点、行尾「更多」传触发区右对齐），
+    /// 动作全部走既有公开入口，避免多套菜单漂移。
     pub fn open_task_menu(
         &mut self,
         task_id: i64,
-        position: Point<Pixels>,
+        anchor: MenuAnchor,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -593,7 +594,7 @@ impl OrbitApp {
         self.context_row = Some(id);
         let clear_context = cx.entity().downgrade();
         self.open_menu_at_with_close(
-            MenuAnchor::Point(position),
+            anchor,
             menu.into_vec(),
             std::rc::Rc::new(move |cx: &mut App| {
                 let _ = clear_context.update(cx, |app, cx| {

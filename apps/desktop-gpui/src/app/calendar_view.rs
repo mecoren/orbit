@@ -2650,7 +2650,7 @@ impl OrbitApp {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.open_task_menu(id, event.position, window, cx);
+                    this.open_task_menu(id, MenuAnchor::Point(event.position), window, cx);
                     cx.stop_propagation();
                 }),
             )

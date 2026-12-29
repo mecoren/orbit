@@ -669,7 +669,7 @@ impl OrbitApp {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_quick_add_menu(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -767,7 +767,7 @@ impl OrbitApp {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_quick_add_menu(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -825,7 +825,7 @@ impl OrbitApp {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_quick_add_menu(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                         items.clone(),
                         window,
                         cx,
@@ -897,7 +897,7 @@ impl OrbitApp {
                         }
                     }
                     this.open_quick_add_menu(
-                        crate::ui::menu::trigger_anchor(&trigger_bounds, window),
+                        crate::ui::menu::trigger_anchor_end(&trigger_bounds, window),
                         items,
                         window,
                         cx,
