@@ -119,6 +119,7 @@ fun SearchScreen(state: OrbitAppState) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val searchListState = rememberLazyListState()
+    cn.wait.orbit.cmp.ui.components.OrbitTopBarScrollEffect { searchListState.animateScrollToItem(0) }
     LaunchedEffect(debounced, state.repo.tasksRevision, state.repo.projectsRevision) {
         if (debounced.isBlank()) {
             result = cn.wait.orbit.cmp.data.OrbitRepository.SearchResult(emptyList(), emptyList(), emptyList())

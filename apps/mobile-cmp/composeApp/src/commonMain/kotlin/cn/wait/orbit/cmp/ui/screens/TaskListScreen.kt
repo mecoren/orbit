@@ -242,6 +242,7 @@ fun TaskListScreen(
     var dragOffset by remember { mutableStateOf(0f) }
     var refreshing by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    cn.wait.orbit.cmp.ui.components.OrbitTopBarScrollEffect { listState.animateScrollToItem(0) }
     val pullScope = rememberCoroutineScope()
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
     val dragHaptics = LocalHapticFeedback.current

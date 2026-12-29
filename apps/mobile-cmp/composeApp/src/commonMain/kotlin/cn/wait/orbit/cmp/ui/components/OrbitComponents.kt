@@ -255,7 +255,8 @@ fun OrbitPageHeader(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .fillMaxWidth()
-                                .padding(horizontal = 64.dp),
+                                .padding(horizontal = 64.dp)
+                                .orbitTopBarDoubleTap(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(

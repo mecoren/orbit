@@ -51,6 +51,23 @@ object HapticPolicy {
         }
 }
 
+/**
+ * 统一触感门控（第四十八轮，参考 c001apk `rememberConfiguredHapticFeedback`）：
+ * 把根装配提供的 `LocalHapticFeedback` 包一层总开关，关闭时所有触感
+ * （[performOrbitHaptic]、组件内置触感、Miuix `scrollEndHaptic`）统一下发为空操作。
+ */
+fun gateHapticFeedback(
+    system: HapticFeedback,
+    enabled: Boolean,
+): HapticFeedback =
+    if (enabled) {
+        system
+    } else {
+        object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+        }
+    }
+
 /** 统一触感触发（供 UI 调用；减弱动态不影响触感，由系统触感设置兜底）。 */
 fun performOrbitHaptic(
     haptics: HapticFeedback,

@@ -125,6 +125,7 @@ fun SidebarScreen(state: OrbitAppState) {
     val pullScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val sidebarListState = rememberLazyListState()
+    cn.wait.orbit.cmp.ui.components.OrbitTopBarScrollEffect { sidebarListState.animateScrollToItem(0) }
 
     fun applyIndent(project: Project, moveRight: Boolean) {
         val plan = planProjectIndent(visibleProjects, project.id, moveRight) ?: run {
