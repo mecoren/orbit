@@ -600,21 +600,33 @@ impl Render for SelectHost {
                     glide_key,
                 )
             })
-            .child(
-                div()
+            .child({
+                // 滚动容器 bounds 必须等于卡内可视高度（而不是内容总高）：
+                // GPUI 用 content + padding - bounds 算 max_offset，若容器与内容同高，
+                // 可滚动距离恒为 0，滚轮与滚动条都会失效。
+                let mut list = div()
                     .id(("orbit-select-list", self.seq))
                     .absolute()
                     .left_0()
-                    .right_0()
-                    .top(px(inner_top))
-                    .h(px(state.full_height))
-                    .track_scroll(&state.scroll)
+                    .right_0();
+                list = if scrolls {
+                    let viewport_height = (f32::from(size.height) - 2.).max(ITEM);
+                    if state.up {
+                        // 上方弹出时保留「贴底展开」姿态：视口贴卡片底缘向上生长，卡片裁切。
+                        list.h(px(viewport_height)).bottom_0()
+                    } else {
+                        list.h(px(viewport_height)).top_0()
+                    }
+                } else {
+                    list.top(px(inner_top)).h(px(state.full_height))
+                };
+                list.track_scroll(&state.scroll)
                     .overflow_y_scroll()
                     .p(px(PAD))
                     .when(scrolls, |list| list.pr(px(PAD + 10.)))
                     .on_scroll(|_, _, cx| cx.stop_propagation())
-                    .children(rows),
-            );
+                    .children(rows)
+            });
         // B2：长列表补 Argus 自绘滚动条（10px 槽；行已让出右侧 gutter）。
         if scrolls {
             card = card.child(

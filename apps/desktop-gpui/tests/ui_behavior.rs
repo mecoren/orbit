@@ -371,6 +371,110 @@ fn select_host_steps_and_picks_with_keyboard(cx: &mut TestAppContext) {
     );
 }
 
+/// 长列表选择浮层：选项超出可视高度时滚轮应能滚动到后续项（不能"滑不动"）。
+#[gpui::test]
+fn select_host_long_list_scrolls_with_wheel(cx: &mut TestAppContext) {
+    use orbit_gpui::ui::select::{SelectHost, SelectOption};
+
+    let picked = Rc::new(Cell::new(None::<usize>));
+    let (host, cx) = cx.add_window_view(|_window, _cx| SelectHost::new());
+    let options: Vec<SelectOption> = (0..40)
+        .map(|index| SelectOption::new(format!("选项 {index:02}"), index == 0))
+        .collect();
+    let pick = picked.clone();
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                gpui::Bounds {
+                    origin: point(px(24.), px(24.)),
+                    size: gpui::size(px(120.), px(32.)),
+                },
+                options,
+                0,
+                Rc::new(move |index, _, _| pick.set(Some(index))),
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    // 等 167ms 入场动画落定后再派发滚轮。
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    // 向下滚 3 行：首项（已选中）移出原位置，原坐标应落到后续选项。
+    cx.update(|window, cx| {
+        dispatch_scroll_event(window, 80., 100., ScrollDelta::Lines(point(0., -3.)), cx);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 80., 80., false, cx);
+        dispatch_pointer_down(window, 80., 80., 1, cx);
+        dispatch_pointer_up(window, 80., 80., cx);
+        window.draw(cx).clear(cx);
+    });
+    let picked = picked.get();
+    assert!(
+        picked.is_some_and(|index| index > 0),
+        "滚轮应滚动长列表并命中后续选项，实际命中 {picked:?}"
+    );
+
+    // 翻转到上方（锚点贴近视口底部）的长列表同样可滚动并命中后续项。
+    let picked_up = Rc::new(Cell::new(None::<usize>));
+    let options_up: Vec<SelectOption> = (0..40)
+        .map(|index| SelectOption::new(format!("选项 {index:02}"), index == 0))
+        .collect();
+    let pick_up = picked_up.clone();
+    cx.update(|window, cx| {
+        let anchor_top = f32::from(window.viewport_size().height) - 60.;
+        host.update(cx, |host, cx| {
+            host.open(
+                gpui::Bounds {
+                    origin: point(px(24.), px(anchor_top)),
+                    size: gpui::size(px(120.), px(32.)),
+                },
+                options_up,
+                0,
+                Rc::new(move |index, _, _| pick_up.set(Some(index))),
+                window,
+                cx,
+            );
+        });
+        // 两帧让 scroll_to_item 落定并清空待滚动项，再等入场动画结束。
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        dispatch_scroll_event(window, 80., 60., ScrollDelta::Lines(point(0., -3.)), cx);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, 80., 29., false, cx);
+        dispatch_pointer_down(window, 80., 29., 1, cx);
+        dispatch_pointer_up(window, 80., 29., cx);
+        window.draw(cx).clear(cx);
+    });
+    let picked_up = picked_up.get();
+    assert!(
+        picked_up.is_some_and(|index| index > 0),
+        "上方弹出的长列表也应支持滚轮滚动，实际命中 {picked_up:?}"
+    );
+}
+
 /// 分数 DPI（125%/150%/175%/200%）下原语仍可绘制、缩放因子按设置生效。
 #[gpui::test]
 fn fractional_scale_factors_keep_primitives_drawable(cx: &mut TestAppContext) {
