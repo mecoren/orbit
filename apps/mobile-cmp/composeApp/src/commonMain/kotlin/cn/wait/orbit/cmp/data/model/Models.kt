@@ -445,6 +445,8 @@ data class AppSettings(
     val highContrast: Boolean = false,
     /** 底栏样式（BottomBarStyle.name：OS4 / FLOATING / CLASSIC；本机外观偏好，未知值回落 OS4）。 */
     val bottomBarStyle: String = "OS4",
+    /** 触感反馈总开关（勾选/拖拽/滚动尽头等轻震；本机外观偏好，旧数据默认开启）。 */
+    val hapticFeedback: Boolean = true,
     /** 命令面板最近使用（CommandId.name 列表，上限 6，最新在前；本机偏好，未知 id 读取时忽略）。 */
     val recentCommands: List<String> = emptyList(),
     /** 最近搜索（上限 8、最新在前；本机偏好，读取时清洗，不随导入/同步覆盖）。 */

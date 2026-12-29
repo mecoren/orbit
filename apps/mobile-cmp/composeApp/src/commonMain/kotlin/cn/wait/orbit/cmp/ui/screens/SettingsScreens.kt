@@ -129,6 +129,7 @@ fun SettingsScreen(state: OrbitAppState) {
     val supportsSystemAlerts = cn.wait.orbit.cmp.core.platform.ReminderPlatform.showsSystemNotifications
     var settingsSearch by remember { mutableStateOf("") }
     val settingsListState = rememberLazyListState()
+    cn.wait.orbit.cmp.ui.components.OrbitTopBarScrollEffect { settingsListState.animateScrollToItem(0) }
 
     OrbitGlassHeaderPage(
         header = {
@@ -861,9 +862,19 @@ fun AppearanceScreen(state: OrbitAppState) {
                                 state.showToast(if (high) "已开启高对比度" else "已关闭高对比度")
                             },
                         )
+                        OrbitSettingsDivider()
+                        OrbitSettingsSwitchRow(
+                            title = "触感反馈",
+                            summary = "勾选、拖拽与滚动尽头等操作轻震；关闭后不再触发任何触感",
+                            checked = settings.hapticFeedback,
+                            onCheckedChange = { on ->
+                                state.repo.updateSettings { it.copy(hapticFeedback = on) }
+                                state.showToast(if (on) "已开启触感反馈" else "已关闭触感反馈")
+                            },
+                        )
                     }
                     Text(
-                        "预览：字号、字重、纯黑与高对比度即时生效；主题随亮暗切换（默认跟随系统）。",
+                        "预览：字号、字重、纯黑、高对比度与触感反馈即时生效；主题随亮暗切换（默认跟随系统）。",
                         color = colors.secondaryText,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(start = 28.dp, top = 8.dp, end = 28.dp),

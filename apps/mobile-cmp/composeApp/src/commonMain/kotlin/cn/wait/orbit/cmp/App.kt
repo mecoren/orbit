@@ -205,9 +205,15 @@ private fun OrbitRoot(repo: OrbitRepository) {
         oledBlack = settings.oledBlack,
         highContrast = settings.highContrast,
     ) {
+        val systemHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        val gatedHaptics =
+            remember(systemHaptics, settings.hapticFeedback) {
+                cn.wait.orbit.cmp.data.gateHapticFeedback(systemHaptics, settings.hapticFeedback)
+            }
         CompositionLocalProvider(
             LocalOverlay provides overlay,
             cn.wait.orbit.cmp.core.theme.LocalOrbitReduceMotion provides settings.reduceMotion,
+            androidx.compose.ui.platform.LocalHapticFeedback provides gatedHaptics,
         ) {
             val density = LocalDensity.current
             CompositionLocalProvider(

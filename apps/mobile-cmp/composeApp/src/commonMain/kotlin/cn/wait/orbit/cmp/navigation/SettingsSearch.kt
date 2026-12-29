@@ -38,7 +38,7 @@ object SettingsSearch {
             SettingsSearchEntry(
                 "外观设置",
                 "组织",
-                listOf("外观", "主题", "深色", "浅色", "纯黑", "高对比", "主题色", "配色", "字体", "字号", "字重", "减弱动态", "动画", "显示"),
+                listOf("外观", "主题", "深色", "浅色", "纯黑", "高对比", "触感", "震动", "haptic", "反馈", "主题色", "配色", "字体", "字号", "字重", "减弱动态", "动画", "显示"),
                 Screen.Appearance,
             ),
             SettingsSearchEntry(

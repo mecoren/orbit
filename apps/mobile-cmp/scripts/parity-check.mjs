@@ -778,6 +778,32 @@ check('第四十八轮阶段一：Miuix 0.9.5-rc07 最新线与 deps-check 依�
   r48Nightly.includes('deps-check.mjs --check') && r48Nightly.includes('deps-check.mjs --self-test') &&
   existsSync(join(appRoot, 'docs/PLAN-2026-12-30-round48.md')));
 
+// 第四十八轮阶段二：触感反馈总开关 + 页头双击回顶 + 滚动尽头触感
+const r48Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r48Haptic = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/HapticPolicy.kt');
+const r48TopBar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTopBarScroll.kt');
+const r48App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
+const r48Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+const r48TaskList = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+const r48Sidebar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
+const r48Search = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r48Components = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+const r48ScrollBar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitScrollBar.kt');
+check('第四十八轮阶段二：触感反馈总开关、页头双击回顶与滚动尽头触感',
+  r48Models.includes('val hapticFeedback: Boolean = true') &&
+  r48Haptic.includes('fun gateHapticFeedback(') &&
+  r48App.includes('LocalHapticFeedback provides gatedHaptics') &&
+  r48Settings.includes('title = "触感反馈"') && r48Settings.includes('hapticFeedback = on') &&
+  r48TopBar.includes('object OrbitTopBarScrollBus') && r48TopBar.includes('fun OrbitTopBarScrollEffect(') &&
+  r48Components.includes('.orbitTopBarDoubleTap()') &&
+  r48ScrollBar.includes('scrollEndHaptic()') &&
+  r48TaskList.includes('OrbitTopBarScrollEffect { listState.animateScrollToItem(0) }') &&
+  r48Sidebar.includes('OrbitTopBarScrollEffect { sidebarListState.animateScrollToItem(0) }') &&
+  r48Settings.includes('OrbitTopBarScrollEffect { settingsListState.animateScrollToItem(0) }') &&
+  r48Search.includes('OrbitTopBarScrollEffect { searchListState.animateScrollToItem(0) }') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round48FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round48FeatureUiTest.kt')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

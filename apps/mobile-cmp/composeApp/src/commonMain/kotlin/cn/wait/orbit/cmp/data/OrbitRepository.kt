@@ -4162,6 +4162,7 @@ class OrbitRepository(
                 oledBlack = previous.settings.oledBlack,
                 highContrast = previous.settings.highContrast,
                 bottomBarStyle = previous.settings.bottomBarStyle,
+                hapticFeedback = previous.settings.hapticFeedback,
             ),
         )
         val maxId = (imported.tasks.map { it.id } + imported.projects.map { it.id } +

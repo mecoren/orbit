@@ -560,6 +560,8 @@
 | 依赖最新线（Miuix 0.9.5-rc07） | ✅ | Maven Central 2026-12-29 发布 0.9.5-rc07（7 模块同版本），由 rc06 升级：`gradle/libs.versions.toml`、`AboutContent` 开源组件 7 条、README/RELEASE 同步；`compileKotlinDesktop` 通过，定向回归（OrbitGlassTest / OrbitUiSmokeTest / SettingsSubpagesParityTest / Round47FeatureUiTest）全绿；其余依赖 2026-12-30 线上核验均为最新稳定线。 |
 | 依赖新鲜度常态化巡检 | ✅ | 新增 `scripts/deps-check.mjs`：解析 `libs.versions.toml` + Gradle wrapper，对照 Maven Central / Google Maven / services.gradle.org 元数据；SemVer 预发布排序、稳定通道忽略预览版、预发布通道允许新 rc/正式版、Miuix 7 模块取版本交集、元数据失败 fail-closed；`--self-test` 18 项正/负向断言、`--check` 实跑 13 项依赖 `DEPS_LATEST_OK`。 |
 | 门禁与夜间接线 | ✅ | `parity-report.mjs` 扩至 **14 项**（新增依赖新鲜度自检）；`mobile-cmp-nightly.yml` 每日实跑 `deps-check.mjs --check`；`release-readiness.mjs` 增脚本/夜间/文档/第 48 轮计划断言与负向自检（11→**12 项**）；`parity-check.mjs` 增第四十八轮阶段一锚点。 |
+| 交互 · 触感反馈总开关（参考 c001apk `hapticFeedback`） | ✅ | `AppSettings.hapticFeedback = true`（本机外观偏好、导入保留、旧数据默认开启）；`gateHapticFeedback(system, enabled)` 门控工厂在 `OrbitRoot` 通过 `LocalHapticFeedback` 统一下发，`performOrbitHaptic`、组件内置触感与 `scrollEndHaptic` 全部门控；外观页「触感反馈」`OrbitSettingsSwitchRow` 行与设置搜索关键词（触感/震动/haptic/反馈）；`Round48FeatureTest` 3 例（往返/旧数据/门控/导入保留）+ `Round48FeatureUiTest` 切开关落库并跨重载保持。 |
+| 交互 · 页头双击回顶与滚动尽头触感（参考 c001apk `TopBarScroll` / `scrollEndHaptic`） | ✅ | 新增 `ui/components/OrbitTopBarScroll.kt`（`OrbitTopBarScrollBus` / `OrbitTopBarScrollEffect` / `Modifier.orbitTopBarDoubleTap`）；`OrbitPageHeader` 非 `titleWidget` 标题区挂双击发射；任务列表/侧栏/设置主页/搜索页持有 `rememberLazyListState` 并接入 `animateScrollToItem(0)`；`orbitVerticalScrollBar` 叠加 Miuix `scrollEndHaptic()`；UI 用例「设置滚到底部→双击页头→顶部同步分组回到视口」通过。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 
