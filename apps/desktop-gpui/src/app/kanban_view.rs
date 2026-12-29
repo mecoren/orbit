@@ -650,9 +650,17 @@ impl OrbitApp {
                                     widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent),
                                 )
                             })
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                                 cx.stop_propagation();
-                                this.toggle_selected(id, cx);
+                                let shift = match event {
+                                    ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                                    _ => false,
+                                };
+                                if shift {
+                                    this.select_range(id, cx);
+                                } else {
+                                    this.toggle_selected(id, cx);
+                                }
                                 this.sync_views(cx);
                                 cx.notify();
                             }))
@@ -660,10 +668,21 @@ impl OrbitApp {
                         div()
                             .id(("kanban-check", id as usize))
                             .child(widgets::checkbox(&p, done, p.accent))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                // 勾选不冒泡到卡片 on_click 打开详情（多选态同口径）。
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                                // 勾选不冒泡到卡片 on_click 打开详情（多选态同口径）；
+                                // Shift+点击 = 以最近一次勾选为锚做区间多选。
                                 cx.stop_propagation();
-                                this.toggle_task(id, done, cx)
+                                let shift = match event {
+                                    ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                                    _ => false,
+                                };
+                                if shift {
+                                    this.select_range(id, cx);
+                                    this.sync_views(cx);
+                                    cx.notify();
+                                } else {
+                                    this.toggle_task(id, done, cx)
+                                }
                             }))
                     };
                     card = card.child(

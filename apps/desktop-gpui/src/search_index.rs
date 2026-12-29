@@ -1,14 +1,18 @@
-//! 内存关键词倒排索引（R67 运行时 B；R68 槽位化压缩）。
+//! 内存关键词倒排索引（R67 运行时 B；R68 槽位化压缩；R72 拼音通道）。
 //!
 //! 口径：
 //! - 对每条任务的 title + description 做小写化后建**字符二元组**倒排
 //!   （`u64` 二元组键 → 槽位 `u32` 列表），两个字段各自成对，不跨字段拼接；
+//! - 标题额外建**拼音二元组**（全拼 + 首字母，ASCII 小写，与 core
+//!   `pinyin_index_text` 同源）；中文二元组键 ≥0x80、拼音/ASCII 键 <0x80，
+//!   两者共用同一 posting 表且键空间天然不重叠；
 //! - 槽位是索引内部的稳定稠密编号：`slot_for_index`（快照下标 → 槽位）与
 //!   `index_for_slot`（槽位 → 快照下标）双向映射；删除释放的槽位进入
 //!   `free_slots` 复用。快照 `swap_remove` 搬移末行时只改映射，不重写 posting；
 //! - 查询长度 ≥2 字符时取所有查询二元组里 posting 最短的一路作为候选集，
-//!   再逐个用既有 [`crate::logic::contains_ci`] 精确校验，结果按快照下标升序
-//!   返回，与全量扫描逐字等价；
+//!   再逐个用 [`crate::logic::keyword_matches`] 精确校验（标题/描述子串 +
+//!   纯 ASCII 字母查询的标题拼音全拼/首字母），结果按快照下标升序返回，
+//!   与全量扫描逐字等价；
 //! - 查询只有 1 个字符时返回 `None`，由调用方回落全量扫描；
 //! - 本地写路径按快照下标增量维护（标题/描述未变时 `replace_task` 直接跳过）；
 //!   索引是派生结构，不持久化、不进同步。
@@ -18,7 +22,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use orbit_core::models::business::TodoTaskListItem;
 
-use crate::logic::contains_ci;
+use crate::logic::keyword_matches;
 
 /// 已释放槽位在 `index_for_slot` 中的占位值（posting 永不引用）。
 const NO_INDEX: u32 = u32::MAX;
@@ -70,7 +74,20 @@ fn char_bigrams_into(text: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
     }
 }
 
-/// 单条任务的全部去重二元组（标题与描述分别成对，不跨字段）。
+/// 标题拼音二元组（全拼 + 首字母，ASCII 小写；非汉字原样保留）。
+/// 与字符二元组共用 posting 表：中文二元组键 ≥0x80、拼音键 <0x80 互不重叠。
+fn pinyin_bigrams_into(title: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
+    let (full, initials) = orbit_core::db::search_pinyin::pinyin_index_text(title);
+    for text in [full, initials] {
+        lower.clear();
+        lower.extend(text.chars());
+        for pair in lower.windows(2) {
+            out.push((u64::from(pair[0]) << 32) | u64::from(pair[1]));
+        }
+    }
+}
+
+/// 单条任务的全部去重二元组（标题/描述分别成对 + 标题拼音通道）。
 /// 临时缓冲由调用方复用，构建 10 万条任务时不再逐条分配。
 fn task_grams_into(task: &TodoTaskListItem, lower: &mut Vec<char>, grams: &mut Vec<u64>) {
     grams.clear();
@@ -78,6 +95,7 @@ fn task_grams_into(task: &TodoTaskListItem, lower: &mut Vec<char>, grams: &mut V
     if let Some(description) = task.description.as_deref() {
         char_bigrams_into(description, lower, grams);
     }
+    pinyin_bigrams_into(&task.title, lower, grams);
     grams.sort_unstable();
     grams.dedup();
 }
@@ -210,8 +228,8 @@ impl TaskSearchIndex {
     /// 按查询返回精确命中的快照任务下标（升序；`None` = 交由调用方全量扫描）。
     ///
     /// candidates 只做候选裁剪（槽位），经 `index_for_slot` 直接映射到快照下标，
-    /// 最终用 `contains_ci` 在原文上逐条校验，保证 Unicode 大小写/多字符映射/
-    /// 中文边界语义与全量扫描完全一致。
+    /// 最终用 [`keyword_matches`] 在原文上逐条校验（含标题拼音全拼/首字母），
+    /// 保证 Unicode 大小写/多字符映射/中文边界/拼音语义与全量扫描完全一致。
     pub fn matching_indices(&self, tasks: &[TodoTaskListItem], query: &str) -> Option<Vec<usize>> {
         let candidates = self.candidates(query)?;
         let needle = query.to_lowercase();
@@ -227,12 +245,7 @@ impl TaskSearchIndex {
             let Some(task) = tasks.get(index) else {
                 continue;
             };
-            if contains_ci(&task.title, &needle)
-                || task
-                    .description
-                    .as_deref()
-                    .is_some_and(|description| contains_ci(description, &needle))
-            {
+            if keyword_matches(task, &needle) {
                 matches.push(index);
             }
         }

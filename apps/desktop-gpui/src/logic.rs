@@ -623,7 +623,7 @@ fn matches_selection_prepared(
     }
 }
 
-/// 可见性：选中态 + 隐藏已完成 + 关键词（标题/描述，大小写不敏感）。
+/// 可见性：选中态 + 隐藏已完成 + 关键词（标题/描述大小写不敏感 + 标题拼音）。
 pub fn is_visible(
     task: &TodoTaskListItem,
     selection: Selection,
@@ -660,11 +660,7 @@ fn is_visible_prepared(
     let Some(lower_keyword) = lower_keyword else {
         return true;
     };
-    contains_ci(&task.title, lower_keyword)
-        || task
-            .description
-            .as_deref()
-            .is_some_and(|description| contains_ci(description, lower_keyword))
+    keyword_matches(task, lower_keyword)
 }
 
 /// 确定不会因 `to_lowercase()` 改变的字符区间（中文/标点/假名/谚文等无大小写映射区）。
@@ -757,6 +753,30 @@ pub fn contains_ci(haystack: &str, lower_needle: &str) -> bool {
     } else {
         haystack.to_lowercase().contains(lower_needle)
     }
+}
+
+/// 标题拼音匹配（全拼 / 首字母）：仅纯 ASCII 字母查询走拼音通道
+/// （与 core `search_pinyin::is_pinyin_query` 同口径；全拼与首字母由 core
+/// 同一函数生成，非汉字原样保留）。查询统一转小写后比对。
+pub fn title_pinyin_matches(title: &str, query: &str) -> bool {
+    if !orbit_core::db::search_pinyin::is_pinyin_query(query) {
+        return false;
+    }
+    let needle = query.to_lowercase();
+    let (full, initials) = orbit_core::db::search_pinyin::pinyin_index_text(title);
+    full.contains(&needle) || initials.contains(&needle)
+}
+
+/// 列表关键词命中：标题/描述大小写不敏感子串 + 标题拼音全拼/首字母。
+///
+/// 倒排索引候选校验与全量扫描可见性共用同一判定，保证两条检索通道逐项等价。
+pub fn keyword_matches(task: &TodoTaskListItem, lower_query: &str) -> bool {
+    contains_ci(&task.title, lower_query)
+        || task
+            .description
+            .as_deref()
+            .is_some_and(|description| contains_ci(description, lower_query))
+        || title_pinyin_matches(&task.title, lower_query)
 }
 
 /// 大小写不敏感子串命中区间（原始文本字节范围，非重叠、升序、落在字符边界）。
