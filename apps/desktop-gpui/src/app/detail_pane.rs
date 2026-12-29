@@ -111,8 +111,26 @@ impl OrbitApp {
     ) -> AnyElement {
         let p = *p;
         let inner: AnyElement =
-            if let (Some(_), Some(view)) = (self.selected_task, self.detail_view.clone()) {
-                view.into_any_element()
+            if let (Some(task_id), Some(view)) = (self.selected_task, self.detail_view.clone()) {
+                let content = view.into_any_element();
+                if theme::reduced_motion() {
+                    content
+                } else {
+                    // 任务切换轻过渡：切换选中任务时内容轻落位（160ms 淡入 + 4px 上移）。
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(content)
+                        .with_animation(
+                            ("detail-switch", task_id as usize),
+                            Animation::new(std::time::Duration::from_millis(motion::SWITCH_MS)),
+                            |panel, progress| {
+                                let (opacity, offset) = motion::switch_reveal(progress);
+                                panel.opacity(opacity).top(px(offset))
+                            },
+                        )
+                        .into_any_element()
+                }
             } else {
                 div()
                     .size_full()

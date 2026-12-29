@@ -449,3 +449,17 @@ pub fn pop_scale(progress: f32) -> f32 {
 pub fn flash_opacity(progress: f32) -> f32 {
     (1. - progress.clamp(0., 1.)).powi(2)
 }
+
+// ───────────────────────── 内容切换轻过渡（R72） ─────────────────────────
+
+/// 内容切换轻过渡（详情换任务 / 设置换分区）时长（毫秒）。
+pub const SWITCH_MS: u64 = 160;
+
+/// 切换揭示姿态：返回 (opacity, 下移 px)。
+///
+/// 进度 0 → 0.60 不透明度 + 4px 下移，1 → 1.0 + 0（只做轻落位，不整块闪白；
+/// 越界进度夹紧到端点）。减弱动效由调用方跳过整段动画直接落位。
+pub fn switch_reveal(progress: f32) -> (f32, f32) {
+    let p = progress.clamp(0., 1.);
+    (0.60 + 0.40 * p, (1. - p) * 4.)
+}

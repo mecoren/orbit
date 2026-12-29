@@ -831,6 +831,17 @@ impl OrbitApp {
         self.finish_task_row(row, &p, id, done, selected, layout == TableLayout::List)
     }
 
+    /// 刚完成任务的一次性反馈代次（列表/看板/四象限共用；减弱动效/取消完成不播）。
+    pub(super) fn completion_flash_seq(&self, id: i64, done: bool) -> Option<u64> {
+        self.recent_completion.and_then(|(cid, at, seq)| {
+            (cid == id
+                && done
+                && !crate::theme::reduced_motion()
+                && at.elapsed() < std::time::Duration::from_millis(motion::POP_MS))
+            .then_some(seq)
+        })
+    }
+
     /// 任务行外壳：点击 / 键盘 / 多选 / 右键 / 手动排序拖拽与悬停、选中底色。
     ///
     /// 双行留白行与表格/Logbook 列式行共用，保证两套视觉下的行为、快捷键、
@@ -1170,13 +1181,7 @@ impl OrbitApp {
             row
         };
         // R67 完成反馈：刚完成的行播一次强调浅底淡出（减弱动效时跳过）。
-        let completion_key = self.recent_completion.and_then(|(cid, at, seq)| {
-            (cid == id
-                && !done
-                && !crate::theme::reduced_motion()
-                && at.elapsed() < std::time::Duration::from_millis(motion::POP_MS))
-            .then_some(seq)
-        });
+        let completion_key = self.completion_flash_seq(id, done);
         if let Some(seq) = completion_key {
             let selected_bg =
                 (selected || self.selected_ids.contains(&id)).then(|| p.accent_soft());

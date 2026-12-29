@@ -331,7 +331,7 @@ impl OrbitApp {
             content = content.child(meta);
         }
 
-        div()
+        let row = div()
             .id(("matrix-task", id as usize))
             .group(group.clone())
             .relative()
@@ -417,7 +417,24 @@ impl OrbitApp {
                             },
                         )),
                     ),
-            )
-            .into_any_element()
+            );
+        // R72 跨视图完成反馈：刚完成的四象限行与列表行同口径浅底淡出一次。
+        if let Some(seq) = self.completion_flash_seq(id, done) {
+            let accent = p.accent;
+            return row
+                .with_animation(
+                    ("matrix-completion-flash", seq),
+                    Animation::new(motion::duration(std::time::Duration::from_millis(
+                        motion::POP_MS,
+                    )))
+                    .with_easing(motion::spring_ease()),
+                    move |row, delta| {
+                        let progress = motion::spring_progress(delta);
+                        row.bg(accent.opacity(0.20 * motion::flash_opacity(progress)))
+                    },
+                )
+                .into_any_element();
+        }
+        row.into_any_element()
     }
 }

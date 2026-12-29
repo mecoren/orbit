@@ -10302,8 +10302,27 @@ impl Render for SettingsPage {
                 .as_ref()
                 .map(|(title, tint)| (title.as_str(), *tint)),
         );
+        let current = self.section;
         let section_content = if query.is_empty() {
-            self.render_section(&palette, window, cx)
+            let content = self.render_section(&palette, window, cx);
+            if theme::reduced_motion() {
+                content
+            } else {
+                // 分区切换轻过渡：淡入 + 4px 上移（与详情换任务同档，减弱动效直接落位）。
+                div()
+                    .relative()
+                    .w_full()
+                    .child(content)
+                    .with_animation(
+                        ElementId::Name(format!("settings-section-switch-{}", current.id()).into()),
+                        Animation::new(Duration::from_millis(crate::ui::motion::SWITCH_MS)),
+                        |panel, progress| {
+                            let (opacity, offset) = crate::ui::motion::switch_reveal(progress);
+                            panel.opacity(opacity).top(px(offset))
+                        },
+                    )
+                    .into_any_element()
+            }
         } else {
             self.search_results(&palette, cx)
         };
@@ -10311,7 +10330,6 @@ impl Render for SettingsPage {
             .error
             .as_ref()
             .map(|message| render_error_banner(&palette, message));
-        let current = self.section;
         let search_focused = self
             .section_search
             .read(cx)
