@@ -536,6 +536,11 @@ struct MenuState {
     sub_active: Option<usize>,
     /// 子菜单指针悬停行（与键盘 sub_active 分开）。
     sub_hovered: Option<usize>,
+    /// 指针是否停在子菜单卡面内（含内边距/滚动槽/禁用行）。
+    ///
+    /// GPUI 冒泡阶段逆序派发鼠标监听器：新目标的 hover(true) 可能先于旧行的
+    /// hover(false)。离开旧行/卡面时要靠该标记判断指针其实已进入子菜单，不再误收起。
+    sub_card_hovered: bool,
     sub: Option<Submenu>,
     sub_pending: Option<usize>,
     sub_token: u64,
@@ -715,6 +720,7 @@ impl MenuHost {
             hovered: None,
             sub_active: None,
             sub_hovered: None,
+            sub_card_hovered: false,
             sub: None,
             sub_pending: None,
             sub_token: self.sub_token,
@@ -859,6 +865,7 @@ impl MenuHost {
                 state.sub = None;
                 state.sub_active = None;
                 state.sub_hovered = None;
+                state.sub_card_hovered = false;
             }
         }
         cx.notify();
@@ -898,6 +905,8 @@ impl MenuHost {
         });
         // Argus：悬停打开子菜单只负责展开，不预亮首项、也不移动键盘焦点；
         // 键盘（Enter/→）打开才把首项设为键盘焦点。
+        // 注意不重置 sub_card_hovered：keep_open 子菜单项点击后重建会再进这里，
+        // 此时指针仍在卡面内，重置会把后续卡内 hover 误判成「已离开子菜单」。
         state.sub_hovered = None;
         if from_keyboard {
             state.sub_active = state.items.get(index).and_then(|item| {
@@ -943,6 +952,8 @@ impl MenuHost {
             state.sub_token = token;
             state.sub_pending = Some(index);
             state.sub = None;
+            state.sub_hovered = None;
+            state.sub_card_hovered = false;
         }
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -960,6 +971,33 @@ impl MenuHost {
             .ok();
         })
         .detach();
+    }
+
+    /// 主菜单行 hover 离开（行 on_hover 传入 hovered=false 时调用）。
+    ///
+    /// GPUI 冒泡阶段按注册逆序派发 `window.on_mouse_event` 监听器：同一帧里后绘制的
+    /// 目标行/子菜单卡 hover(true) 可能先于旧行的 hover(false)。旧行离开时若指针已
+    /// 落到别的行（hovered 已换新行）或子菜单卡内（sub_card_hovered），不得再按旧行
+    /// schedule_submenu——否则会把 sub_pending 抢回旧行，180ms 后悬停新行却展开旧行
+    /// 的子菜单。只有真正离开所有菜单交互区（空白/分隔线/菜单外）时，才取消本行
+    /// 待展开或安排收起本行已展开的子菜单。
+    fn on_main_row_hover_out(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        if state.hovered != Some(index) {
+            return;
+        }
+        let still_inside = state.sub_card_hovered || state.sub_hovered.is_some();
+        let owns_sub = state.sub.as_ref().is_some_and(|sub| sub.owner == index)
+            || state.sub_pending == Some(index);
+        if let Some(state) = &mut self.state {
+            state.hovered = None;
+        }
+        if !still_inside && owns_sub {
+            self.schedule_close(window, cx);
+        }
+        cx.notify();
     }
 
     /// 离开子菜单所属行 250ms 后收起；移回所属行或进入子菜单会递增 token 取消。
@@ -985,6 +1023,7 @@ impl MenuHost {
                     {
                         state.sub = None;
                         state.sub_hovered = None;
+                        state.sub_card_hovered = false;
                         cx.notify();
                     }
                 })
@@ -1049,6 +1088,8 @@ impl MenuHost {
                 state.active = Some(index as usize);
                 state.keyboard = true;
                 state.sub = None;
+                state.sub_hovered = None;
+                state.sub_card_hovered = false;
                 state.sub_pending = None;
                 self.sub_token += 1;
                 state.sub_token = self.sub_token;
@@ -1074,6 +1115,8 @@ impl MenuHost {
                     && state.sub_active.is_some()
                 {
                     state.sub = None;
+                    state.sub_hovered = None;
+                    state.sub_card_hovered = false;
                     state.sub_pending = None;
                     self.sub_token += 1;
                     state.sub_token = self.sub_token;
@@ -1102,6 +1145,8 @@ impl MenuHost {
                         self.sub_token += 1;
                         if let Some(state) = &mut self.state {
                             state.sub = None;
+                            state.sub_hovered = None;
+                            state.sub_card_hovered = false;
                             state.sub_pending = None;
                             state.sub_token = self.sub_token;
                         }
@@ -1320,39 +1365,50 @@ impl MenuHost {
                 .when(!item.disabled, |row| {
                     if submenu {
                         row.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                            if let Some(state) = &mut this.state {
-                                if *hovered {
-                                    state.sub_hovered = Some(index);
-                                } else if state.sub_hovered == Some(index) {
-                                    state.sub_hovered = None;
-                                }
-                            }
                             if *hovered {
-                                // 进入子菜单取消离开所属行时排上的 250ms 收起。
+                                if let Some(state) = &mut this.state {
+                                    state.sub_hovered = Some(index);
+                                }
+                                // 进入子菜单取消离开所属行/卡面时排上的 250ms 收起。
                                 this.sub_token += 1;
                                 if let Some(state) = &mut this.state {
                                     state.sub_token = this.sub_token;
                                     state.sub_pending = None;
                                 }
+                                cx.notify();
                             } else {
-                                this.schedule_close(window, cx);
+                                // 离开子菜单行：同一帧里新行的 hover(true) 可能先到
+                                // （sub_hovered 已是新行），或指针仍停在卡面内（内边距/
+                                // 分隔线/禁用行，卡面仍 hover），这些情况都不收起。
+                                let left_submenu = this.state.as_ref().is_some_and(|state| {
+                                    state.sub_hovered == Some(index) && !state.sub_card_hovered
+                                });
+                                if let Some(state) = &mut this.state
+                                    && state.sub_hovered == Some(index)
+                                {
+                                    state.sub_hovered = None;
+                                }
+                                if left_submenu {
+                                    this.schedule_close(window, cx);
+                                }
+                                cx.notify();
                             }
-                            cx.notify();
                         }))
                     } else {
                         let owner = index;
                         row.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                            if let Some(state) = &mut this.state {
-                                if *hovered {
+                            if *hovered {
+                                if let Some(state) = &mut this.state {
                                     state.hovered = Some(owner);
-                                } else if state.hovered == Some(owner) {
-                                    state.hovered = None;
                                 }
+                                // 悬停有子菜单的行排展开，无子菜单的行排收起；
+                                // 回到所属行会递增 token 取消（Argus 同口径）。
+                                this.schedule_submenu(owner, window, cx);
+                                cx.notify();
+                            } else {
+                                // 离开行绝不重排展开（见 on_main_row_hover_out）。
+                                this.on_main_row_hover_out(owner, window, cx);
                             }
-                            // 悬停任一主行都重排：有子菜单项开子菜单，否则 250ms 收起；
-                            // 回到所属行会递增 token 取消（Argus 同口径）。
-                            this.schedule_submenu(owner, window, cx);
-                            cx.notify();
                         }))
                     }
                 })
@@ -1445,16 +1501,22 @@ impl MenuHost {
         }
         if submenu {
             // Argus menus.rs 1282-1286：指针进入子菜单卡面（含内边距/滚动槽）
-            // 同样算仍在子菜单，取消离开所属行时排上的 250ms 收起。
-            card = card.on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+            // 同样算仍在子菜单，取消离开所属行时排上的 250ms 收起；离开卡面则
+            // 排收起（滑回主菜单行/另一子菜单行时，目标 enter 会以新 token 覆盖）。
+            card = card.on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                if let Some(state) = &mut this.state {
+                    state.sub_card_hovered = *hovered;
+                }
                 if *hovered {
                     this.sub_token += 1;
                     if let Some(state) = &mut this.state {
                         state.sub_token = this.sub_token;
                         state.sub_pending = None;
                     }
-                    cx.notify();
+                } else {
+                    this.schedule_close(window, cx);
                 }
+                cx.notify();
             }));
         }
         if scrollable {

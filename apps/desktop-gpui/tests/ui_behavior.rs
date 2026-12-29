@@ -199,6 +199,128 @@ fn menu_escape_closes_without_action(cx: &mut TestAppContext) {
     );
 }
 
+/// 菜单指针悬停辅助：推进测试调度器时钟让子菜单 180ms 延时到期，再重绘。
+fn settle_menu_hover(cx: &mut gpui::VisualTestContext, millis: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(millis));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+/// 二级菜单归属判定：指针从「优先级：高」行移到「修改标签」行后，应展开新行的
+/// 标签子菜单；旧行的 hover(false) 后到不得把待展开项抢回旧行。
+#[gpui::test]
+fn menu_hover_switches_to_new_rows_submenu(cx: &mut TestAppContext) {
+    let activated = Rc::new(Cell::new(None::<&'static str>));
+    let (host, cx) = cx.add_window_view(|window, cx| MenuHost::new(window, cx));
+
+    let priority_children = ["无", "低", "中", "高", "紧急", "立即处理"]
+        .into_iter()
+        .map(|label| {
+            let activated = activated.clone();
+            MenuItem::new(label).on_click(move |_, _| {
+                activated.set(Some("priority"));
+            })
+        })
+        .collect();
+    let items = vec![
+        MenuItem::new("打开详情"),
+        MenuItem::new("优先级：高").children(priority_children),
+        MenuItem::new("修改标签").children(vec![MenuItem::new("标签A").on_click({
+            let activated = activated.clone();
+            move |_, _| activated.set(Some("tag"))
+        })]),
+        MenuItem::new("删除任务"),
+    ];
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                MenuAnchor::Point(point(px(24.), px(24.))),
+                items,
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    // 悬停「优先级：高」（行 1 中心 y=74）并等子菜单展开。
+    cx.update(|window, cx| dispatch_pointer_move(window, 40., 74., false, cx));
+    settle_menu_hover(cx, 300);
+    // 下移到「修改标签」（行 2 中心 y=104）。
+    cx.update(|window, cx| dispatch_pointer_move(window, 40., 104., false, cx));
+    settle_menu_hover(cx, 300);
+
+    // 直接点击当前已渲染子菜单区域（x=182 起，行 2 对应的首项中心 y≈104）：
+    // 不先派发 MouseMove，避免移动本身改变悬停状态，测的就是「此刻展开的是哪张子菜单」。
+    cx.update(|window, cx| {
+        dispatch_pointer_down(window, 200., 104., 1, cx);
+        dispatch_pointer_up(window, 200., 104., cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        activated.get(),
+        Some("tag"),
+        "悬停「修改标签」后应展开标签子菜单，而非仍展示「优先级」子菜单"
+    );
+}
+
+/// 子菜单内部移动：从一项滑到另一项后子菜单保持展开，点击新项触发其动作。
+#[gpui::test]
+fn menu_hover_within_submenu_keeps_it_open(cx: &mut TestAppContext) {
+    let activated = Rc::new(Cell::new(None::<&'static str>));
+    let (host, cx) = cx.add_window_view(|window, cx| MenuHost::new(window, cx));
+
+    let items = vec![
+        MenuItem::new("优先级").children(vec![
+            MenuItem::new("高").on_click({
+                let activated = activated.clone();
+                move |_, _| activated.set(Some("high"))
+            }),
+            MenuItem::new("低").on_click({
+                let activated = activated.clone();
+                move |_, _| activated.set(Some("low"))
+            }),
+        ]),
+        MenuItem::new("删除任务"),
+    ];
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        host.update(cx, |host, cx| {
+            host.open(
+                MenuAnchor::Point(point(px(24.), px(24.))),
+                items,
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    // 悬停主行 0（中心 y=44）展开子菜单。
+    cx.update(|window, cx| dispatch_pointer_move(window, 40., 44., false, cx));
+    settle_menu_hover(cx, 300);
+    // 移入子菜单首项（y=44），再滑到次项（y=74）。
+    cx.update(|window, cx| dispatch_pointer_move(window, 200., 44., false, cx));
+    settle_menu_hover(cx, 300);
+    cx.update(|window, cx| dispatch_pointer_move(window, 200., 74., false, cx));
+    settle_menu_hover(cx, 300);
+
+    cx.update(|window, cx| {
+        dispatch_pointer_down(window, 200., 74., 1, cx);
+        dispatch_pointer_up(window, 200., 74., cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        activated.get(),
+        Some("low"),
+        "子菜单内移动后应保持展开，点击次项应触发其动作"
+    );
+}
+
 /// A29-11：选择浮层的键盘路径由宿主 `handle_key` 承担（焦点由触发钮保留）。
 #[gpui::test]
 fn select_host_steps_and_picks_with_keyboard(cx: &mut TestAppContext) {
