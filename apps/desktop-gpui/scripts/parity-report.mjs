@@ -243,7 +243,7 @@ check("e2e-visual", "到屏 e2e 冒烟 + 视觉回归基线资产", () => {
     "quick-add-input",
     "search-input",
     "command-palette-input",
-    "settings-font-family-input",
+    "settings-font-family-select",
     "create-title-input",
     "E2E_SMOKE_OK",
   ]) {

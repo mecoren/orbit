@@ -5,7 +5,7 @@
 #
 # 覆盖 docs/40 F7 / G-P2-1 的主路径到屏链路：
 #   快速添加两条任务 → 勾选完成（隐藏已完成）→ 搜索过滤/清空 → 命令面板
-#   → 设置页（字体家族输入）→ 新建任务抽屉（Esc 不落库）→ 全部步骤有 UIA 断言。
+#   → 设置页（字体家族下拉）→ 新建任务抽屉（Esc 不落库）→ 全部步骤有 UIA 断言。
 # 只写临时数据目录；退出码 0 = 全链路通过；1 = 失败。
 
 param(
@@ -273,12 +273,12 @@ try {
         Check "命令面板 Esc 关闭" ($closed -eq $null)
     }
 
-    # 6. 设置页：Ctrl+, 打开，字体家族输入框（本轮 U4）可见。
+    # 6. 设置页：Ctrl+, 打开，字体家族下拉框（本轮 U4）可见。
     [OrbitE2e]::SetForegroundWindow($hwnd) | Out-Null
     Start-Sleep -Milliseconds 100
     [System.Windows.Forms.SendKeys]::SendWait("^,")
-    $font = Find-ById "settings-font-family-input" 6000
-    Check "设置页打开且字体家族输入可见（Ctrl+,）" ($font -ne $null)
+    $font = Find-ById "settings-font-family-select" 6000
+    Check "设置页打开且字体家族下拉可见（Ctrl+,）" ($font -ne $null)
 
     # 7. 新建任务抽屉：Ctrl+N 打开、标题输入可见、Esc 取消不落库。
     [OrbitE2e]::SetForegroundWindow($hwnd) | Out-Null

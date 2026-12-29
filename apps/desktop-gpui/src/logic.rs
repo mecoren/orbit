@@ -3768,3 +3768,45 @@ pub fn describe_activity(action: &str, detail: &str) -> String {
     }
     base.to_string()
 }
+
+/// 字体家族下拉选项与当前选中下标（设置页外观分区）。
+///
+/// 首项恒为 `None`（系统默认）；其后为去重、按名称排序的已安装字体。
+/// 当前设置若不在已安装列表中（例如从其他设备同步而来），插到首项之后并选中，
+/// 避免把已生效的字体误显示成「系统默认」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFamilyChoices {
+    pub choices: Vec<Option<String>>,
+    pub selected: usize,
+}
+
+/// 构造字体家族下拉数据：`installed` 来自平台文本系统的已安装字体族。
+pub fn font_family_choices(current: Option<&str>, installed: &[String]) -> FontFamilyChoices {
+    let current = current.map(str::trim).filter(|name| !name.is_empty());
+    let mut families: Vec<String> = Vec::new();
+    for name in installed {
+        let name = name.trim();
+        if name.is_empty() || families.iter().any(|seen| seen.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        families.push(name.to_string());
+    }
+    families.sort_by_cached_key(|name| name.to_lowercase());
+    let selected = match current {
+        None => 0,
+        Some(current) => match families
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(current))
+        {
+            Some(index) => index + 1,
+            None => {
+                families.insert(0, current.to_string());
+                1
+            }
+        },
+    };
+    let mut choices = Vec::with_capacity(families.len() + 1);
+    choices.push(None);
+    choices.extend(families.into_iter().map(Some));
+    FontFamilyChoices { choices, selected }
+}

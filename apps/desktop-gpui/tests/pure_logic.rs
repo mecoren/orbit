@@ -3865,6 +3865,49 @@ fn settings_preserve_theme_preset_across_shared_sync() {
     );
 }
 
+/// 字体家族下拉选项：系统默认置顶、已安装去重排序、未安装的当前值保留并选中。
+#[test]
+fn font_family_choices_default_installed_and_uninstalled_current() {
+    let installed = vec![
+        "Segoe UI".to_string(),
+        "Arial".to_string(),
+        "Arial".to_string(),
+        "Microsoft YaHei UI".to_string(),
+        "  ".to_string(),
+    ];
+
+    let default = logic::font_family_choices(None, &installed);
+    assert_eq!(
+        default.choices,
+        vec![
+            None,
+            Some("Arial".to_string()),
+            Some("Microsoft YaHei UI".to_string()),
+            Some("Segoe UI".to_string()),
+        ]
+    );
+    assert_eq!(default.selected, 0);
+
+    let installed_pick = logic::font_family_choices(Some("  segoe ui "), &installed);
+    assert_eq!(installed_pick.selected, 3);
+    assert_eq!(
+        installed_pick.choices[installed_pick.selected].as_deref(),
+        Some("Segoe UI")
+    );
+
+    let custom = logic::font_family_choices(Some("DengXian"), &installed);
+    assert_eq!(custom.choices[1].as_deref(), Some("DengXian"));
+    assert_eq!(custom.selected, 1);
+    assert_eq!(
+        custom
+            .choices
+            .iter()
+            .filter(|choice| choice.as_deref() == Some("DengXian"))
+            .count(),
+        1
+    );
+}
+
 /// 字体家族设置：共享偏好往返 + 主题字体槽生效/清除（U4 字体三轴之家族轴）。
 #[test]
 fn font_family_setting_roundtrips_shared_and_drives_theme_font() {

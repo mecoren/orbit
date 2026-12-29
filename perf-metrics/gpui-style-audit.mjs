@@ -159,10 +159,10 @@ ok(
     /theme\.font_family = fonts::active_sans\(\)/.test(theme),
 );
 ok(
-  "字体家族外观页输入/应用/清除",
+  "字体家族外观页下拉选择",
   /fn font_family_row\(/.test(settingsView) &&
-    settingsView.includes("settings-font-family-apply") &&
-    settingsView.includes("settings-font-family-clear") &&
+    settingsView.includes("settings-font-family-select") &&
+    /ui::select::select_button/.test(settingsView) &&
     /FontFamilyChanged/.test(settingsView),
 );
 ok(
@@ -393,7 +393,7 @@ for (const anchor of [
   "search-input",
   "quick-add-input",
   "new-project-input",
-  "settings-font-family-input",
+  "settings-font-family-select",
   "command-palette-input",
   "create-title-input",
   "detail-title-input",

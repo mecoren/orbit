@@ -410,8 +410,8 @@ pub struct SettingsPage {
     todo_prefs_loaded: bool,
     digest_enabled: bool,
     digest_time: Entity<InputState>,
-    /// 字体家族输入框（外观分区；空 = 系统默认 sans）。
-    font_family_input: Entity<InputState>,
+    /// 已安装字体家族缓存（外观分区首次渲染时懒加载；None = 未加载）。
+    font_families: Option<Vec<String>>,
     /// 今日摘要实时预览（due_today / overdue / done_today）。
     digest_preview: Option<orbit_core::api::digest_api::DigestSummary>,
     /// 每日摘要输入框的异步预填值（下一帧写入 InputState）。
@@ -728,25 +728,6 @@ impl SettingsPage {
                 .masked(true)
         });
         let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
-        let initial_font_family = settings.font_family.clone();
-        let font_family_input = cx.new(|cx| {
-            let mut state =
-                InputState::new(window, cx).placeholder("系统默认（如 Microsoft YaHei UI）");
-            if let Some(family) = initial_font_family.as_deref() {
-                state.set_value(family, window, cx);
-            }
-            state
-        });
-        let font_family_sub = cx.subscribe_in(
-            &font_family_input,
-            window,
-            |this, _input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let value = this.font_family_input.read(cx).value().trim().to_string();
-                    this.apply_font_family((!value.is_empty()).then_some(value), cx);
-                }
-            },
-        );
         let backup_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let backup_day = cx.new(|cx| InputState::new(window, cx).placeholder("1-28"));
         let backup_minute = cx.new(|cx| InputState::new(window, cx).placeholder("0-59"));
@@ -895,7 +876,7 @@ impl SettingsPage {
             todo_prefs_loaded: false,
             digest_enabled: false,
             digest_time,
-            font_family_input,
+            font_families: None,
             digest_preview: None,
             digest_prefill: None,
             template_editor_open: false,
@@ -948,7 +929,7 @@ impl SettingsPage {
             conflict_expanded: None,
             confirm_clear_conflicts: false,
             conflicts_pending_only: true,
-            subscriptions: vec![section_search_sub, font_family_sub, search_interceptor],
+            subscriptions: vec![section_search_sub, search_interceptor],
         };
         // 验收钩子（只读环境变量，与 ORBIT_START_* 同族）：
         // 让截图批采能展开同步账本。
@@ -6389,6 +6370,10 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.font_families.is_none() {
+            // 平台字体枚举只需一次：缓存到页面实体，避免每次重绘都扫描系统字体。
+            self.font_families = Some(cx.text_system().all_font_names());
+        }
         let mode = match self.settings.theme_mode.as_str() {
             "dark" => "dark",
             "light" => "light",
@@ -6417,7 +6402,7 @@ impl SettingsPage {
                 window,
                 cx,
             ))
-            .child(self.font_family_row(p, window, cx))
+            .child(self.font_family_row(p, cx))
             .child(segmented_row(
                 p,
                 "字号",
@@ -9582,64 +9567,49 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    /// 外观分区：字体家族输入行（空 = 系统默认；回车/应用生效，清除恢复默认）。
-    fn font_family_row(&self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let focused = self
-            .font_family_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
+    /// 外观分区：字体家族下拉行（首项系统默认；选择即应用并落盘）。
+    fn font_family_row(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let installed = self.font_families.as_deref().unwrap_or(&[]);
+        let selection =
+            crate::logic::font_family_choices(self.settings.font_family.as_deref(), installed);
+        let current_label: SharedString = match selection.choices.get(selection.selected) {
+            Some(Some(family)) => family.clone().into(),
+            _ => "系统默认".into(),
+        };
+        let options: Vec<crate::ui::select::SelectOption> = selection
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(index, choice)| {
+                let label: SharedString = match choice {
+                    Some(family) => family.clone().into(),
+                    None => "系统默认".into(),
+                };
+                crate::ui::select::SelectOption::new(label, index == selection.selected)
+            })
+            .collect();
+        let choices = std::rc::Rc::new(selection.choices);
+        let entity = cx.entity();
+        let on_pick = move |index: usize, _window: &mut Window, cx: &mut App| {
+            let Some(family) = choices.get(index).cloned() else {
+                return;
+            };
+            entity.update(cx, |this, cx| this.apply_font_family(family, cx));
+        };
         row_frame(p, false)
             .child(label_cell(p, "字体家族"))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_MD))
-                    .child(
-                        div().flex_1().min_w_0().child(crate::ui::field::field(
-                            p,
-                            crate::ui::field::input(&self.font_family_input)
-                                .appearance(false)
-                                .bordered(false)
-                                .accessibility_id("settings-font-family-input")
-                                .aria_label("字体家族"),
-                            crate::ui::field::FieldKind::Boxed,
-                            focused,
-                        )),
+                div().flex_1().min_w_0().flex().justify_end().child(
+                    crate::ui::select::select_button(
+                        p,
+                        cx,
+                        "settings-font-family-select",
+                        current_label,
+                        options,
+                        on_pick,
                     )
-                    .child(
-                        widgets::button_small(
-                            p,
-                            "settings-font-family-apply",
-                            "应用",
-                            ButtonKind::Secondary,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _window, cx| {
-                                let value =
-                                    this.font_family_input.read(cx).value().trim().to_string();
-                                this.apply_font_family((!value.is_empty()).then_some(value), cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        widgets::button_small(
-                            p,
-                            "settings-font-family-clear",
-                            "清除",
-                            ButtonKind::Ghost,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| {
-                                this.font_family_input
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                                this.apply_font_family(None, cx);
-                            },
-                        )),
-                    ),
+                    .accessibility_id("settings-font-family-select"),
+                ),
             )
             .into_any_element()
     }
