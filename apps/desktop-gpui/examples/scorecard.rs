@@ -446,7 +446,7 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     ];
     sample_indices.sort_unstable();
     sample_indices.dedup();
-    for index in sample_indices {
+    for &index in &sample_indices {
         if let Some(task_id) = local_snapshot.tasks.get(index).map(|task| task.id) {
             local_snapshot.attach_label_local(task_id, rare_label_id);
         }
@@ -559,6 +559,123 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     assert_eq!(
         indexed_label_projection.rows.len(),
         full_label_projection.rows.len()
+    );
+
+    // 6c) 项目反查索引：稀有项目（命中 3 条）对照全表逐任务扫 project_id 与候选投影。
+    let rare_project_id = 900_000_991_i64;
+    for index in &sample_indices {
+        if let Some(mut task) = local_snapshot.tasks.get(*index).cloned() {
+            task.project_id = Some(rare_project_id);
+            local_snapshot.replace_task_local(task, now_ms);
+        }
+    }
+    let rare_project_hits = local_snapshot.project_task_indices(rare_project_id).len();
+    assert_eq!(
+        rare_project_hits,
+        local_snapshot.tasks.len().min(3),
+        "稀有项目命中数"
+    );
+    let rare_project_scope: HashSet<i64> = HashSet::from([rare_project_id]);
+    let mut project_scan_ms = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let mut hits = 0usize;
+        for task in &local_snapshot.tasks {
+            if task
+                .project_id
+                .is_some_and(|project_id| rare_project_scope.contains(&project_id))
+            {
+                hits += 1;
+            }
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        black_box(hits);
+        project_scan_ms.push(elapsed);
+    }
+    let project_lookup_iterations = 2000usize;
+    let mut project_index_ms_runs = Vec::new();
+    let mut project_index_alloc_runs = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        for _ in 0..project_lookup_iterations {
+            let hits = local_snapshot
+                .project_task_indices(black_box(rare_project_id))
+                .len();
+            black_box(hits);
+        }
+        project_index_ms_runs
+            .push(started.elapsed().as_secs_f64() * 1000.0 / project_lookup_iterations as f64);
+        project_index_alloc_runs.push(total_alloc() / project_lookup_iterations as u64);
+    }
+    let project_prefilter = |task: &orbit_core::models::business::TodoTaskListItem| {
+        task.project_id
+            .is_some_and(|project_id| rare_project_scope.contains(&project_id))
+    };
+    let mut project_projection_scan_ms = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let projection = logic::build_list_projection(
+            &local_snapshot.tasks,
+            selection,
+            &prefs,
+            "",
+            &collapsed,
+            Some(&project_prefilter),
+        );
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        black_box((projection.rows.len(), projection.indices.len()));
+        project_projection_scan_ms.push(elapsed);
+    }
+    let rare_project_candidates = local_snapshot.project_task_indices(rare_project_id);
+    // 1000 次均摊压噪：候选投影单次仅 4µs 级，迭代过少易被调度抖动放大出 ≠1000× 的假红线。
+    let project_projection_iterations = 1000usize;
+    let mut project_projection_index_ms_runs = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let mut sink = 0usize;
+        for _ in 0..project_projection_iterations {
+            let projection = logic::build_list_projection_indexed(
+                &local_snapshot.tasks,
+                None,
+                Some(rare_project_candidates),
+                selection,
+                &prefs,
+                "",
+                &collapsed,
+                Some(&project_prefilter),
+            );
+            sink = sink.wrapping_add(projection.rows.len() + projection.indices.len());
+            black_box(sink);
+        }
+        project_projection_index_ms_runs
+            .push(started.elapsed().as_secs_f64() * 1000.0 / project_projection_iterations as f64);
+    }
+    let full_project_projection = logic::build_list_projection(
+        &local_snapshot.tasks,
+        selection,
+        &prefs,
+        "",
+        &collapsed,
+        Some(&project_prefilter),
+    );
+    let indexed_project_projection = logic::build_list_projection_indexed(
+        &local_snapshot.tasks,
+        None,
+        Some(rare_project_candidates),
+        selection,
+        &prefs,
+        "",
+        &collapsed,
+        Some(&project_prefilter),
+    );
+    assert_eq!(
+        indexed_project_projection.indices, full_project_projection.indices,
+        "项目候选投影必须与全量扫描同序"
+    );
+    assert_eq!(
+        indexed_project_projection.rows.len(),
+        full_project_projection.rows.len()
     );
     drop(local_snapshot);
 
@@ -840,6 +957,29 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         "labelProjectionIndexMs".into(),
         json!(round_precise(
             median(&mut label_projection_index_ms_runs),
+            6
+        )),
+    );
+    out.insert(
+        "projectFilterScanMs".into(),
+        json!(round_precise(median(&mut project_scan_ms), 4)),
+    );
+    out.insert(
+        "projectFilterIndexMs".into(),
+        json!(round_precise(median(&mut project_index_ms_runs), 7)),
+    );
+    out.insert(
+        "projectFilterIndexAllocBytes".into(),
+        json!(median_u64(&mut project_index_alloc_runs)),
+    );
+    out.insert(
+        "projectProjectionScanMs".into(),
+        json!(round_precise(median(&mut project_projection_scan_ms), 4)),
+    );
+    out.insert(
+        "projectProjectionIndexMs".into(),
+        json!(round_precise(
+            median(&mut project_projection_index_ms_runs),
             6
         )),
     );

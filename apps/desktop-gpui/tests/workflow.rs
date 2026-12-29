@@ -456,6 +456,76 @@ fn local_snapshot_patches_match_full_reload() {
                 "{stage}: reverse label ids for {label_id}"
             );
         }
+        // 项目反查索引：升序 + 与任务 project_id 双向一致 + 全覆盖 + 按项目命中的 id 集合对拍。
+        for (project_id, indices) in &local.project_task_index {
+            assert!(
+                !indices.is_empty(),
+                "{stage}: empty reverse project index entry for {project_id}"
+            );
+            assert!(
+                indices.windows(2).all(|pair| pair[0] < pair[1]),
+                "{stage}: reverse project index order for {project_id}"
+            );
+            for &index in indices {
+                assert_eq!(
+                    local.tasks[index].project_id,
+                    Some(*project_id),
+                    "{stage}: reverse project index points at wrong project"
+                );
+            }
+        }
+        assert!(
+            local
+                .ungrouped_task_index
+                .windows(2)
+                .all(|pair| pair[0] < pair[1]),
+            "{stage}: ungrouped index order"
+        );
+        let covered: usize = local
+            .project_task_index
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+            + local.ungrouped_task_index.len();
+        assert_eq!(
+            covered,
+            local.tasks.len(),
+            "{stage}: project index coverage"
+        );
+        for (index, task) in local.tasks.iter().enumerate() {
+            match task.project_id {
+                Some(project_id) => assert!(
+                    local
+                        .project_task_indices(project_id)
+                        .binary_search(&index)
+                        .is_ok(),
+                    "{stage}: project index missing task {project_id}"
+                ),
+                None => assert!(
+                    local.ungrouped_task_indices().binary_search(&index).is_ok(),
+                    "{stage}: ungrouped index missing entry"
+                ),
+            }
+        }
+        let project_keys: std::collections::BTreeSet<Option<i64>> =
+            local.tasks.iter().map(|task| task.project_id).collect();
+        for key in project_keys {
+            let ids_of = |snapshot: &Snapshot| -> std::collections::BTreeSet<i64> {
+                let indices: &[usize] = match key {
+                    Some(project_id) => snapshot.project_task_indices(project_id),
+                    None => snapshot.ungrouped_task_indices(),
+                };
+                indices
+                    .iter()
+                    .filter_map(|index| snapshot.tasks.get(*index).map(|task| task.id))
+                    .collect()
+            };
+            assert_eq!(
+                ids_of(local),
+                ids_of(truth),
+                "{stage}: reverse project ids for {key:?}"
+            );
+        }
         assert_eq!(
             local.reminder_task_ids, truth.reminder_task_ids,
             "{stage}: reminder ids"
@@ -811,6 +881,42 @@ fn local_snapshot_patches_match_full_reload() {
             .await
             .expect("snapshot after batch label detach");
         assert_equivalent(&local, &truth, "after batch label detach");
+
+        // 11) 更换项目本地替换：项目反查索引在「原项目 → 未分组 → 另一项目」间迁移。
+        let move_id = truth
+            .tasks
+            .iter()
+            .find(|task| task.project_id.is_some())
+            .expect("seed task with project")
+            .id;
+        let original_project = truth.tasks[truth.task_by_id[&move_id]].project_id;
+        let other_project = truth
+            .projects
+            .iter()
+            .map(|project| project.id)
+            .find(|id| Some(*id) != original_project)
+            .expect("second seed project");
+        for (target, label) in [(None, "ungrouped"), (Some(other_project), "other project")] {
+            service::update_task_patch(&pool, move_id, serde_json::json!({ "project_id": target }))
+                .await
+                .expect("update task project");
+            let truth = service::load_snapshot(&pool)
+                .await
+                .expect("snapshot after project move");
+            let moved_row = truth
+                .tasks
+                .iter()
+                .find(|task| task.id == move_id)
+                .expect("moved task")
+                .clone();
+            assert_eq!(moved_row.project_id, target, "target project mismatch");
+            local.replace_task_local(moved_row, now);
+            assert_equivalent(
+                &local,
+                &truth,
+                &format!("after local project move to {label}"),
+            );
+        }
 
         pool.close().await;
     });

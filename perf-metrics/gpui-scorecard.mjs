@@ -123,9 +123,16 @@ function checkSourceGuards() {
         errors.push(`app/queries.rs 残留整表任务 clone 路径 ${forbidden}（视图必须按下标借用快照）`);
       }
     }
-    for (const required of ["build_list_projection_indexed", "snapshot.search_index()", "snapshot.label_task_indices("]) {
+    for (const required of [
+      "build_list_projection_indexed",
+      "snapshot.search_index()",
+      "snapshot.label_task_indices(",
+      "project_scope_candidates(",
+      "project_task_indices(",
+      "ungrouped_task_indices()",
+    ]) {
       if (!queries.includes(required)) {
-        errors.push(`app/queries.rs 缺少索引投影路径 ${required}（关键词/标签筛选必须走内存索引）`);
+        errors.push(`app/queries.rs 缺少索引投影路径 ${required}（关键词/标签/项目筛选必须走内存索引）`);
       }
     }
     if (/\blogic::build_list_projection\(/.test(queries)) {
@@ -148,6 +155,13 @@ function checkSourceGuards() {
       "pub fn label_task_indices",
       "fn label_index_insert",
       "fn label_index_remove",
+      "project_task_index",
+      "ungrouped_task_index",
+      "pub fn project_task_indices",
+      "pub fn ungrouped_task_indices",
+      "fn project_index_insert",
+      "fn project_index_remove",
+      "TODAY_ZERO_CACHE",
     ]) {
       if (!service.includes(required)) {
         errors.push(`service.rs 缺少索引接线 ${required}`);
@@ -193,8 +207,26 @@ function checkSourceGuards() {
     if (!logicSource.includes("extra_candidates")) {
       errors.push("logic.rs 缺少标签候选集参数 extra_candidates（标签筛选必须走反查索引候选集）");
     }
+    if (!logicSource.includes("BOUNDS_CACHE")) {
+      errors.push("logic.rs QuickViewBounds 缺少线程本地缓存（投影热路径不得每次重做 chrono 日界换算）");
+    }
+    const projectionBody = extractFunctionBody(logicSource, "build_list_projection_with_candidates");
+    if (!projectionBody) {
+      errors.push("logic.rs 找不到 build_list_projection_with_candidates");
+    } else if (/chrono::Local::now/.test(projectionBody)) {
+      errors.push("build_list_projection_with_candidates 仍在用 chrono::Local::now（热路径必须走 date_utils::now_ms）");
+    }
   } catch (error) {
     errors.push(`源码守卫读不到 logic.rs: ${error.message}`);
+  }
+  const dateUtilsPath = path.join(SHELL_SRC, "date_utils.rs");
+  try {
+    const dateUtils = fs.readFileSync(dateUtilsPath, "utf8");
+    if (!/pub fn now_ms\(\)[\s\S]{0,420}SystemTime::now\(\)/.test(dateUtils)) {
+      errors.push("date_utils.rs::now_ms 必须直读 SystemTime（渲染/投影热路径不得走 chrono 本地时区换算）");
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 date_utils.rs: ${error.message}`);
   }
   const tablePath = path.join(SHELL_SRC, "views", "table.rs");
   try {

@@ -746,6 +746,8 @@ pub struct OrbitApp {
     sidebar_tree_cache: SidebarTreeCache,
     /// 项目根 → 自身+全部后代 id（snapshot_rev 键；侧栏每行查 O(1)）。
     project_scope_cache: ProjectScopeCache,
+    /// 项目根 → 作用域任务快照下标候选（升序；snapshot_rev 键；投影按需懒算）。
+    project_candidates_cache: ProjectCandidatesCache,
     /// 每个项目「含全部后代」的未完成数（N4：侧栏行 O(1) 查，快照代次失效）。
     #[allow(clippy::type_complexity)]
     project_undone_totals: std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, i64>>)>>,
@@ -1200,6 +1202,8 @@ type SavedFilterEntry = (
 type SavedFilterCache = std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<SavedFilterEntry>>)>>;
 type ProjectScopeCache =
     std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, std::rc::Rc<HashSet<i64>>>>)>>;
+type ProjectCandidatesCache =
+    std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, std::rc::Rc<Vec<usize>>>>)>>;
 type ReviewDueCache = std::cell::RefCell<Option<(u64, i64, std::rc::Rc<HashSet<i64>>)>>;
 type QuickRefsCache = std::cell::RefCell<
     Option<(
@@ -1530,6 +1534,7 @@ impl OrbitApp {
             saved_filter_cache: std::cell::RefCell::new(None),
             sidebar_tree_cache: std::cell::RefCell::new(None),
             project_scope_cache: std::cell::RefCell::new(None),
+            project_candidates_cache: std::cell::RefCell::new(None),
             project_undone_totals: std::cell::RefCell::new(None),
             timeline_cache: std::cell::RefCell::new(None),
             review_due_cache: std::cell::RefCell::new(None),
