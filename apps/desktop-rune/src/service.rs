@@ -158,6 +158,8 @@ pub struct Snapshot {
     pub counts_valid: bool,
     /// 今日条聚合（装载初始化 + 本地写增量维护；读取 O(1)，不逐帧扫全表）。
     pub today_load: crate::logic::TodayLoad,
+    /// 关键词倒排索引（首次 ≥2 字符关键词查询时懒构建；本地写按快照下标增量维护）。
+    pub search_index: Option<Box<crate::search_index::TaskSearchIndex>>,
 }
 
 /// 项目域局部快照：项目增删改归档/回顾节奏写后只重载这三块，不重拉全部任务。
@@ -227,6 +229,31 @@ impl Snapshot {
     /// 任务首标签 id（批量切主标签/冲突收敛用；与装载投影 ORDER BY l.id 同序）。
     pub fn task_primary_label(&self, task_id: i64) -> Option<i64> {
         self.task_label_ids(task_id).first().copied()
+    }
+
+    /// 懒惰构建并取关键词倒排索引（首次 ≥2 字符关键词查询才付出构建成本）。
+    pub fn ensure_search_index(&mut self) -> &crate::search_index::TaskSearchIndex {
+        if self.search_index.is_none() {
+            self.search_index = Some(Box::new(crate::search_index::TaskSearchIndex::build(
+                &self.tasks,
+            )));
+        }
+        self.search_index
+            .as_deref()
+            .expect("search index just built")
+    }
+
+    /// 关键词精确命中（≥2 字符走倒排索引候选；1 字符/空返回 None 交回全量扫描）。
+    pub fn search_matching_indices(&mut self, keyword: &str) -> Option<Vec<usize>> {
+        if keyword.chars().count() < 2 {
+            return None;
+        }
+        if self.search_index.is_none() {
+            let index = crate::search_index::TaskSearchIndex::build(&self.tasks);
+            self.search_index = Some(Box::new(index));
+        }
+        let index = self.search_index.as_deref().expect("search index built");
+        index.matching_indices(&self.tasks, keyword)
     }
 
     /// 写路径乐观 patch 后重算侧栏/摘要计数（与 [`load_snapshot`] 同口径）。
@@ -431,6 +458,8 @@ impl Snapshot {
                 for (index, task) in self.tasks.iter().enumerate() {
                     self.task_by_id.insert(task.id, index);
                 }
+                // 首位插入推移全部快照下标：倒排索引丢弃，下次搜索懒重建。
+                self.search_index = None;
                 self.apply_count_delta(&delta);
             }
             self.apply_detail_projections(data, detail);
@@ -488,6 +517,8 @@ impl Snapshot {
                 }
             }
             self.tasks.retain(|task| !removed_set.contains(&task.id));
+            // retain 摘行后其余下标保序变化：倒排索引丢弃，下次搜索懒重建。
+            self.search_index = None;
             index_changed = true;
             for id in &removed_set {
                 self.task_label_index.remove(id);
@@ -535,6 +566,7 @@ impl Snapshot {
             for (index, task) in self.tasks.iter().enumerate() {
                 self.task_by_id.insert(task.id, index);
             }
+            self.search_index = None;
             self.apply_count_delta(&delta);
         }
         self.apply_detail_projections(data, detail);
@@ -569,6 +601,9 @@ impl Snapshot {
         for id in &unique {
             let index = self.task_by_id.remove(id)?;
             let task = self.tasks.swap_remove(index);
+            if let Some(search) = self.search_index.as_mut() {
+                search.remove_task(&task, index);
+            }
             let delta = crate::logic::task_count_delta(
                 Some(crate::logic::TaskCountFact::of(&task)),
                 None,
@@ -598,6 +633,10 @@ impl Snapshot {
         today_zero: i64,
     ) {
         let old_fact = crate::logic::TaskCountFact::of(&self.tasks[index]);
+        let old_search_text = self.search_index.as_ref().map(|_| {
+            let row = &self.tasks[index];
+            (row.title.clone(), row.description.clone())
+        });
         {
             let row = &mut self.tasks[index];
             row.title = source.title.clone();
@@ -622,6 +661,16 @@ impl Snapshot {
         let new_fact = crate::logic::TaskCountFact::of(&self.tasks[index]);
         let delta = crate::logic::task_count_delta(Some(old_fact), Some(new_fact), today_zero);
         self.apply_count_delta(&delta);
+        if let (Some(search), Some((old_title, old_description))) =
+            (self.search_index.as_mut(), old_search_text)
+        {
+            search.replace_task_texts(
+                &old_title,
+                old_description.as_deref(),
+                &self.tasks[index],
+                index,
+            );
+        }
     }
 
     fn apply_detail_projections(
@@ -890,8 +939,18 @@ pub enum Msg {
     PlanDay(Box<Result<orbit_core::api::day_planner_api::DayPlan, String>>),
     /// 排程偏好装载完成（规划今天弹层的偏好编辑初值）。
     PlanPrefs(Box<orbit_core::api::day_planner_api::DayPlanPrefs>),
-    /// 统计聚合装载完成。
-    Stats(Box<Result<orbit_core::api::stats_api::StatsAggregate, String>>),
+    /// 统计聚合装载完成（聚合视图 + 与本地任务变更同步维护的增量索引）。
+    Stats(
+        Box<
+            Result<
+                (
+                    orbit_core::api::stats_api::StatsAggregate,
+                    orbit_core::api::stats_api::StatsIndex,
+                ),
+                String,
+            >,
+        >,
+    ),
     /// 完成任务局部 patch：完成实例 + 可选派生下一期实例；下一期截止时间与 id
     /// 供 Ctrl+Z 回收，`toast_next` 决定是否提示「已生成下一期」（列表勾选口径）。
     TaskCompleted {
@@ -1444,6 +1503,7 @@ async fn load_snapshot_with_limit_and_page(
         review_due,
         counts_valid: true,
         today_load,
+        search_index: None,
     })
 }
 
@@ -1889,6 +1949,22 @@ pub async fn stats_aggregate(
     year: Option<i64>,
 ) -> Result<orbit_core::api::stats_api::StatsAggregate, String> {
     orbit_core::api::stats_api::aggregate(pool, year)
+        .await
+        .map_err(|e| format!("[stats] 统计聚合失败：{e}"))
+}
+
+/// 统计聚合 + 增量索引（统计页缓存与本地写后增量刷新共用；口径同 core）。
+pub async fn stats_aggregate_with_index(
+    pool: &SqlitePool,
+    year: Option<i64>,
+) -> Result<
+    (
+        orbit_core::api::stats_api::StatsAggregate,
+        orbit_core::api::stats_api::StatsIndex,
+    ),
+    String,
+> {
+    orbit_core::api::stats_api::aggregate_with_index(pool, year)
         .await
         .map_err(|e| format!("[stats] 统计聚合失败：{e}"))
 }
@@ -5766,6 +5842,165 @@ mod tests {
         assert!(snapshot.patch_from_detail(&detail));
         check(&snapshot);
         assert_eq!((snapshot.favorite, snapshot.myday), (0, 0));
+
+        ok_test_cleanup(&rt, &pool, &dir);
+    }
+
+    /// 关键词倒排索引：首次查询懒构建；标题改写/删除后增量维护与全量扫描语义一致。
+    #[test]
+    fn search_index_lazy_build_and_local_maintenance_match_full_scan() {
+        let dir = unique_dir("search-index");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let task = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "旧词标题".to_string(),
+                    description: Some("旧词 描述 QP000123".to_string()),
+                    ..Default::default()
+                },
+            ))
+            .expect("task");
+        let other = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "保留任务".to_string(),
+                    description: Some("旧词另一条".to_string()),
+                    ..Default::default()
+                },
+            ))
+            .expect("other");
+        let mut snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        assert!(snapshot.search_index.is_none(), "未搜索前不建索引");
+        let hits = snapshot
+            .search_matching_indices("QP000123")
+            .expect("index query");
+        assert_eq!(hits.len(), 1);
+        assert!(snapshot.search_index.is_some());
+        assert_eq!(
+            snapshot
+                .search_matching_indices("旧词")
+                .expect("index query"),
+            snapshot
+                .tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| {
+                    crate::logic::contains_ci(&row.title, "旧词")
+                        || row
+                            .description
+                            .as_deref()
+                            .is_some_and(|text| crate::logic::contains_ci(text, "旧词"))
+                })
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        );
+
+        // 改写标题并清空描述后局部 patch：索引按快照下标增量替换。
+        let mut input = empty_task_update();
+        input.title = Some("唯一新词".to_string());
+        input.description = Some(None);
+        rt.block_on(update_task(&pool, task, input))
+            .expect("rename");
+        let detail = rt.block_on(load_detail(&pool, task)).expect("detail");
+        assert!(snapshot.patch_from_detail(&detail));
+        assert!(
+            snapshot
+                .search_matching_indices("QP000123")
+                .expect("query")
+                .is_empty()
+        );
+        let hits = snapshot.search_matching_indices("唯一新词").expect("query");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(snapshot.tasks[hits[0]].id, task);
+
+        // 删除任务：swap_remove 下标映射同步，命中消失且不影响保留任务。
+        rt.block_on(delete_task(&pool, task)).expect("delete");
+        assert!(snapshot.remove_tasks(&[task]));
+        assert!(
+            snapshot
+                .search_matching_indices("唯一新词")
+                .expect("query")
+                .is_empty()
+        );
+        assert_eq!(
+            snapshot
+                .search_matching_indices("旧词")
+                .expect("query")
+                .len(),
+            1
+        );
+        let kept = snapshot
+            .search_matching_indices("保留任务")
+            .expect("query kept");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(snapshot.tasks[kept[0]].id, other);
+
+        ok_test_cleanup(&rt, &pool, &dir);
+    }
+
+    /// 统计页增量索引：本地详情写后 `stats_data` 增量收敛与整库重算聚合一致。
+    #[test]
+    fn stats_index_incremental_matches_full_aggregate_after_write() {
+        let dir = unique_dir("stats-incremental");
+        let rt = runtime();
+        let pool = rt
+            .block_on(init_pool_unencrypted(&lifecycle::db_path(&dir)))
+            .expect("pool");
+        let project = rt
+            .block_on(create_project(&pool, "项目".to_string()))
+            .expect("project");
+        let first = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "已完成".to_string(),
+                    project_id: Some(project),
+                    done: Some(1),
+                    done_at: Some(local_today_zero() + 1_000),
+                    priority: Some(2),
+                    ..Default::default()
+                },
+            ))
+            .expect("first");
+        let second = rt
+            .block_on(create_task_input(
+                &pool,
+                TodoTaskCreateInput {
+                    title: "待完成".to_string(),
+                    project_id: Some(project),
+                    priority: Some(4),
+                    due_date: Some(local_today_zero() + 3_600_000),
+                    ..Default::default()
+                },
+            ))
+            .expect("second");
+        let _ = first;
+        let snapshot = rt.block_on(load_snapshot(&pool)).expect("snapshot");
+        let (aggregate, index) = rt
+            .block_on(stats_aggregate_with_index(&pool, None))
+            .expect("aggregate with index");
+        let mut state = crate::state::State::default();
+        state.snapshot = Some(snapshot);
+        state.stats_data = Some(aggregate);
+        state.stats_index = Some(index);
+
+        rt.block_on(complete(&pool, second)).expect("complete");
+        let detail = rt.block_on(load_detail(&pool, second)).expect("detail");
+        assert!(state.apply_detail_patch(&detail), "local patch converges");
+        let fresh = rt
+            .block_on(stats_aggregate(&pool, None))
+            .expect("fresh aggregate");
+        let cached = state.stats_data.as_ref().expect("cached aggregate");
+        assert_eq!(
+            serde_json::to_value(cached).expect("cached json"),
+            serde_json::to_value(&fresh).expect("fresh json"),
+        );
+        assert!(state.stats_index.is_some(), "同日内增量索引保持可用");
 
         ok_test_cleanup(&rt, &pool, &dir);
     }

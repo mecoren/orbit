@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### Rune 三线 1000× 升级：步骤二 关键词倒排索引与统计写后增量（2026-12-29）
+
+- **关键词倒排索引**：新增 `apps/desktop-rune/src/search_index.rs`（字符二元组 `u64` 键 → `u32` 槽位 posting、`GramHasher`、槽位双向映射与空闲复用、候选后用 `logic::contains_ci` 精确校验）；`Snapshot` 懒构建（首次 ≥2 字符搜索才付费）、`apply_detail_row` 增量替换、`remove_tasks_tracked` 按 swap_remove 语义同步槽位、首位插入/retain 路径丢弃懒重建；`State::rebuild_rows` 关键词 ≥2 字符直接走索引候选（1 字符回落全量扫描）。
+- **统计写后增量**：`service::stats_aggregate_with_index` + `State.stats_index` + `Msg::Stats` 携带 `(StatsAggregate, StatsIndex)`；所有本地任务写路径采集前后 `StatsTaskFact` 生成 `StatsTaskChange` 调 `StatsIndex::apply_task_change` 增量维护 `stats_data`（分配 0B），不支持时显式失效并在统计页自动重拉；项目域 patch/整快照替换同步失效。
+- **实测（1000/20000/100000 夹具）**：`searchIndexSpeedup` 4,224.6× / 37,958.7×；`searchIndexBuildMs` 35.23 / 191.81ms；`searchIndexBytes` 2.08 / 10.48MB；查询分配 40B；`statsAfterToggleSpeedup` 1,544.5× / 22,204.7×；`statsAfterToggleAllocRatio` 2,083,858× / 7,989,866×；`RUNE_SCORECARD_OK` + `--self-test` 全过；`cargo test --lib` **290 passed / 0 failed**（新增 4 例）；clippy `-D warnings` / rustfmt 0。
+
 ### Rune 三线 1000× 升级：步骤一 运行时写路径 O(1) 化与记分板门禁（2026-12-29）
 
 - **增量计数/今日条原语**：`apps/desktop-rune/src/logic.rs` 新增 `TaskCountFact` / `TaskCountDelta` / `task_count_delta`（零堆分配，覆盖全部侧栏计数、项目未完成计数与今日条）与 `refresh_task_ref`（单行刷新 `TaskRef`，未变文本复用 `Arc`、零分配）；`now_ms` 改直读 `SystemTime`，`local_today_zero` 加 250ms 线程本地缓存并在当日最后 500ms 主动失效（跨午夜精确重算）。

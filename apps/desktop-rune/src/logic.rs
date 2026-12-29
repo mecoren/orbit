@@ -171,6 +171,95 @@ pub fn highlight_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> 
     ranges
 }
 
+/// 单测 `contains_ci` 逐字符校验当前 Rust Unicode 表，保证快路径与回退路径完全等价。
+#[inline]
+fn is_uncased_stable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A0}'..='\u{00BF}'
+            | '\u{1100}'..='\u{11FF}'
+            | '\u{2000}'..='\u{206F}'
+            | '\u{3000}'..='\u{303F}'
+            | '\u{3040}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF01}'..='\u{FF20}'
+            | '\u{FF3B}'..='\u{FF40}'
+            | '\u{FF5B}'..='\u{FFEF}'
+    )
+}
+
+/// 零分配 ASCII 大小写不敏感子串匹配（`needle` 为 ASCII 小写字节）。
+///
+/// UTF-8 多字节序列的每个字节都 >= 0x80，不可能与 ASCII 小写字节相等，
+/// 因此可直接在字节层比对，不会跨字符误命中。
+fn ascii_ci_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    let first = needle[0];
+    let mut index = 0;
+    while index + needle.len() <= haystack.len() {
+        if haystack[index].to_ascii_lowercase() == first {
+            let mut matched = 1;
+            while matched < needle.len()
+                && haystack[index + matched].to_ascii_lowercase() == needle[matched]
+            {
+                matched += 1;
+            }
+            if matched == needle.len() {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+/// 大小写不敏感子串匹配：`lower_needle` 必须已小写（调用方批量转换一次）。
+///
+/// 快路径（零分配，命中中文/中英混合/纯 ASCII 常态）：
+/// - 关键词为 ASCII：haystack 的非 ASCII 字符全部处于无大小写映射区间时，
+///   直接做 ASCII 字节忽略大小写比对（UTF-8 多字节字节恒 >= 0x80，不会误命中）；
+/// - 关键词为非 ASCII 且双方均只含无大小写映射字符（纯中文/标点）：直接 `contains`。
+///
+/// 其余含大小写映射的字符（拉丁扩展/希腊/西里尔等）回退原实现，保证完全等价。
+pub fn contains_ci(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    let haystack_ascii = haystack.is_ascii();
+    let haystack_uncased = haystack_ascii
+        || haystack
+            .chars()
+            .all(|ch| ch.is_ascii() || is_uncased_stable(ch));
+    if lower_needle.is_ascii() {
+        if haystack_uncased {
+            return ascii_ci_contains(haystack.as_bytes(), lower_needle.as_bytes());
+        }
+    } else if haystack_uncased
+        && lower_needle
+            .chars()
+            .all(|ch| !ch.is_ascii() && is_uncased_stable(ch))
+    {
+        return haystack.contains(lower_needle);
+    }
+    let unchanged = haystack.chars().all(|ch| {
+        let mut lower = ch.to_lowercase();
+        lower.next() == Some(ch) && lower.next().is_none()
+    });
+    if unchanged {
+        haystack.contains(lower_needle)
+    } else {
+        haystack.to_lowercase().contains(lower_needle)
+    }
+}
+
 /// 视图侧瘦行（渲染与测试共用；不直接持有 core 类型）。
 #[derive(Clone, Debug)]
 pub struct TaskRef {

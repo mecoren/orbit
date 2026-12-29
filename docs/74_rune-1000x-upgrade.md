@@ -30,18 +30,40 @@
 
 | 指标 | 20000 | 100000 | 对冻结基线倍率 |
 | --- | ---: | ---: | --- |
-| 单任务详情 patch `localPatchMs`（增量计数） | 0.003413ms | 0.003356ms | 100k **1,710.8×**（基线 5.7414ms；20k 132.6×） |
-| 本地删除 `localDeleteMs`（swap_remove + 增量） | 0.003297ms | 0.003893ms | 100k **5,637.3×**（基线 21.946ms；20k 842×） |
-| 写后摘要刷新 `summaryDeltaMs` | 0.000021ms | 0.000021ms | 42,228× / 275,376×（对全表 `recompute_counts` 0.8868 / 5.7829ms） |
-| 视图基线行单行刷新 `taskRefRefreshMs` | 0.000034ms | 0.000037ms | 2,619,155× / 11,479,562×（对整表 `build_task_refs` 89.05 / 424.74ms） |
+| 单任务详情 patch `localPatchMs`（增量计数） | 0.003325ms | 0.003395ms | 100k **1,840.7×**（基线 6.2492ms；20k 181.3×） |
+| 本地删除 `localDeleteMs`（swap_remove + 增量） | 0.003345ms | 0.003513ms | 100k **7,216.5×**（基线 25.352ms；20k 1,158×） |
+| 写后摘要刷新 `summaryDeltaMs` | 0.000020ms | 0.000022ms | 48,275× / 298,127×（对全表 `recompute_counts` 0.9655 / 6.5588ms） |
+| 视图基线行单行刷新 `taskRefRefreshMs` | 0.000039ms | 0.000048ms | 3,152,862× / 12,869,729×（对整表 `build_task_refs` 122.96 / 617.75ms） |
 | 单行刷新分配 `taskRefRefreshAllocBytes` | 0B | 0B | 7,359,492× / 36,621,228×（对整表 7.36MB / 36.62MB） |
 
 - **门禁**：`node perf-metrics/rune-scorecard.mjs --gate` → `RUNE_SCORECARD_OK datasets=1000,20000,100000`；`--self-test` → `RUNE_SCORECARD_SELFTEST_OK`。硬门禁：`summaryAfterWriteSpeedup ≥1000×`（20k/100k）、`taskRefRefreshSpeedup` 与 `taskRefRefreshAllocRatio ≥1000×`（20k/100k）、`localPatchSpeedup ≥1000×`（100k）、`localDeleteSpeedup ≥1000×`（100k）；源码守卫禁止写路径回退 `recompute_counts`/`retain`/整表 `build_task_refs` 并锁定增量接线。
-- **边界**：`localPatch`/`localDelete` 的分配字节本身为常数（261→282B / 68B），相对基线不是 1000× 级；20k 的 `localDeleteSpeedup` 842×、`localPatchSpeedup` 133×（常数开销占比高于 100k），仅 100k 进入 ≥1000× 硬门禁；全量兜底仍保留给首次 `counts_valid=false` 的手工快照与批量恢复/完成撤销路径。
+- **边界**：`localPatch`/`localDelete` 的分配字节本身为常数（261→282B / 68B），相对基线不是 1000× 级；20k 的 `localDeleteSpeedup`/`localPatchSpeedup` 受常数开销占比影响（本轮 1,158× / 181×、前次并发负载轮 842× / 133×），仅 100k 进入 ≥1000× 硬门禁；全量兜底仍保留给首次 `counts_valid=false` 的手工快照与批量恢复/完成撤销路径。
 
 ## 3. 步骤二（运行时 B）：关键词倒排索引与统计写后增量
 
-（待回填）
+分支 `rune/1000x-step2-search-stats`。
+
+- **关键词倒排索引**（新增 `src/search_index.rs`，对齐 GPUI 槽位化压缩口径）：title + description 小写字符二元组（`u64` 键、轻量 `GramHasher`）→ `u32` 槽位 posting；`slot_for_index` / `index_for_slot` 双向映射 + `free_slots` 复用；查询取最稀有二元组候选后用 `logic::contains_ci`（新增，零分配 ASCII 快路径 + 无大小写映射中文直查 + Unicode 兜底）精确校验，结果按快照下标升序；1 字符返回 `None` 回落全量扫描。
+- **Snapshot 接入**（`service.rs`）：新增 `search_index: Option<Box<TaskSearchIndex>>` 懒构建（首次 ≥2 字符搜索才付费）；`search_matching_indices` 入口；`apply_detail_row` 以旧/新标题描述增量替换（`replace_task_texts`），`remove_tasks_tracked` 按同 `swap_remove` 语义 `remove_task` 维护槽位映射，首位插入（新建/恢复/批量 upsert）与 `retain` 摘除路径丢弃索引下次搜索懒重建。
+- **列表投影接入**（`state.rs::rebuild_rows`）：≥2 字符关键词直接取索引候选下标构建 `task_refs`（与标签反查候选同路），不再整表 `description_keyword_hits` + 逐行 title contains；1 字符/空关键词仍走原全量扫描；`build_rows` 对索引候选传空关键词避免二次过滤（语义逐项等价）。
+- **统计写后增量**（`service.rs` + `state.rs`）：新增 `service::stats_aggregate_with_index`（core `aggregate_with_index`）与 `State.stats_index`；`Msg::Stats` 携带 `(StatsAggregate, StatsIndex)`；所有本地任务写路径（单条/批量 patch、upsert、删除、完成合并/撤销）在变更前采集 `StatsTaskFact`、变更后生成 `StatsTaskChange`（附项目元数据）调用 `StatsIndex::apply_task_change`，成功后推进 `stats_gen` 让派生缓存失效；`apply_task_change` 返回 false（跨日/缺项目元数据/年份窗口不匹配）或项目域 patch 时丢弃统计缓存并在统计页打开状态下自动重拉；整快照替换时同步失效并在 `Msg::Snapshot` 自动补拉。
+- **记分板与门禁**：`examples/scorecard.rs` 新增关键词全量扫描基线 vs 索引查询、索引构建耗时/内存、统计整库聚合 vs 增量写后应用；`rune-scorecard.mjs` 源码守卫扩展至 `search_index.rs` 槽位压缩实现、Snapshot 索引接线、State 关键词候选与统计增量接线；baseline 新增硬门禁。
+- **实测读数（scorecard profile，1000/20000/100000 夹具）**：
+
+| 指标 | 20000 | 100000 | 对全量基线倍率 |
+| --- | ---: | ---: | --- |
+| 关键词全量扫描 `searchScanMs`（title+desc 零分配） | 4.5372ms | 25.9258ms | — |
+| 索引查询 `searchIndexQueryMs` | 0.001074ms | 0.000683ms | **4,224.6×** / **37,958.7×** |
+| 索引构建 `searchIndexBuildMs`（一次性） | 35.23ms | 191.81ms | 上限阈值 100/500ms |
+| 索引常驻 `searchIndexBytes` | 2,076,972B | 10,484,692B | 上限阈值 16/64MiB |
+| 查询分配 `searchIndexQueryAllocBytes` | 40B | 40B | 上限阈值 64KiB |
+| 统计整库聚合 `statsAggregateMs` | 20.315ms | 1,079.04ms | — |
+| 统计写后增量 `statsAfterToggleMs` | 0.013153ms | 0.048595ms | **1,544.5×** / **22,204.7×** |
+| 统计写后分配 `statsAfterToggleAllocBytes` | 0B | 0B | **2,083,858×** / **7,989,866×**（分配比，对聚合 2.08/7.99MB） |
+
+- **门禁**：`rune-scorecard --gate` → `RUNE_SCORECARD_OK`；`--self-test` → `RUNE_SCORECARD_SELFTEST_OK`。硬门禁：`searchIndexSpeedup ≥1000×`（20k/100k）、`statsAfterToggleSpeedup` 与 `statsAfterToggleAllocRatio ≥1000×`（20k/100k）；构建耗时/常驻内存/查询分配均有 max 阈值。
+- **测试**：`search_index::tests` 新增 2 例（全量语义等价 UniCode/大小写/跨字段、增量维护含 swap_remove 与重建对拍）；`service::tests` 新增 2 例（懒构建 + 标题/描述替换 + 删除增量维护；stats 增量聚合与整库重算 JSON 等价）；`cargo test --lib` **290 passed / 0 failed**；clippy `-D warnings` / rustfmt 0。
+- **边界**：索引懒构建（未搜索会话零启动/内存成本）；1 字符关键词回落全量扫描；`apply_detail_row` 在索引已存在时复制旧标题/描述做 posting 回摘；统计增量只覆盖本地任务写路径，整快照重载/导入/同步与项目域变化走显式失效重拉。
 
 ## 4. 步骤三（UI 表现力）：弹簧/方向转场与完成反馈
 

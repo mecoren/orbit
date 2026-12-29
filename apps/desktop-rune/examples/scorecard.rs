@@ -18,9 +18,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use orbit_core::api::dev_seed_api::{DevSeedPlan, seed_demo_data};
+use orbit_core::api::stats_api::{StatsProjectFact, StatsTaskChange, StatsTaskFact};
 use orbit_core::db::lifecycle;
 use orbit_core::db::pool::init_pool_unencrypted;
 use orbit_rune::logic;
+use orbit_rune::search_index::TaskSearchIndex;
 use orbit_rune::service::{self, Snapshot};
 use serde_json::{Map, Value, json};
 use sqlx::SqlitePool;
@@ -449,6 +451,135 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         ref_refresh_alloc_runs.push(allocated);
     }
 
+    // 6) 关键词搜索：冻结基线（全量 title+description 扫描）vs 内存倒排索引查询。
+    let search_query = "QP000123";
+    let search_needle = search_query.to_lowercase();
+    let mut search_scan_ms_runs = Vec::new();
+    let mut search_scan_alloc_runs = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        let mut hits = 0usize;
+        for task in &snapshot.tasks {
+            if logic::contains_ci(&task.title, &search_needle)
+                || task
+                    .description
+                    .as_deref()
+                    .is_some_and(|description| logic::contains_ci(description, &search_needle))
+            {
+                hits += 1;
+            }
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        black_box(hits);
+        search_scan_ms_runs.push(elapsed);
+        search_scan_alloc_runs.push(allocated);
+    }
+    reset_total();
+    let search_build_started = Instant::now();
+    let search_index = TaskSearchIndex::build(&snapshot.tasks);
+    let search_index_build_ms = search_build_started.elapsed().as_secs_f64() * 1000.0;
+    let search_index_build_alloc = total_alloc();
+    let search_index_bytes = search_index.approx_bytes() as u64;
+    let search_query_iterations = 2000usize;
+    reset_total();
+    let search_query_started = Instant::now();
+    for _ in 0..search_query_iterations {
+        let matched = search_index.matching_indices(&snapshot.tasks, search_query);
+        black_box(matched.map(|rows| rows.len()));
+    }
+    let search_index_query_ms =
+        search_query_started.elapsed().as_secs_f64() * 1000.0 / search_query_iterations as f64;
+    let search_index_query_alloc = total_alloc() / search_query_iterations as u64;
+    black_box(search_index_build_alloc);
+
+    // 7) 统计页：整库聚合基线（DB 七路聚合）vs 本地写后增量（core StatsIndex 应用单任务变更）。
+    let mut stats_ms_runs = Vec::new();
+    let mut stats_alloc_runs = Vec::new();
+    for _ in 0..2 {
+        reset_total();
+        let started = Instant::now();
+        let aggregate = rt
+            .block_on(service::stats_aggregate(&pool, None))
+            .expect("stats aggregate");
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let allocated = total_alloc();
+        black_box((aggregate.overview.total, aggregate.overview.done));
+        stats_ms_runs.push(elapsed);
+        stats_alloc_runs.push(allocated);
+    }
+    let (mut stats_aggregate, mut stats_index) = rt
+        .block_on(service::stats_aggregate_with_index(&pool, None))
+        .expect("stats aggregate with index");
+    let stats_now = logic::now_ms();
+    let stats_old = StatsTaskFact::from_fields(
+        probe_task.done,
+        probe_task.done_at,
+        probe_task.project_id,
+        probe_task.priority,
+    );
+    let stats_new = StatsTaskFact::from_fields(
+        toggled_task.done,
+        toggled_task.done_at,
+        toggled_task.project_id,
+        toggled_task.priority,
+    );
+    let stats_projects = {
+        let mut out: Vec<StatsProjectFact> = Vec::new();
+        for id in [stats_old.project_id, stats_new.project_id]
+            .into_iter()
+            .flatten()
+        {
+            if out.iter().any(|project| project.id == id) {
+                continue;
+            }
+            if let Some(project) = snapshot
+                .project_index
+                .get(&id)
+                .and_then(|&index| snapshot.projects.get(index))
+            {
+                out.push(StatsProjectFact {
+                    id: project.id,
+                    uuid: project.uuid.clone(),
+                    title: project.title.clone(),
+                    hex_color: project.hex_color.clone(),
+                });
+            }
+        }
+        out
+    };
+    let change_up = StatsTaskChange {
+        old: Some(stats_old),
+        new: Some(stats_new),
+        projects: stats_projects.clone(),
+        now_ms: stats_now,
+    };
+    let change_down = StatsTaskChange {
+        old: Some(stats_new),
+        new: Some(stats_old),
+        projects: stats_projects,
+        now_ms: stats_now,
+    };
+    let stats_iterations = 2000usize;
+    let mut stats_after_ms_runs = Vec::new();
+    let mut stats_after_alloc_runs = Vec::new();
+    for _ in 0..5 {
+        reset_total();
+        let started = Instant::now();
+        let mut ok = true;
+        for _ in 0..stats_iterations {
+            ok &= stats_index.apply_task_change(&mut stats_aggregate, &change_up);
+            ok &= stats_index.apply_task_change(&mut stats_aggregate, &change_down);
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0 / (stats_iterations * 2) as f64;
+        let allocated = total_alloc() / (stats_iterations * 2) as u64;
+        assert!(ok, "stats index incremental must apply");
+        black_box(stats_aggregate.overview.done);
+        stats_after_ms_runs.push(elapsed);
+        stats_after_alloc_runs.push(allocated);
+    }
+
     let mut row = Map::new();
     row.insert("tasks".into(), json!(task_count));
     row.insert(
@@ -526,6 +657,47 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     row.insert(
         "taskRefRefreshAllocBytes".into(),
         json!(median_u64(&mut ref_refresh_alloc_runs)),
+    );
+    row.insert(
+        "searchScanMs".into(),
+        json!(round_ms(median(&mut search_scan_ms_runs))),
+    );
+    row.insert(
+        "searchScanAllocBytes".into(),
+        json!(median_u64(&mut search_scan_alloc_runs)),
+    );
+    row.insert(
+        "searchIndexBuildMs".into(),
+        json!(round_ms(search_index_build_ms)),
+    );
+    row.insert(
+        "searchIndexBuildAllocBytes".into(),
+        json!(search_index_build_alloc),
+    );
+    row.insert("searchIndexBytes".into(), json!(search_index_bytes));
+    row.insert(
+        "searchIndexQueryMs".into(),
+        json!(round_ms(search_index_query_ms)),
+    );
+    row.insert(
+        "searchIndexQueryAllocBytes".into(),
+        json!(search_index_query_alloc),
+    );
+    row.insert(
+        "statsAggregateMs".into(),
+        json!(round_ms(median(&mut stats_ms_runs))),
+    );
+    row.insert(
+        "statsAggregateAllocBytes".into(),
+        json!(median_u64(&mut stats_alloc_runs)),
+    );
+    row.insert(
+        "statsAfterToggleMs".into(),
+        json!(round_ms(median(&mut stats_after_ms_runs))),
+    );
+    row.insert(
+        "statsAfterToggleAllocBytes".into(),
+        json!(median_u64(&mut stats_after_alloc_runs)),
     );
 
     drop(snapshot);
