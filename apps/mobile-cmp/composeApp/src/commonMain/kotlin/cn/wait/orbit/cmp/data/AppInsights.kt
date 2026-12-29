@@ -11,7 +11,32 @@ data class AppInsights(
     val widgetSnapshot: WidgetSnapshot,
 )
 
+/** 根装配 O(1) 计数/摘要（第四十八轮）：由 [StatsAccumulator] 直方图直接产出，不扫描任务表。 */
+data class HomeSummary(
+    val todayActionCount: Int,
+    val digestBody: String,
+    val dueToday: Int,
+    val overdue: Int,
+    val doneToday: Int,
+)
+
 object AppInsightsCalc {
+    /** 每日摘要正文（全表扫描与增量直方图共用同一文案口径）。 */
+    fun digestBody(
+        dueToday: Int,
+        overdue: Int,
+        doneToday: Int,
+    ): String =
+        if (dueToday == 0 && overdue == 0) {
+            "今天没有待办，休息一下吧"
+        } else {
+            buildString {
+                append("今日 ").append(dueToday).append(" 项")
+                if (overdue > 0) append(" · 逾期 ").append(overdue).append(" 项")
+                if (doneToday > 0) append(" · 已完成 ").append(doneToday).append(" 项")
+            }
+        }
+
     fun compute(
         tasks: List<Task>,
         today: Int,
@@ -34,16 +59,7 @@ object AppInsightsCalc {
                 if (due == today) dueToday++ else overdue++
             }
         }
-        val body =
-            if (dueToday == 0 && overdue == 0) {
-                "今天没有待办，休息一下吧"
-            } else {
-                buildString {
-                    append("今日 ").append(dueToday).append(" 项")
-                    if (overdue > 0) append(" · 逾期 ").append(overdue).append(" 项")
-                    if (doneToday > 0) append(" · 已完成 ").append(doneToday).append(" 项")
-                }
-            }
+        val body = digestBody(dueToday, overdue, doneToday)
         return AppInsights(
             todayActionCount = todayActionCount,
             digestBody = body,

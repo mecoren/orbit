@@ -360,7 +360,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
         val body =
             if (settings.digestEnabled) {
                 withContext(Dispatchers.Default) {
-                    state.repo.insights(todayLocal().epochDay()).digestBody
+                    state.repo.homeSummary(todayLocal().epochDay()).digestBody
                 }
             } else {
                 ""
@@ -377,7 +377,7 @@ private fun OrbitRoot(repo: OrbitRepository) {
     LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision) {
         val count =
             withContext(Dispatchers.Default) {
-                state.repo.insights().todayActionCount
+                state.repo.homeSummary().todayActionCount
             }
         BadgePlatform.setCount(count)
     }
