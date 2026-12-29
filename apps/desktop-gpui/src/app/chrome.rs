@@ -177,19 +177,6 @@ impl OrbitApp {
                 button,
                 cx,
             ));
-
-            let sidebar = entity;
-            let button = widgets::toolbar_icon_button(&p, "tb-sidebar", icons::PANEL).on_click(
-                move |_, _window, cx: &mut App| {
-                    sidebar.update(cx, |this, cx| this.toggle_sidebar(cx));
-                },
-            );
-            actions = actions.child(crate::ui::tooltip::trigger(
-                "tip-tb-sidebar",
-                "收起 / 展开侧栏",
-                button,
-                cx,
-            ));
         }
 
         let brand_slot = self.toolbar_brand_bounds.clone();
