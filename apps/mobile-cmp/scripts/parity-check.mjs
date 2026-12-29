@@ -762,6 +762,22 @@ check('第四十七轮阶段三：夜间自动对标工作流 + 13 门禁报告 
   !r47OrbitComponents.includes('import androidx.compose.foundation.text.BasicTextField') &&
   existsSync(join(appRoot, 'docs/PLAN-2026-12-29-round47.md')));
 
+// 第四十八轮阶段一：依赖最新线（Miuix rc07）与依赖新鲜度常态化巡检
+const r48Catalog = read('gradle/libs.versions.toml');
+const r48DepsPath = join(appRoot, 'scripts/deps-check.mjs');
+const r48Deps = existsSync(r48DepsPath) ? readFileSync(r48DepsPath, 'utf8') : '';
+const r48Nightly = existsSync(join(repo, '.github/workflows/mobile-cmp-nightly.yml'))
+  ? readFileSync(join(repo, '.github/workflows/mobile-cmp-nightly.yml'), 'utf8')
+  : '';
+const r48About = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/AboutContent.kt');
+check('第四十八轮阶段一：Miuix 0.9.5-rc07 最新线与 deps-check 依赖新鲜度巡检',
+  r48Catalog.includes('miuix = "0.9.5-rc07"') &&
+  r48About.includes('"0.9.5-rc07"') &&
+  r48Deps.includes('DEPS_SELF_TEST_OK') && r48Deps.includes('DEPS_LATEST_OK') &&
+  r48Deps.includes('evaluateDependencies') && r48Deps.includes('parseTomlVersions') &&
+  r48Nightly.includes('deps-check.mjs --check') && r48Nightly.includes('deps-check.mjs --self-test') &&
+  existsSync(join(appRoot, 'docs/PLAN-2026-12-30-round48.md')));
+
 // 5. 版本与主清单一致
 const pkg = JSON.parse(readFileSync(join(repo, 'apps/desktop-tauri/package.json'), 'utf8'));
 check(`版本与主清单一致：${pkg.version}`, androidGradle.includes(`versionName = "${pkg.version}"`), '运行 sync-version.mjs');

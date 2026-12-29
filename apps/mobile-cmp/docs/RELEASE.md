@@ -61,10 +61,10 @@
 | mobile-cmp / build-test | `assembleDebug` + `assembleRelease -PorbitCmpAllowUnsignedRelease=true`（R8 规则） | Android 运行期依赖/元数据/R8 不兼容 |
 | mobile-cmp / build-test | `parity-check.mjs` + `token-parity.mjs` + `style-check.mjs` + `ktlint-check.mjs` + `release-log-check.mjs`（CHANGELOG + core + AboutContent 首条） | 功能面/依赖唯一性（仅 Compose + Miuix 全家桶，禁 SaltUI/Material3/shadcn）/OS4 基线与功能 token 校验/样式/静态风格/日志同源 |
 | mobile-cmp / build-test | `release-readiness.mjs --self-test`（负向自检） | 版本同源/签名门禁/三端产物/发布 job/灰度回滚文档/依赖口径缺项即拦停 |
-| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 13 项静态/发版门禁（含单调/回滚/预览/性能/记分板自检）与 PARITY 差距，产出可追溯对标报告 |
+| mobile-cmp / build-test | `parity-report.mjs --out build/parity-report.md` + artifact 上传（`if: always()`） | 汇总 14 项静态/发版门禁（含单调/回滚/预览/性能/记分板/依赖新鲜度自检）与 PARITY 差距，产出可追溯对标报告 |
 | mobile-cmp / build-test | `cmp-mobile.mjs --self-test` + `--gate`（fail-closed：阈值/指标缺项 exit 1 必拦；exit 0 通过 / exit 2 无设备或 jank 无有效样本显式 SKIP；软件 GPU 模拟器需显式 `--allow-jank-skip` 才按冷/热启动与 PSS 判定；`--record` 仅允许 CMP 包，禁止 `--label flutter` 污染基线） | 冷启动 p50/p95、热启动 p50、PSS 超阈值即失败；jank 需有效设备帧样本，缺项不伪报通过（已移除 `continue-on-error`） |
 | mobile-cmp / build-test | `sync-version.mjs --check` | 版本与主清单/pubspec 漂移 |
-| mobile-cmp-nightly / parity-and-perf（`.github/workflows/mobile-cmp-nightly.yml`） | 每日 UTC 18:30（北京时间 02:30）定时 + 手动：全量静态/发版门禁 + 13 项对标报告 + `cmp-scorecard.mjs --run --gate` 运行时记分板夜间复跑；始终上传 `orbit-cmp-nightly-report` artifact 并写入 Job Summary | 夜间静态回归/性能门禁回退即失败并留档可追溯报告 |
+| mobile-cmp-nightly / parity-and-perf（`.github/workflows/mobile-cmp-nightly.yml`） | 每日 UTC 18:30（北京时间 02:30）定时 + 手动：全量静态/发版门禁 + 14 项对标报告 + `deps-check.mjs --check` 依赖新鲜度巡检 + `cmp-scorecard.mjs --run --gate` 运行时记分板夜间复跑；始终上传 `orbit-cmp-nightly-report` artifact 并写入 Job Summary | 夜间静态回归/性能门禁/依赖过期回退即失败并留档可追溯报告 |
 | 上传产物 | `orbit-cmp-debug-apk` | 供真机验收 |
 
 触发路径覆盖 Flutter token 真值（`apps/mobile-flutter/lib/core/theme/**` 等）、CMP 全套源码、`perf-metrics/cmp-mobile-baselines.json`、夜间工作流与相关 workflow 文件。
@@ -220,7 +220,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**（构建目标 JVM 21，供 `miuix-nav` 公开内联 API）。
+**CMP 1.13.0 + Miuix 0.9.5-rc07 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**（构建目标 JVM 21，供 `miuix-nav` 公开内联 API）。
 
 > **纯 Compose + Miuix OS4 技术栈（ADR 0020）**：唯一 UI 组件库为 Miuix，第二十六轮曾恢复的
 > SaltUI 已在第三十二轮彻底移除（依赖/主题桥/Switcher/盐系 ripple 清零）；禁止 SaltUI、Material3、
@@ -240,9 +240,13 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 > `GlassNavigationBar` / `FloatingNavigationBar` / `NavigationBar`）；任务列表/侧栏/设置主页/搜索页接入
 > Miuix `VerticalScrollBar` 滚动条（`OrbitVerticalScrollBar` 原语）；任务列表常驻激活筛选摘要条
 > （`ListFilterSummary` 纯函数 + 可逐个清除 chip）。
-> **依赖复核（2026-12-29）**：Maven Central / Google Maven / services.gradle.org 核验 Miuix 0.9.5-rc06、
-> CMP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、Ktor 3.6.3、kotlinx-datetime 0.9.1、coroutines 1.11.0、
-> serialization 1.13.0、cryptography 0.6.0 与 AndroidX 三件均仍为当前最新稳定线（更高版本均为 alpha/beta/rc）。
+> **依赖复核（2026-12-30，第四十八轮）**：Maven Central 已发布 Miuix **0.9.5-rc07**（2026-12-29，7 模块同版本），
+> 已从 rc06 升级并通过编译/定向回归；CMP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、Ktor 3.6.3、
+> kotlinx-datetime 0.9.1、coroutines 1.11.0、serialization 1.13.0、cryptography 0.6.0 与 AndroidX 三件
+> 仍为当前最新稳定线（更高版本均为 alpha/beta/rc）。新增 `scripts/deps-check.mjs` 依赖新鲜度巡检
+> （稳定通道忽略预览版、预发布通道允许新 rc/正式版、多模块取交集、元数据失败 fail-closed），
+> 夜间工作流每日实跑 `--check`，常态报告跑 `--self-test`（18 项正/负向断言）。
+> **外观与交互（第四十八轮）**：继续补齐参考项目交互（见 PARITY 第四十八轮节）。
 
 AGP 9 起 `com.android.application` 不能再与 KMP 插件同模块，结构固定为：
 

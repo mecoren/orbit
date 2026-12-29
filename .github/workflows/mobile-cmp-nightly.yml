@@ -1,8 +1,9 @@
 name: mobile-cmp-nightly
 
-# 第四十七轮：常态化夜间对标与性能自动报告。
-# 每日定时（UTC 18:30 / 北京时间 02:30）与手动触发：跑全量静态/发版门禁 + 13 项对标报告 +
-# 运行时记分板性能门禁（cmp-scorecard --run --gate），始终上传夜间报告 artifact 并写入 Job Summary。
+# 第四十七轮/第四十八轮：常态化夜间对标与性能自动报告。
+# 每日定时（UTC 18:30 / 北京时间 02:30）与手动触发：跑全量静态/发版门禁 + 14 项对标报告 +
+# 依赖新鲜度巡检（deps-check --check）+ 运行时记分板性能门禁（cmp-scorecard --run --gate），
+# 始终上传夜间报告 artifact 并写入 Job Summary。
 
 on:
   schedule:
@@ -42,7 +43,7 @@ jobs:
         uses: android-actions/setup-android@v3
       - name: Install Android platform 37
         run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
-      - name: 静态与发版门禁（13 项对标报告 + 自检）
+      - name: 静态与发版门禁（14 项对标报告 + 自检）
         run: |
           node scripts/sync-version.mjs --check
           node scripts/version-monotonic.mjs
@@ -55,9 +56,12 @@ jobs:
           node scripts/release-readiness.mjs --self-test
           node scripts/release-rollback.mjs --self-test
           node scripts/beta-version.mjs --self-test
+          node scripts/deps-check.mjs --self-test
           node ../../perf-metrics/cmp-mobile.mjs --self-test
           node ../../perf-metrics/cmp-scorecard.mjs --self-test
           node scripts/parity-report.mjs --out build/parity-report.md
+      - name: 依赖新鲜度巡检（deps-check --check）
+        run: node scripts/deps-check.mjs --check
       - name: 运行时记分板夜间复跑（cmp-scorecard --run --gate）
         run: node ../../perf-metrics/cmp-scorecard.mjs --run --gate
       - name: 上传夜间对标与性能报告

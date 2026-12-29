@@ -1,6 +1,6 @@
 # 循迹 Orbit · Compose Multiplatform 移动端
 
-用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.5-rc06 全家桶**（`miuix-ui` / `miuix-blur` /
+用 **Compose Multiplatform 1.13.0 + Miuix UI 0.9.5-rc07 全家桶**（`miuix-ui` / `miuix-blur` /
 `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）复刻 Orbit Flutter
 移动端的原生多平台实现；**唯一 UI 组件库为 Miuix**，不引入 SaltUI、Material3、shadcn 或其它第三方
 UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
@@ -17,7 +17,7 @@ UI 组件库，也不使用平台原生 UI 组件（ADR 0018 / 0020）。
 | --- | --- | --- |
 | Kotlin | 2.5.0 | KMP + Compose 编译器 |
 | Compose Multiplatform | **1.13.0** | 最新稳定线（Android / Desktop JVM / iOS ARM64） |
-| Miuix UI | **0.9.5-rc06** | Maven Central 最新发布版（2026-12-19；0.9.4 为上一稳定，rc06 经编译/单测验证）：`miuix-ui` 组件主体 + `miuix-blur` 原生背景模糊 + `miuix-glass` OS4 玻璃顶栏/胶囊底栏/下拉偏好 + `miuix-nav` 原生页面栈/转场/预测返回/卡片展开 + `miuix-preference` 偏好行 + `miuix-material` ThemeController 色板 + `miuix-icons-symbol` |
+| Miuix UI | **0.9.5-rc07** | Maven Central 最新发布版（2026-12-29；0.9.4 为上一稳定，rc07 经编译/单测验证）：`miuix-ui` 组件主体 + `miuix-blur` 原生背景模糊 + `miuix-glass` OS4 玻璃顶栏/胶囊底栏/下拉偏好 + `miuix-nav` 原生页面栈/转场/预测返回/卡片展开 + `miuix-preference` 偏好行 + `miuix-material` ThemeController 色板 + `miuix-icons-symbol` |
 | Gradle / AGP | **9.9.4** / **9.5.3** | AGP 9 新 KMP 库插件（`androidLibrary` + 独立应用壳） |
 | JDK | **25** | 单测/桌面打包/CI 统一 25（项目口径；Android 单编可 21）；构建目标 JVM 21（`miuix-nav` 公开内联 API 要求） |
 | Ktor | **3.6.3** | WebDAV 同步 / 节假日更新 |
@@ -145,7 +145,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 
 ## Miuix OS4 主题与玻璃布局体系（第三十二轮，现行口径）
 
-- **唯一 UI 栈**：Compose Multiplatform 1.13.0 + Miuix 0.9.5-rc06 全家桶
+- **唯一 UI 栈**：Compose Multiplatform 1.13.0 + Miuix 0.9.5-rc07 全家桶
   （`ui/blur/glass/preference/material/icons-symbol`）；无 SaltUI / Material3 / shadcn /
   其他第三方 UI 组件库，无平台原生 UI 控件（ADR 0020，取代 ADR 0019 的依赖口径）。
 - **主题**：`ThemeController` 驱动（默认 `#3482FF` 原生亮/暗 + 18 档主题色种子 Monet 派生），
@@ -245,7 +245,7 @@ API<33 自动跳过模糊并回退实色面（`OrbitGlass` 已内置回退层）
 
 ## Flutter 1:1 回归、SaltUI 融合与最新依赖（第二十七轮，历史：第三十二轮已迁 OS4 纯 Miuix）
 
-- **依赖最新线**：Gradle **9.9.4**、Miuix **0.9.5-rc06**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、
+- **依赖最新线**：Gradle **9.9.4**、Miuix **0.9.5-rc07**（`miuix-ui` + `miuix-blur`）、Ktor **3.6.3**、
   kotlinx-datetime **0.9.1**（迁移 `kotlin.time.Instant` / `TimeZoneContext` / `month.number`；2026-12-26 升 0.9.1）、
   androidx.fragment **1.9.2**；R8 增 `-dontwarn java.time.zone.ZoneRulesProvider`。
 - **视觉 1:1 回归**：回退 Apple-inspired 换血，恢复 Flutter 现网 v2 色板 / 6-10-14-20-28 圆角 / 18sp 页头 /
