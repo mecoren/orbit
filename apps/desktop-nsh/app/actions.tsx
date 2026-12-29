@@ -1014,6 +1014,7 @@ export function CommandPaletteDialog() {
     { key: "r:stats", label: "统计", icon: "DigitalStatistics", run: () => selectView("stats") },
     { key: "r:trash", label: "回收站", icon: "Delete", run: () => selectView("trash") },
     { key: "r:settings", label: "设置", icon: "Settings", run: () => openSettings("appearance") },
+    { key: "r:about", label: "关于", icon: "Info", run: () => selectView("about") },
   ];
 
   const commands: PaletteItem[] = [

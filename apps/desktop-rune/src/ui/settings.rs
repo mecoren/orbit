@@ -20,8 +20,9 @@ pub const LABEL_WIDTH: f32 = 132.0;
 /// 卡片正文缩进（越过 20px 图标列与 16px 间距）。
 pub const BODY_INDENT: f32 = 36.0;
 
-/// 14 个设置分区名（索引与 `State::settings_section` 一致；GPUI `SettingsSection::ALL` 同序）。
-pub const SETTINGS_SECTIONS: [&str; 14] = [
+/// 13 个设置分区名（索引与 `State::settings_section` 一致；GPUI `SettingsSection::ALL` 同序）。
+/// 「关于」已迁到独立关于页，不再占用设置分区。
+pub const SETTINGS_SECTIONS: [&str; 13] = [
     "外观",
     "数据",
     "待办",
@@ -35,7 +36,6 @@ pub const SETTINGS_SECTIONS: [&str; 14] = [
     "通知",
     "诊断",
     "测试数据",
-    "关于",
 ];
 
 /// 设置搜索目录：`(分区索引, 标题)`。覆盖全部经行原语渲染的固定设置项；
@@ -184,23 +184,6 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (12, "生成规模"),
     (12, "生成示例数据"),
     (12, "清除示例数据"),
-    // 关于
-    (13, "分区"),
-    (13, "版本"),
-    (13, "本地优先"),
-    (13, "技术栈"),
-    (13, "发现新版本"),
-    (13, "复制下载链接"),
-    (13, "检查更新"),
-    (13, "发布页"),
-    (13, "版本详情"),
-    (13, "摘要"),
-    (13, "变更"),
-    (13, "来源"),
-    (13, "筛选组件"),
-    (13, "来源筛选"),
-    (13, "排序"),
-    (13, "匹配组件"),
 ];
 
 /// GPUI `group_header`：卡外分组标题（13px 半粗 muted + 可选 12px faint 说明，

@@ -997,7 +997,7 @@ export function Sidebar() {
             size="sm"
             glass={false}
             accessibilityLabel="关于"
-            onPress={() => openSettings("about")}
+            onPress={() => selectView("about")}
           />
           <IconButton
             icon="DigitalStatistics"
@@ -2442,7 +2442,7 @@ export function StatusBar() {
         class="h-[20px] px-[8px] rounded-full border border-border items-center justify-center active:bg-muted"
         role="button"
         accessibilityLabel="版本与更新日志"
-        onPress={() => openSettings("about")}
+        onPress={() => selectView("about")}
       >
         <Text class="text-[12px] text-muted-foreground">v{info.version ?? ""}</Text>
       </View>

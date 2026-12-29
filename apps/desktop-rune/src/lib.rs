@@ -1432,7 +1432,7 @@ mod tests {
         state.page = crate::state::Page::Settings;
         state.data_dir =
             std::env::temp_dir().join(format!("orbit-rune-settings-ui-{}", std::process::id()));
-        let expected: [(u8, &str); 14] = [
+        let expected: [(u8, &str); 13] = [
             (0, "theme-segment"),
             (1, "backup-schedule"),
             (2, "retention-segment"),
@@ -1446,7 +1446,6 @@ mod tests {
             (10, "digest-time-input"),
             (11, "setting-数据库体积"),
             (12, "setting-测试数据（仅开发构建）"),
-            (13, "setting-版本"),
         ];
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         for (section, key) in expected {
@@ -1519,10 +1518,9 @@ mod tests {
         assert!(rt.state.settings_located.is_none(), "走完自动清空");
     }
 
-    /// 设置搜索动态目录：日志文件/模板/OSS 组件等运行时行可检索；命中关于页条目
-    /// 时自动切到对应页签并高亮行。
+    /// 设置搜索动态目录：日志文件/模板等运行时行可检索并定位到对应分区行。
     #[test]
-    fn settings_search_indexes_dynamic_rows_and_switches_about_tab() {
+    fn settings_search_indexes_dynamic_rows() {
         let mut snapshot = crate::service::Snapshot::default();
         snapshot
             .templates
@@ -1573,23 +1571,13 @@ mod tests {
             "模板名应进入设置搜索"
         );
 
+        // 关于页条目已不在设置搜索目录中（关于页独立承载）。
         rt.update(|s, _| s.settings_query = rune::TextEdit::new("rune-kit"));
         rt.frame(0.0);
-        let (rect, _) = rt
-            .presented("settings-hit-13-rune-kit")
-            .expect("OSS 组件命中行");
-        let (x, y) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.0);
-        assert_eq!(rt.state.page, crate::state::Page::Settings);
-        assert_eq!(rt.state.settings_section, 13);
-        assert_eq!(rt.state.about_tab, 3, "命中 OSS 组件应切到开源组件页签");
         assert!(
-            rt.state.settings_located_tint("rune-kit") > 0.9,
-            "定位高亮应指向 OSS 组件行"
+            rt.find("settings-search-empty").is_some(),
+            "OSS 组件不再命中设置搜索"
         );
-        assert!(rt.find("setting-rune-kit").is_some());
     }
 
     /// 字段级错误：顶部提示与错误同源，落在对应设置行；被成功消息替换即隐藏。
@@ -4151,7 +4139,7 @@ mod tests {
                 rt.frame(0.0);
                 check(&rt, &format!("{page:?}"), &mut failures);
             }
-            for section in 0..=13u8 {
+            for section in 0..=12u8 {
                 rt.update(|s, _| {
                     s.page = Page::Settings;
                     s.settings_section = section;
@@ -5752,8 +5740,8 @@ mod tests {
         let mut state = State::default();
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(crate::service::Snapshot::default());
-        state.page = Page::Settings;
-        state.settings_section = 13;
+        state.page = Page::About;
+        state.about_tab = 0;
         state.settings_data = Some(crate::service::SettingsData::default());
         state.update_available = Some(crate::updater::DesktopUpdate {
             version: "9.9.9".to_string(),
@@ -6165,7 +6153,7 @@ mod tests {
                 rt.frame(0.0);
                 check(&rt, &format!("s{scale}/{page:?}"), &mut failures);
             }
-            for section in 0..=13u8 {
+            for section in 0..=12u8 {
                 rt.update(|s, _| {
                     s.page = Page::Settings;
                     s.settings_section = section;
@@ -6391,7 +6379,7 @@ mod tests {
                 check(&rt, &format!("About/{tab}"), &mut failures);
             }
             // 设置 13 分区。
-            for section in 0..=13u8 {
+            for section in 0..=12u8 {
                 rt.update(|s, _| {
                     s.page = Page::Settings;
                     s.settings_section = section;

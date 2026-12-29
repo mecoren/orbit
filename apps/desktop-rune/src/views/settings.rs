@@ -1,5 +1,6 @@
 //! 设置页（14 分区，GPUI `SettingsSection::ALL` 同序）：外观 / 数据 / 待办 / 日历 /
-//! 安全 / 同步 / 备份 / 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 测试数据 / 关于。
+//! 安全 / 同步 / 备份 / 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 测试数据。
+//! 「关于」已迁到独立关于页（`about_page`），设置页不再包含关于分区。
 //!
 //! 外壳几何照 GPUI `views/settings.rs`：左导航 208、内容最大宽 1000、px 24、
 //! 搜索框在内容区顶部与内容列同宽、分区名作 H1 24/600 页标题。所有开关/表单都落真实数据源（`orbit-core` 或
@@ -108,7 +109,6 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
                                         10 => notification_card(s, p, dark),
                                         11 => diagnostics_card(s, p),
                                         12 => test_data_card(s, p),
-                                        13 => about_card(s, p),
                                         _ => appearance_card(s, p),
                                     }
                                 }),
@@ -119,7 +119,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
 }
 
 /// 设置页左侧导航（GPUI `views/settings.rs` 同口径）：宽 208、行 32 高 px12 圆角 8、
-/// 14 号字；选中为墨色 10% 叠纸面底 + ink 文字（无强调色侧条/描边），关于前一条分隔线。
+/// 14 号字；选中为墨色 10% 叠纸面底 + ink 文字（无强调色侧条/描边）。
 fn nav(s: &State, p: &Palette, active: u8, _dark: bool) -> El {
     let item = |key: &'static str, name: &'static str, ic: &'static rune::Icon, idx: u8| {
         let on = active == idx;
@@ -215,15 +215,6 @@ fn nav(s: &State, p: &Palette, active: u8, _dark: bool) -> El {
                 .child(item("set-notify", "通知", &icons::BELL, 10))
                 .child(item("set-diagnostics", "诊断", &icons::BAR_CHART_3, 11))
                 .child(item("set-test-data", "测试数据", &icons::FLASK, 12))
-                .child(
-                    el().w_full()
-                        .h(1.0)
-                        .mx(SPACE_LG)
-                        .my(SPACE_XS)
-                        .fill(p.stroke)
-                        .a11y_hidden(),
-                )
-                .child(item("set-about", "关于", &icons::INFO, 13))
                 .scroll_with_bar(p),
         )
 }
@@ -284,22 +275,6 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
             });
         }
     }
-    for (name, version, license, _) in OSS_COMPONENTS {
-        out.push(DynamicSetting {
-            section: 13,
-            title: (*name).to_string(),
-            description: format!("开源组件 · {version} · {license}"),
-            icon: &icons::LAYERS,
-        });
-    }
-    for version in orbit_core::api::changelog_api::changelog_versions() {
-        out.push(DynamicSetting {
-            section: 13,
-            title: format!("{} · {}", version.version, version.date),
-            description: format!("更新日志 · {}", version.summary),
-            icon: &icons::FILE_TEXT,
-        });
-    }
     if cfg!(debug_assertions) {
         out.push(DynamicSetting {
             section: 12,
@@ -309,30 +284,6 @@ fn dynamic_settings(s: &State) -> Vec<crate::ui::settings::DynamicSetting> {
         });
     }
     out
-}
-
-/// 关于页目标行所在页签（0 应用信息 / 1 更新日志 / 2 开源许可 / 3 开源组件）。
-/// 搜索命中关于页条目时先切到对应页签，定位高亮才有目标行可亮。
-fn about_tab_for_title(title: &str) -> Option<u8> {
-    if matches!(title, "版本详情" | "摘要" | "变更") {
-        return Some(1);
-    }
-    if orbit_core::api::changelog_api::changelog_versions()
-        .iter()
-        .any(|version| format!("{} · {}", version.version, version.date) == title)
-    {
-        return Some(1);
-    }
-    if title == "来源" || OSS_COMPONENTS.iter().any(|(name, ..)| *name == title) {
-        return Some(3);
-    }
-    if matches!(
-        title,
-        "分区" | "版本" | "本地优先" | "技术栈" | "数据目录" | "发现新版本" | "检查更新" | "发布页"
-    ) {
-        return Some(0);
-    }
-    None
 }
 
 /// 设置搜索命中（带查询+动态目录代次缓存）：结果页每帧复用同一 `Rc` 命中，
@@ -434,11 +385,6 @@ fn search_results(s: &State, p: &Palette) -> El {
             let title_for_locate = title.clone();
             let description = hit.description.clone().unwrap_or_default();
             let icon_ = hit.icon;
-            let about_tab = if section_index == 13 {
-                about_tab_for_title(&title)
-            } else {
-                None
-            };
             let mut hit_row = row()
                 .key(format!("settings-hit-{section_index}-{title}"))
                 .role("button")
@@ -451,12 +397,6 @@ fn search_results(s: &State, p: &Palette) -> El {
                 .center_y()
                 .hover(p.hover)
                 .on_press(move |s: &mut State| {
-                    if let Some(tab) = about_tab {
-                        s.about_tab = tab;
-                        if tab == 1 {
-                            s.close_about_version();
-                        }
-                    }
                     s.locate_setting(section_index, &title_for_locate);
                 })
                 .child(
@@ -4548,7 +4488,7 @@ fn oss_rows(
     rows
 }
 
-/// 独立「关于」页（侧栏/标题栏入口）：与设置第 12 分区同一张卡，含更新检查。
+/// 独立「关于」页（侧栏/标题栏/命令面板入口）：四页签 + 检查更新（设置页已不再重复承载）。
 pub fn about_page(s: &State, p: &Palette) -> El {
     col()
         .key("about-page")

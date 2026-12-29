@@ -8652,7 +8652,7 @@ impl State {
 
     pub fn open_settings(&mut self, section: u8) {
         self.page = Page::Settings;
-        self.settings_section = section.min(13);
+        self.settings_section = section.min(12);
         self.settings_message = None;
         self.settings_query = TextEdit::new("");
         self.settings_search_cache.borrow_mut().take();
@@ -14195,7 +14195,7 @@ pub struct CommandSpec {
 }
 
 /// 静态命令表（动作 → 视图 → 页面 → 设置与导航；同组顺序即展示顺序）。
-pub const COMMANDS: [CommandSpec; 47] = [
+pub const COMMANDS: [CommandSpec; 46] = [
     CommandSpec {
         id: "new_task",
         label: "新建任务",
@@ -14395,7 +14395,7 @@ pub const COMMANDS: [CommandSpec; 47] = [
     CommandSpec {
         id: "about",
         label: "关于",
-        keywords: "about page 关于",
+        keywords: "about page 关于 更新 版本 检查更新 重启",
         shortcut: "",
         group: 2,
     },
@@ -14515,13 +14515,6 @@ pub const COMMANDS: [CommandSpec; 47] = [
         id: "settings_diagnostics",
         label: "诊断工具",
         keywords: "settings diagnostics logs 诊断 日志",
-        shortcut: "",
-        group: 3,
-    },
-    CommandSpec {
-        id: "settings_about",
-        label: "关于与更新",
-        keywords: "settings about update version 关于 更新 版本",
         shortcut: "",
         group: 3,
     },
@@ -14772,7 +14765,6 @@ impl State {
             "export_backup" => self.export_backup(false),
             "settings_shortcuts" => self.open_settings(7),
             "settings_diagnostics" => self.open_settings(11),
-            "settings_about" => self.open_settings(13),
             _ => {}
         }
         self.palette_open = false;

@@ -825,6 +825,17 @@ pub struct OrbitApp {
     label_filter: Option<i64>,
     /// 关于页当前分类。
     about_tab: AboutTab,
+    /// 关于页：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
+    /// 与「下载并安装」同源：均读 GPUI 独立清单 `latest-gpui.json`，
+    /// `Ok(None)` = 清单可达且已最新（Tauri 的 `latest.json` 不参与本壳）。
+    update_check: Option<Result<Option<crate::updater::DesktopUpdate>, String>>,
+    update_checking: bool,
+    /// 最近一次检查更新时间（毫秒；None = 尚未检查）。
+    update_checked_at: Option<i64>,
+    /// 下载 / 安装更新进行中（禁用按钮，防重复触发）。
+    update_downloading: bool,
+    /// 下载 / 安装更新的最近一次文案（成功/失败）。
+    update_message: Option<String>,
     trash: Vec<TodoTask>,
     trash_retention: i64,
     trash_loaded: bool,
@@ -1560,6 +1571,11 @@ impl OrbitApp {
             priority_filter: None,
             label_filter: None,
             about_tab,
+            update_check: None,
+            update_checking: false,
+            update_checked_at: None,
+            update_downloading: false,
+            update_message: None,
             trash: Vec::new(),
             trash_retention: 0,
             trash_loaded: false,
@@ -2993,9 +3009,6 @@ impl OrbitApp {
                     crate::views::settings::SettingsSection::Diagnostics,
                     cx,
                 );
-            }
-            Command::SettingsAbout => {
-                self.open_settings_section(crate::views::settings::SettingsSection::About, cx);
             }
         }
         cx.notify();

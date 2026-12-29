@@ -1,6 +1,6 @@
-// 设置页：外观 / 通知 / 云同步 / 全量备份 / 数据导入导出 / 模板 / 筛选器 / 标签 / 归档项目 / 关于。
+// 设置页：外观 / 待办 / 日历 / 安全 / 同步 / 备份 / 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 测试数据（关于已迁到独立关于视图）。
 // 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
-import { appInfo, Clipboard, effect, linkedSignal, platform, signal, Text, token, View } from "nsh";
+import { effect, linkedSignal, signal, Text, token, View } from "nsh";
 import {
   Button,
   Card,
@@ -21,8 +21,6 @@ import {
   TabRow,
   TextField,
 } from "./kit";
-import { checkForUpdate, promptForUpdate } from "nsh/updater";
-import { resolveReleaseFallbackUrl } from "./update_fallback";
 import { buildCsvPreviewModel, type CsvPreviewModel } from "./import_preview";
 import { projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
@@ -36,14 +34,6 @@ import {
 } from "./syncstatus";
 import { THEME_PRESETS } from "./themepresets";
 import { DESC_PREVIEW_DELAY_CHOICES, descPreviewDelayLabel } from "./desc_preview";
-import {
-  databaseModeDetail,
-  databaseModeLabel,
-  NSH_SHELL_LABEL,
-  ORBIT_LICENSE,
-  ORBIT_STACK_LABEL,
-  platformArchLabel,
-} from "./about";
 import { BACKUP_TABLE_LABELS, orderedTableCounts, sampleTaskTitles } from "./backuppreview";
 import {
   accentColor,
@@ -66,7 +56,6 @@ import {
   autoStartSupported,
   backupPrefs,
   backups,
-  changelog,
   clearNotifications,
   createBackup,
   dataDir,
@@ -96,20 +85,15 @@ import {
   loadAutoStart,
   layout,
   loadBackups,
-  loadChangelog,
   loadCloudBackups,
   loadConflicts,
   loadDiagnostics,
   loadDigestPrefs,
   loadHolidays,
   loadNotifications,
-  loadOssComponents,
-  loadRuntimeInfo,
-  runtimeInfo,
   loadSyncHistory,
   loadSyncState,
   notifications,
-  ossComponents,
   notifyEnabled,
   quickAddHotkeyRegistered,
   parseFilterConditionsSafe,
@@ -2126,153 +2110,6 @@ function ProjectSection() {
   );
 }
 
-// ══════════════ 关于与更新 ══════════════
-
-function AboutSection() {
-  const info = appInfo();
-  const checking = signal(false);
-  const updateText = signal("");
-  effect(() => {
-    void loadChangelog();
-    void loadOssComponents();
-    void loadRuntimeInfo();
-  });
-  return (
-    <View class="flex-col gap-[6px]">
-      <SettingsTitle text="关于" />
-      <Card>
-        <View class="p-[12px] flex-col gap-[4px] border-b border-border">
-          <UiText textType="body2">
-            {info.name ?? "Orbit"} · {info.version ?? ""} ({info.build ?? 0})
-          </UiText>
-          <Text class="text-[12px] text-muted-foreground">
-            {NSH_SHELL_LABEL} · 本地优先 · 无账号 · 无遥测
-          </Text>
-          <Text class="text-[12px] text-muted-foreground">
-            {info.development ? "开发构建" : "发布构建"} ·{" "}
-            {platformArchLabel(runtimeInfo()?.platform ?? platform.name, runtimeInfo()?.arch)} · 许可证{" "}
-            {ORBIT_LICENSE}
-          </Text>
-        </View>
-        <Row title="数据库模式" summary={databaseModeDetail(runtimeInfo()?.encrypted)}>
-          <Text class="text-[12px] text-muted-foreground">
-            {databaseModeLabel(runtimeInfo()?.encrypted)}
-          </Text>
-        </Row>
-        <Row title="技术栈" summary={ORBIT_STACK_LABEL} />
-        <Row
-          title="许可证"
-          summary={`${ORBIT_LICENSE} License · 第三方开源组件许可见下方清单`}
-        />
-        <View class="h-[48px] flex-row items-center gap-[8px] px-[12px] border-t border-border">
-          <Button
-            size="sm"
-            disabled={checking()}
-            onPress={async () => {
-              checking.set(true);
-              updateText.set("正在检查…");
-              const copyFallbackLink = async (version: string | null) => {
-                const url = resolveReleaseFallbackUrl(version);
-                try {
-                  await Clipboard.writeText(url);
-                  showToast("下载链接已复制");
-                } catch {
-                  showToast(`请手动打开下载页：${url}`);
-                }
-              };
-              try {
-                const update = await checkForUpdate();
-                if (update) {
-                  updateText.set(`发现新版本 ${update.version}`);
-                  try {
-                    await promptForUpdate();
-                  } catch (err) {
-                    updateText.set(`升级失败：${String(err)}`);
-                    showToast("更新失败，可复制下载链接手动安装", "复制下载链接", () => {
-                      void copyFallbackLink(update.version);
-                    });
-                  }
-                } else {
-                  updateText.set("已是最新版本（或当前构建未配置更新源）");
-                }
-              } catch (err) {
-                updateText.set(`检查失败：${String(err)}`);
-                showToast("检查更新失败，可复制下载链接手动下载", "复制下载链接", () => {
-                  void copyFallbackLink(null);
-                });
-              } finally {
-                checking.set(false);
-              }
-            }}
-          >
-            检查更新
-          </Button>
-          <Text class="text-[12px] text-muted-foreground">{updateText()}</Text>
-        </View>
-      </Card>
-      <SettingsTitle text="开源组件" />
-      <Card>
-        <If when={ossComponents().length === 0}>
-          <View class="p-[12px] flex-row items-center gap-[8px]">
-            <Spinner size={14} />
-            <UiText textType="body2" tone="muted">
-              开源组件清单加载中…
-            </UiText>
-          </View>
-        </If>
-        <ScrollArea class="max-h-[320px] w-full">
-          <View class="flex-col">
-            <Each of={ossComponents()} key={(item) => `${item.name}@${item.version}`}>
-              {(item) => (
-                <View class="px-[12px] py-[8px] flex-row items-center gap-[8px] border-b border-border">
-                  <View class="flex-1 min-w-0 flex-col">
-                    <Text class="text-[13px] text-foreground">
-                      {item().name} {item().version}
-                    </Text>
-                    <Text class="text-[12px] text-muted-foreground line-clamp-1">
-                      {item().description}
-                    </Text>
-                  </View>
-                  <Text class="text-[12px] text-muted-foreground">{item().license}</Text>
-                </View>
-              )}
-            </Each>
-          </View>
-        </ScrollArea>
-      </Card>
-      <SettingsTitle text="更新日志" />
-      <Card>
-        <If when={changelog().length === 0}>
-          <View class="p-[12px] flex-row items-center gap-[8px]">
-            <Spinner size={14} />
-            <UiText textType="body2" tone="muted">
-              更新日志加载中…
-            </UiText>
-          </View>
-        </If>
-        <Each of={changelog()} key={(entry) => entry.version}>
-          {(entry) => (
-            <View class="px-[12px] py-[10px] flex-col gap-[4px] border-b border-border">
-              <View class="flex-row items-center gap-[8px]">
-                <Text class="text-[15px] font-semibold text-foreground">
-                  {`v${entry().version}`}
-                </Text>
-                <Text class="text-[12px] text-muted-foreground">{entry().date}</Text>
-              </View>
-              <Text class="text-[12px] text-muted-foreground">{entry().summary}</Text>
-              <Each of={entry().changes} key={(change) => change.description}>
-                {(change) => (
-                  <Text class="text-[12px] text-foreground">{`· ${change().description}`}</Text>
-                )}
-              </Each>
-            </View>
-          )}
-        </Each>
-      </Card>
-    </View>
-  );
-}
-
 // ══════════════ 通用 / 系统集成 ══════════════
 
 export function GeneralSection() {
@@ -2376,7 +2213,6 @@ const SETTINGS_SECTIONS: {
   { key: "notifications", label: "通知", icon: "Bell" },
   { key: "diagnostics", label: "诊断", icon: "Stethoscope" },
   { key: "testData", label: "测试数据", icon: "FlaskConical" },
-  { key: "about", label: "关于", icon: "Info" },
 ];
 
 // 设置页数据按分区进入时刷新：各分区组件自己负责装载，这里只留无子级 owner 的分区，避免重复请求。
@@ -2474,9 +2310,6 @@ export function SettingsView() {
             </If>
             <If when={settingsSection() === "testData"}>
               <TestDataSection />
-            </If>
-            <If when={settingsSection() === "about"}>
-              <AboutSection />
             </If>
           </View>
         </View>

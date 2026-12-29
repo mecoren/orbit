@@ -8,7 +8,7 @@
 //! - **日历 / 安全 / 同步 / 备份 / 快捷键 / 模板 / 冲突记录 / 通知 / 诊断**：
 //!   全部接通 orbit-core（节假日元数据、主密码、WebDAV/S3、备份恢复、模板管理、
 //!   同步冲突留档、通知历史、诊断快照）。
-//! - **关于**：版本、渲染引擎、core changelog 与手动检查更新。
+//! - 关于与更新已迁到独立的「关于」页（`app/about_view.rs`），设置页不再包含关于分区。
 //!
 //! 本页所有读写都经宿主注入的 `SqlitePool` / `SyncCryptoService`；统计由宿主注入。
 
@@ -24,8 +24,8 @@ use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, EventEmitter, FontWeight, Hsla, SharedString,
-    Stateful, Subscription, Window, WindowAppearance, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, Entity, EventEmitter, FontWeight, SharedString, Stateful,
+    Subscription, Window, WindowAppearance, div, px,
 };
 use orbit_core::full_sync_backup::backup_repository::BackupEntry;
 use orbit_core::models::sync_config::{SyncConfigRecord, SyncConfigSaveInput};
@@ -228,12 +228,11 @@ pub enum SettingsSection {
     Notifications,
     Diagnostics,
     TestData,
-    About,
 }
 
 impl SettingsSection {
     /// 全部分区（导航顺序）。
-    pub const ALL: [SettingsSection; 14] = [
+    pub const ALL: [SettingsSection; 13] = [
         Self::Appearance,
         Self::Data,
         Self::Todo,
@@ -247,7 +246,6 @@ impl SettingsSection {
         Self::Notifications,
         Self::Diagnostics,
         Self::TestData,
-        Self::About,
     ];
 
     /// 导航标签。
@@ -266,7 +264,6 @@ impl SettingsSection {
             Self::Notifications => "通知",
             Self::Diagnostics => "诊断",
             Self::TestData => "测试数据",
-            Self::About => "关于",
         }
     }
 
@@ -286,7 +283,6 @@ impl SettingsSection {
             Self::Notifications => "icons/bell.svg",
             Self::Diagnostics => "icons/stethoscope.svg",
             Self::TestData => "icons/flask-conical.svg",
-            Self::About => "icons/info.svg",
         }
     }
 
@@ -306,7 +302,6 @@ impl SettingsSection {
             Self::Notifications => "settings-nav-notifications",
             Self::Diagnostics => "settings-nav-diagnostics",
             Self::TestData => "settings-nav-test-data",
-            Self::About => "settings-nav-about",
         }
     }
 }
@@ -620,17 +615,6 @@ pub struct SettingsPage {
     /// 诊断：core 诊断快照（库体积/表行数/墓碑/附件缓存）。
     diagnostics: Option<orbit_core::api::diagnostics_api::DiagnosticsSnapshot>,
     diagnostics_loaded: bool,
-    /// 关于：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
-    /// 与「下载并安装」同源：均读 GPUI 独立清单 `latest-gpui.json`，
-    /// `Ok(None)` = 清单可达且已最新（Tauri 的 `latest.json` 不参与本壳）。
-    update_check: Option<Result<Option<crate::updater::DesktopUpdate>, String>>,
-    update_checking: bool,
-    /// 最近一次检查更新时间（毫秒；None = 尚未检查）。
-    update_checked_at: Option<i64>,
-    /// 关于：下载 / 安装更新进行中（禁用按钮，防重复触发）。
-    update_downloading: bool,
-    /// 关于：当前展开的更新日志版本下标（None = 全部收起）。
-    changelog_open: Option<usize>,
     /// 四区共用的最近一次异步结果文案（成功/失败）。
     section_message: Option<String>,
 }
@@ -795,7 +779,6 @@ impl SettingsPage {
                     "conflicts" => Some(SettingsSection::SyncConflicts),
                     "notifications" => Some(SettingsSection::Notifications),
                     "diagnostics" => Some(SettingsSection::Diagnostics),
-                    "about" => Some(SettingsSection::About),
                     _ => None,
                 })
                 .unwrap_or(SettingsSection::Appearance),
@@ -884,11 +867,6 @@ impl SettingsPage {
             notifications_loaded: false,
             diagnostics: None,
             diagnostics_loaded: false,
-            update_check: None,
-            update_checking: false,
-            update_checked_at: None,
-            update_downloading: false,
-            changelog_open: None,
             section_message: None,
             section_search,
             located: None,
@@ -1074,13 +1052,6 @@ impl SettingsPage {
     /// 请求关闭设置页：只发事件，是否真的关闭由宿主决定。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(SettingsEvent::Closed);
-    }
-
-    /// 宿主从「关于」页跳转到设置·关于与更新分区。
-    pub fn open_about_section(&mut self, cx: &mut Context<Self>) {
-        self.section = SettingsSection::About;
-        self.section_message = None;
-        cx.notify();
     }
 
     /// 宿主从标题栏进入同步分区。
@@ -4950,7 +4921,6 @@ impl SettingsPage {
             SettingsSection::Notifications => self.notifications_card(p, cx),
             SettingsSection::Diagnostics => self.diagnostics_card(p, cx),
             SettingsSection::TestData => self.test_data_card(p, cx),
-            SettingsSection::About => self.about_card(p, cx),
         }
     }
 
@@ -7892,7 +7862,7 @@ impl SettingsPage {
                     div().flex().flex_1().items_center().justify_end().child(
                         widgets::button(p, "security-restart", "立即重启", ButtonKind::Primary)
                             .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
-                                Self::relaunch_app();
+                                crate::updater::relaunch_app();
                                 cx.quit();
                             })),
                     ),
@@ -9699,391 +9669,6 @@ impl SettingsPage {
             )
             .into_any_element()
     }
-    /// 重启当前进程：先起一个 2s 后拉起同 exe 的助手，再退出自身。
-    ///
-    /// 主密码启用/清除后旧连接池已关闭，页面只剩只读快照；用户点「立即重启」
-    /// 即可重新进入解锁页（与 Tauri relaunch 同语义）。延迟 2s 让单实例互斥量/
-    /// 托盘先释放，避免新进程被判成「已有实例」而退出。
-    fn relaunch_app() {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let exe = exe.display().to_string();
-        #[cfg(target_os = "windows")]
-        {
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", &format!("timeout /t 2 >nul & start \"\" \"{exe}\"")])
-                .spawn();
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = std::process::Command::new("sh")
-                .args(["-c", &format!("sleep 2; open \"{exe}\"")])
-                .spawn();
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            let _ = std::process::Command::new("sh")
-                .args(["-c", &format!("sleep 2; \"{exe}\" &")])
-                .spawn();
-        }
-    }
-
-    /// 关于分区：版本 / 渲染引擎 / 检查更新 + 更新日志（core `models::changelog`）。
-    ///
-    /// 检查更新只在用户点按钮时发一次请求（与移动端同口径：不轮询、不上报）。
-    /// 更新日志与桌面 Tauri / 移动端的「关于」读同一份 core 数据源，壳层不维护日志常量。
-    fn about_card(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = widgets::card(p)
-            .child(info_row(
-                p,
-                "应用",
-                SharedString::from("循迹（Orbit）桌面壳 · GPUI"),
-                false,
-            ))
-            .child(info_row(
-                p,
-                "版本",
-                SharedString::from(format!("v{}", env!("CARGO_PKG_VERSION"))),
-                false,
-            ))
-            .child(info_row(
-                p,
-                "渲染引擎",
-                SharedString::from(crate::about_data::ENGINE_LABEL),
-                false,
-            ))
-            .child(info_row(
-                p,
-                "数据",
-                SharedString::from("全部本地存储 · 无账号 · 无遥测"),
-                false,
-            ))
-            .child(
-                row_frame(p, false).child(label_cell(p, "运行时")).child(
-                    div().flex().flex_1().items_center().justify_end().child(
-                        widgets::button(p, "settings-restart", "立即重启", ButtonKind::Secondary)
-                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
-                                Self::relaunch_app();
-                                cx.quit();
-                            })),
-                    ),
-                ),
-            );
-
-        // ── 检查更新 ──
-        // 在途（检查/下载）走转圈 + 文案；终态才用静态着色文案。
-        let status = if self.update_downloading || self.update_checking {
-            None
-        } else {
-            match &self.update_check {
-                None => None,
-                Some(Ok(None)) => Some(("已是最新版本", p.ok)),
-                Some(Ok(Some(_))) => Some((
-                    // 文案是静态句 + 版本号；借 Box::leak 换 &'static str 不划算，
-                    // 这里直接落到下面按钮行的动态 SharedString 分支。
-                    "", p.accent,
-                )),
-                Some(Err(_)) => Some(("检查失败（可稍后重试）", p.danger)),
-            }
-        };
-        let latest_newer = matches!(&self.update_check, Some(Ok(Some(_))));
-
-        let mut row = row_frame(p, true).child(label_cell(p, "检查更新")).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(SPACE_MD))
-                .flex_1()
-                .min_w_0(),
-        );
-
-        if self.update_downloading {
-            row = row.child(
-                crate::ui::spinner::spinner_text(p, "正在下载更新…")
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.accent),
-            );
-        } else if self.update_checking {
-            row = row.child(
-                crate::ui::spinner::spinner_text(p, "正在检查…")
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted),
-            );
-        }
-        if let Some((text, color)) = status
-            && !text.is_empty()
-        {
-            row = row.child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(color)
-                    .truncate()
-                    .child(SharedString::from(text)),
-            );
-        }
-        if let Some(checked_at) = self.update_checked_at {
-            row = row.child(
-                div()
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.faint)
-                    .child(format!("上次检查 {}", format_time_ms(checked_at))),
-            );
-        }
-        if matches!(self.update_check, Some(Err(_))) {
-            // 检查失败兜底：直接复制 Release 页链接，让用户改走浏览器下载。
-            row = row.child(
-                widgets::button(
-                    p,
-                    "about-update-copy-link",
-                    "复制下载链接",
-                    ButtonKind::Ghost,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                        "https://github.com/mecoren/orbit/releases/latest".to_string(),
-                    ));
-                    this.section_message = Some("已复制 Release 下载链接".into());
-                    cx.notify();
-                })),
-            );
-        }
-        if latest_newer && let Some(Ok(Some(info))) = &self.update_check {
-            row = row.child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.accent)
-                    .truncate()
-                    .child(SharedString::from(format!(
-                        "发现新版本 v{}",
-                        info.version.trim_start_matches('v')
-                    ))),
-            );
-            row = row.child(
-                widgets::button_with_icon(
-                    p,
-                    "about-install-update",
-                    if self.update_downloading {
-                        "下载中"
-                    } else {
-                        "下载并安装"
-                    },
-                    "icons/download.svg",
-                    ButtonKind::Primary,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.install_update(cx))),
-            );
-        }
-        row = row.child(
-            widgets::button_with_icon(
-                p,
-                "about-check-update",
-                if self.update_checking {
-                    "检查中"
-                } else {
-                    "检查更新"
-                },
-                icons::REFRESH,
-                ButtonKind::Ghost,
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.start_update_check(cx))),
-        );
-        card = card.child(row);
-
-        // ── 更新日志（core 同源数据；点版本行展开要点）──
-        card = card.child(section_subtitle(p, "更新日志"));
-        let versions = orbit_core::api::changelog_api::changelog_versions();
-        if versions.is_empty() {
-            card = card.child(empty_row(p, "暂无更新日志"));
-        }
-        for (index, version) in versions.iter().enumerate() {
-            let open = self.changelog_open == Some(index);
-            let last = index + 1 == versions.len();
-            let header = row_frame(p, last && !open)
-                .id(("changelog", index))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_SM))
-                        .w(px(120.))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(FONT_XS))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if open { p.accent } else { p.ink })
-                                .child(SharedString::from(format!("v{}", version.version))),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(FONT_TINY))
-                                .text_color(p.faint)
-                                .child(SharedString::from(version.date.clone())),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(crate::theme::font(FONT_XS))
-                        .text_color(p.muted)
-                        .truncate()
-                        .child(SharedString::from(version.summary.clone())),
-                )
-                .child(widgets::icon(
-                    if open {
-                        "icons/chevron-up.svg"
-                    } else {
-                        "icons/chevron-down.svg"
-                    },
-                    ICON_SM,
-                    p.faint,
-                ))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.changelog_open = if this.changelog_open == Some(index) {
-                        None
-                    } else {
-                        Some(index)
-                    };
-                    cx.notify();
-                }));
-            card = card.child(header);
-            if open {
-                let mut changes = div().flex().flex_col().gap(px(SPACE_XS)).py(px(SPACE_MD));
-                for change in &version.changes {
-                    changes = changes.child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(SPACE_SM))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .mt(px(4.))
-                                    .size(px(5.))
-                                    .rounded(px(crate::theme::radius_pill()))
-                                    .bg(SettingsPage::category_color(p, change.category)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(crate::theme::font(FONT_XS))
-                                    .text_color(p.muted)
-                                    .child(SharedString::from(change.description.clone())),
-                            ),
-                    );
-                }
-                card = card.child(
-                    div()
-                        .w_full()
-                        .px(px(SPACE_XL))
-                        .pb(px(SPACE_MD))
-                        .child(changes),
-                );
-            }
-        }
-
-        section_card(
-            p,
-            "循迹（Orbit）本地优先任务管理：数据留在本机，无账号、无遥测。",
-            card.child(card_footer(
-                p,
-                "版本信息取自应用清单；更新日志与移动端同源，应用不上报任何遥测数据。",
-            )),
-        )
-        .into_any_element()
-    }
-
-    /// 变更分类徽标色（feature 强调蓝 / fix 绿 / refactor 琥珀 / chore 灰）。
-    fn category_color(
-        p: &Palette,
-        category: orbit_core::models::changelog::ChangelogCategory,
-    ) -> Hsla {
-        use orbit_core::models::changelog::ChangelogCategory as C;
-        match category {
-            C::Feature => p.accent,
-            C::Fix => p.ok,
-            C::Refactor => Hsla::from(rgb(0xF59E0B)),
-            C::Chore => p.faint,
-        }
-    }
-
-    /// 启动一次「检查更新」：只在用户点击时发请求，结果留在本页。
-    /// 与「下载并安装」共用 `updater::check_available`（`latest-gpui.json`），
-    /// 避免检查读 Tauri 清单、安装读 GPUI 清单导致提示与结果打架。
-    fn start_update_check(&mut self, cx: &mut Context<Self>) {
-        if self.update_checking {
-            return;
-        }
-        self.update_checking = true;
-        cx.notify();
-        // 不 spawn 到 core runtime：`check_available` 是纯网络调用，
-        // 直接用 GPUI 的 executor 更省一次跨 runtime 调度。
-        cx.spawn(async move |this, cx| {
-            let result = crate::updater::check_available().await;
-            this.update(cx, |this, cx| {
-                this.update_checking = false;
-                this.update_check = Some(result);
-                this.update_checked_at = Some(chrono::Local::now().timestamp_millis());
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// 下载并安装更新：拉清单 → 下载 → 验签 → 启动 NSIS `/UPDATE` → 退出进程。
-    fn install_update(&mut self, cx: &mut Context<Self>) {
-        if self.update_downloading {
-            return;
-        }
-        self.update_downloading = true;
-        self.section_message = Some("正在下载更新包…".into());
-        cx.notify();
-        let handle = self.service.clone();
-        cx.spawn(async move |this, cx| {
-            let result = handle
-                .spawn(async move {
-                    let Some(update) = crate::updater::check_available().await? else {
-                        return Err("当前已是最新版本".to_string());
-                    };
-                    let bytes = crate::updater::download_and_verify(&update).await?;
-                    Ok::<(Vec<u8>, String), String>((bytes, update.version))
-                })
-                .await
-                .unwrap_or_else(|error| Err(format!("更新任务失败：{error}")));
-            this.update(cx, |this, cx| match result {
-                Ok((bytes, version)) => {
-                    this.section_message =
-                        Some(format!("下载完成（v{version}），正在启动安装程序…"));
-                    cx.notify();
-                    // 直接把安装器拉起结果回传 UI：启动失败（临时目录不可写、
-                    // NSIS 被策略拦截等）不再只进日志。成功拉起后本进程退出，
-                    // 安装器 /UPDATE 等待旧进程退出并覆盖安装、再重启新版本。
-                    match crate::updater::install_and_exit(&bytes, &version) {
-                        Ok(()) => std::process::exit(0),
-                        Err(error) => {
-                            this.update_downloading = false;
-                            this.section_message = Some(format!("更新安装失败：{error}"));
-                            cx.notify();
-                        }
-                    }
-                }
-                Err(error) => {
-                    this.update_downloading = false;
-                    this.section_message = Some(format!("更新失败：{error}"));
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// CSV 导入预览浮层：预设切换 + 统计 + 前 10 行标题 + 确认/取消。
     fn csv_import_overlay(
         &self,
@@ -10840,20 +10425,9 @@ impl Render for SettingsPage {
             .text_color(palette.ink)
             .child(current.label());
 
-        // Arke 左导航：无标题、无页脚，仅分区行 + 关于前一条分隔线。
+        // Arke 左导航：无标题、无页脚，仅分区行。
         let mut nav_items: Vec<AnyElement> = Vec::new();
         for section in SettingsSection::ALL {
-            if section == SettingsSection::About {
-                nav_items.push(
-                    div()
-                        .flex_none()
-                        .h(px(1.))
-                        .mx(px(SPACE_LG))
-                        .my(px(SPACE_XS))
-                        .bg(palette.stroke)
-                        .into_any_element(),
-                );
-            }
             let active = section == current;
             // 同步冲突未处理数徽标（进设置即预载，不必先点开分区）。
             let badge = (section == SettingsSection::SyncConflicts).then(|| {
@@ -11290,7 +10864,7 @@ fn format_bytes(bytes: i64) -> String {
 }
 
 /// 毫秒时间戳 → 本地 `YYYY-MM-DD HH:MM`；0 视为「从未」。
-fn format_time_ms(ms: i64) -> String {
+pub(crate) fn format_time_ms(ms: i64) -> String {
     if ms <= 0 {
         return "从未".to_string();
     }

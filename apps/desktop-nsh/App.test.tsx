@@ -1105,7 +1105,7 @@ test("shows system integration settings and the shortcut reference", async () =>
   expect(Math.round(contentLayout!.width)).toBeLessThanOrEqual(1000);
   expect(Math.round(contentLayout!.width)).toBeGreaterThan(600);
 
-  // 14 分区导航常驻左侧（208 宽）；切到「数据」检查通用/系统集成分区。
+  // 13 分区导航常驻左侧（208 宽；关于已迁到独立关于视图）；切到「数据」检查通用/系统集成分区。
   for (const label of [
     "外观",
     "数据",
@@ -1120,7 +1120,6 @@ test("shows system integration settings and the shortcut reference", async () =>
     "通知",
     "诊断",
     "测试数据",
-    "关于",
   ]) {
     expect(app.texts()).toContain(label);
   }
@@ -1341,15 +1340,17 @@ test("scans and cleans cloud orphan attachments", async () => {
   expect(deleted).toEqual({ hashes: [hash], epoch: 7 });
 });
 
-test("shows the changelog in settings about", async () => {
+test("shows the changelog in the standalone about view", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
-  await app.press("label:设置");
-  await app.waitFor("text:外观", { timeout: 15000 });
-  await app.press("id:settings-nav-about");
+  await app.press("label:关于");
   await app.waitFor("text:更新日志", { timeout: 15000 });
   await app.waitFor("text:v0.1.4", { timeout: 15000 });
   expect(app.texts()).toContain("更新日志");
+  // 关于不再出现在设置导航中。
+  await app.press("label:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+  expect(app.layout("id:settings-nav-about")).toBe(null);
 });
 
 test("lays out the Argus titlebar with app-drawn window controls", async () => {
@@ -2941,7 +2942,7 @@ test("shows shell, database and runtime diagnostics in about and diagnostics", a
   await app.waitFor("label:全部任务");
   await app.keyboard.press("mod+p");
   await app.waitFor("label:命令面板搜索", { timeout: 15000 });
-  await app.type("label:命令面板搜索", "设置：关于");
+  await app.type("label:命令面板搜索", "关于");
   await app.keyboard.press("enter");
   await app.waitFor(`text:${NSH_SHELL_LABEL} · 本地优先 · 无账号 · 无遥测`, {
     timeout: 15000,
@@ -3397,7 +3398,6 @@ for (const size of [
       "notifications",
       "diagnostics",
       "testData",
-      "about",
     ];
     const app = await open("./App.tsx", {
       width: size.width,

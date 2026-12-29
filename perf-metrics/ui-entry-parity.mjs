@@ -5,8 +5,9 @@
  * 口径：信息架构取 Tauri 桌面版，GPUI 与 Rune 壳必须提供等价入口。按钮级清单误报率高，
  * 这里只锁两类稳定入口：
  *   - 设置分类：Tauri `settingsCategories` 的 key → GPUI `SettingsSection` / Rune 导航标签 / NSH `SETTINGS_SECTIONS`；
+ *     其中 `updater`（关于与更新）三壳均已移出设置、由顶层「关于」页承载（见 *_PAGE_CATEGORIES）；
  *   - 顶层路由：Tauri 命令面板 `ROUTES` 的 /todo·/todo/trash·/todo/stats·/settings·/about
- *     → GPUI 侧栏 `Page` 标签 / Rune `Page` 枚举（NSH 为壳内视图枚举，尚未纳入顶层路由校验）。
+ *     → GPUI 侧栏 `Page` 标签 / Rune `Page` 枚举 / NSH `ViewKey` 视图枚举。
  *
  * 新增设置分类或顶层路由时必须更新 MAP；只增不改时另一侧缺失即拦停。
  * 说明：GPUI/Rune 的「测试数据」为独立 DEV 分区（生产构建显示不可用说明），
@@ -34,10 +35,14 @@ const SETTINGS_MAP = new Map([
   ["templates", ["模板"]],
   ["notifications", ["通知"]],
   ["diagnostics", ["诊断"]],
-  ["updater", ["关于"]],
   // DEV-only：GPUI 独立「测试数据」分区（生产构建显示不可用说明）。
   ["test-data", ["测试数据"]],
 ]);
+
+/** 由独立顶层页面承载的 Tauri 设置分类（已移出设置导航）：about 与更新。 */
+const GPUI_PAGE_CATEGORIES = new Map([["updater", "About"]]);
+const RUNE_PAGE_CATEGORIES = new Map([["updater", "About"]]);
+const NSH_PAGE_CATEGORIES = new Map([["updater", "about"]]);
 
 /** Tauri 顶层路由 → GPUI Page 变体（`Page::Todo` 标题随视图动态变化）。 */
 const PAGE_MAP = new Map([
@@ -48,7 +53,7 @@ const PAGE_MAP = new Map([
   ["/about", "About"],
 ]);
 
-/** Tauri 设置分类 key → Rune 设置分区标签（与 GPUI 同口径，14 分区）。 */
+/** Tauri 设置分类 key → Rune 设置分区标签（与 GPUI 同口径，13 分区；关于由顶层页面承载）。 */
 const RUNE_SETTINGS_MAP = new Map([
   ["general", ["数据"]],
   ["security", ["安全"]],
@@ -61,7 +66,6 @@ const RUNE_SETTINGS_MAP = new Map([
   ["templates", ["模板"]],
   ["notifications", ["通知"]],
   ["diagnostics", ["诊断"]],
-  ["updater", ["关于"]],
   ["test-data", ["测试数据"]],
 ]);
 
@@ -162,6 +166,13 @@ for (const key of SETTINGS_MAP.keys()) {
 }
 const claimedGpui = new Set();
 for (const { key } of tauriSettings) {
+  const page = GPUI_PAGE_CATEGORIES.get(key);
+  if (page) {
+    if (!gpuiPages.has(page)) {
+      problems.push(`Tauri 分类 ${key} 映射的 GPUI 顶层页面不存在：Page::${page}`);
+    }
+    continue;
+  }
   const mapped = SETTINGS_MAP.get(key);
   if (!mapped) {
     problems.push(`Tauri 设置分类未登记：${key}（补 SETTINGS_MAP 或移除入口）`);
@@ -180,9 +191,16 @@ for (const label of gpuiSettings) {
   }
 }
 
-// Rune：同一份 Tauri 分类表逐键映射（sync → 同步/备份，test-data → 诊断）。
+// Rune：同一份 Tauri 分类表逐键映射（sync → 同步/备份，updater → 顶层 Page::About）。
 const claimedRune = new Set();
 for (const { key } of tauriSettings) {
+  const page = RUNE_PAGE_CATEGORIES.get(key);
+  if (page) {
+    if (!runePages.has(page)) {
+      problems.push(`Tauri 分类 ${key} 映射的 Rune 顶层页面不存在：Page::${page}`);
+    }
+    continue;
+  }
   const mapped = RUNE_SETTINGS_MAP.get(key);
   if (!mapped) {
     problems.push(`Tauri 设置分类未登记 Rune 映射：${key}`);
@@ -201,9 +219,16 @@ for (const label of runeSettings) {
   }
 }
 
-// NSH：与 Rune 同一组设置分区标签（13 分区；sync → 同步/备份）。
+// NSH：与 Rune 同一组设置分区标签；updater → 顶层 ViewKey.about。
 const claimedNsh = new Set();
 for (const { key } of tauriSettings) {
+  const page = NSH_PAGE_CATEGORIES.get(key);
+  if (page) {
+    if (!nshViews.has(page)) {
+      problems.push(`Tauri 分类 ${key} 映射的 NSH 顶层视图不存在：ViewKey.${page}`);
+    }
+    continue;
+  }
   const mapped = RUNE_SETTINGS_MAP.get(key);
   if (!mapped) continue;
   for (const label of mapped) {
@@ -219,13 +244,13 @@ for (const label of nshSettings) {
   }
 }
 
-// NSH 顶层路由 → 壳内 ViewKey（/about 落在设置「关于」分区，分区标签已由设置映射覆盖）。
+// NSH 顶层路由 → 壳内 ViewKey（/about 走独立关于视图）。
 const NSH_PAGE_VIEWS = new Map([
   ["/todo", "today"],
   ["/todo/trash", "trash"],
   ["/todo/stats", "stats"],
   ["/settings", "settings"],
-  ["/about", "settings"],
+  ["/about", "about"],
 ]);
 for (const [path] of PAGE_MAP) {
   const route = tauriRoutes.find((item) => item.path === path);

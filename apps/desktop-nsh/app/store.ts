@@ -144,8 +144,7 @@ export type SettingsSectionKey =
   | "conflicts"
   | "notifications"
   | "diagnostics"
-  | "testData"
-  | "about";
+  | "testData";
 export type ViewKey =
   | "myday"
   | "today"
@@ -161,7 +160,8 @@ export type ViewKey =
   | "stats"
   | "trash"
   | "settings"
-  | "review";
+  | "review"
+  | "about";
 
 export type SortKey = "manual" | "due" | "start" | "priority" | "title" | "created" | "done_at";
 
@@ -830,7 +830,8 @@ export function selectView(
     next === "settings" ||
     next === "stats" ||
     next === "trash" ||
-    next === "review"
+    next === "review" ||
+    next === "about"
   ) {
     selectedTaskId.set(null);
     detailPaneOpen.set(false);

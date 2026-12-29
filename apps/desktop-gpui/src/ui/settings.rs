@@ -21,8 +21,8 @@ use super::widgets;
 /// 行标题列宽。
 pub(crate) const LABEL_WIDTH: f32 = 132.0;
 
-/// 14 个设置分区名（顺序与 `SettingsSection::ALL` 一致，搜索分组用）。
-pub const SETTINGS_SECTIONS: [&str; 14] = [
+/// 13 个设置分区名（顺序与 `SettingsSection::ALL` 一致，搜索分组用）。
+pub const SETTINGS_SECTIONS: [&str; 13] = [
     "外观",
     "数据",
     "待办",
@@ -36,7 +36,6 @@ pub const SETTINGS_SECTIONS: [&str; 14] = [
     "通知",
     "诊断",
     "测试数据",
-    "关于",
 ];
 
 /// 设置搜索目录：`(分区索引, 标题)`；覆盖全部经行原语渲染的固定设置项。
@@ -178,16 +177,6 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (12, "测试数据"),
     (12, "播种"),
     (12, "清除示例数据"),
-    // 关于
-    (13, "应用版本"),
-    (13, "版本"),
-    (13, "运行时"),
-    (13, "检查更新"),
-    (13, "更新日志"),
-    (13, "开源许可"),
-    (13, "开源组件"),
-    (13, "来源"),
-    (13, "设备 ID"),
 ];
 
 /// 搜索折叠：小写，土耳其 `İ`/`ı` 统一折成 `i`（Argus `search_fold::fold` 同口径）。
