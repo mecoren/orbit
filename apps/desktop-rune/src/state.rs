@@ -927,6 +927,14 @@ pub struct State {
     /// Logbook 摘要缓存（按 rows_gen 失效）。
     pub logbook_summary_cache: std::cell::RefCell<(u64, LogbookSummary)>,
     pub view_mode: ViewMode,
+    /// 视图切换揭示方向（-1/0/+1）与起始时刻（`anim_t` 秒；弹簧方向滑入）。
+    pub view_switch_dir: f32,
+    pub view_switch_at: f64,
+    /// 日历翻页揭示方向与起始时刻（`anim_t` 秒）。
+    pub calendar_reveal_dir: f32,
+    pub calendar_reveal_at: f64,
+    /// 最近一次完成反馈（任务 id, `anim_t` 起始秒；220ms 浅底淡出 + 勾选弹跳）。
+    pub recent_completion: Option<(i64, f64)>,
     pub sidebar_collapsed: bool,
     /// 手动覆盖的侧栏折叠态（None = 未干预，按窄窗断点自动；R47）。
     pub sidebar_manual_collapsed: Option<bool>,
@@ -1524,6 +1532,11 @@ impl Default for State {
             logbook_project: None,
             logbook_summary_cache: std::cell::RefCell::new((u64::MAX, LogbookSummary::default())),
             view_mode: ViewMode::List,
+            view_switch_dir: 0.0,
+            view_switch_at: 0.0,
+            calendar_reveal_dir: 0.0,
+            calendar_reveal_at: 0.0,
+            recent_completion: None,
             sidebar_collapsed: false,
             sidebar_manual_collapsed: None,
             ungrouped_after: None,
@@ -3669,6 +3682,13 @@ impl State {
             } else {
                 Some(chrono::Local::now().timestamp_millis())
             };
+        }
+        if done {
+            if self.recent_completion.is_some_and(|(cid, _)| cid == id) {
+                self.recent_completion = None;
+            }
+        } else if !self.reduced_motion.get() {
+            self.recent_completion = Some((id, self.anim_t));
         }
         self.rebuild_rows();
         if done {
@@ -11421,7 +11441,7 @@ impl State {
                     if let Some(key) = id.strip_prefix("view:")
                         && let Some(mode) = ViewMode::ALL.iter().find(|m| m.key() == key)
                     {
-                        s.view_mode = *mode;
+                        s.set_view_mode(*mode);
                     }
                 }
                 None => {}
@@ -12778,6 +12798,21 @@ impl State {
 
     /// 日历头部滚轮翻页（Tauri `wheel-nav.ts` 语义）：累计位移达 24 才翻一档，
     /// 180ms 冷却防止触控板惯性连跳；时间轴仍交内层纵向滚动。
+    /// 日历前后翻页（月/周/年/议程）：更新偏移并记录方向感知揭示（180ms 弹簧）。
+    pub fn calendar_nav(&mut self, dir: i32) {
+        let dir = dir.signum();
+        if dir == 0 {
+            return;
+        }
+        match self.calendar_mode {
+            CalendarMode::Month | CalendarMode::Agenda => self.calendar_month += dir,
+            CalendarMode::Week | CalendarMode::Timeline => self.calendar_week_offset += dir,
+            CalendarMode::Year => self.calendar_year += dir,
+        }
+        self.calendar_reveal_dir = dir as f32;
+        self.calendar_reveal_at = self.anim_t;
+    }
+
     pub fn calendar_wheel_step(&mut self, dy: f32) -> bool {
         if matches!(self.calendar_mode, CalendarMode::Timeline) {
             return false;
@@ -12796,12 +12831,7 @@ impl State {
         };
         self.calendar_wheel_accum = 0.0;
         self.calendar_wheel_at = self.anim_t;
-        match self.calendar_mode {
-            CalendarMode::Month | CalendarMode::Agenda => self.calendar_month += dir,
-            CalendarMode::Week => self.calendar_week_offset += dir,
-            CalendarMode::Year => self.calendar_year += dir,
-            CalendarMode::Timeline => {}
-        }
+        self.calendar_nav(dir);
         true
     }
 
@@ -14672,23 +14702,23 @@ impl State {
             "quick_8" => self.set_quick(QuickView::ALL[7]),
             "view_list" => {
                 self.page = Page::Todo;
-                self.view_mode = ViewMode::List;
+                self.set_view_mode(ViewMode::List);
             }
             "view_board" => {
                 self.page = Page::Todo;
-                self.view_mode = ViewMode::Board;
+                self.set_view_mode(ViewMode::Board);
             }
             "view_calendar" => {
                 self.page = Page::Todo;
-                self.view_mode = ViewMode::Calendar;
+                self.set_view_mode(ViewMode::Calendar);
             }
             "view_table" => {
                 self.page = Page::Todo;
-                self.view_mode = ViewMode::Table;
+                self.set_view_mode(ViewMode::Table);
             }
             "view_matrix" => {
                 self.page = Page::Todo;
-                self.view_mode = ViewMode::Matrix;
+                self.set_view_mode(ViewMode::Matrix);
             }
             "view_cycle" => {
                 self.page = Page::Todo;
@@ -14696,7 +14726,7 @@ impl State {
                     .iter()
                     .position(|mode| *mode == self.view_mode)
                     .unwrap_or(0);
-                self.view_mode = ViewMode::ALL[(index + 1) % ViewMode::ALL.len()];
+                self.set_view_mode(ViewMode::ALL[(index + 1) % ViewMode::ALL.len()]);
             }
             "page_todo" => self.page = Page::Todo,
             "stats" => self.open_stats(),
@@ -14746,6 +14776,130 @@ impl State {
             _ => {}
         }
         self.palette_open = false;
+    }
+
+    /// 切换主视图并记录方向感知揭示（分段/命令/快捷键统一入口；同档 no-op）。
+    pub fn set_view_mode(&mut self, mode: ViewMode) {
+        if self.view_mode == mode {
+            return;
+        }
+        let from = ViewMode::ALL
+            .iter()
+            .position(|item| *item == self.view_mode)
+            .unwrap_or(0);
+        let to = ViewMode::ALL
+            .iter()
+            .position(|item| *item == mode)
+            .unwrap_or(0);
+        self.view_switch_dir = theme::MotionDirection::from_ranks(from, to).sign();
+        self.view_switch_at = self.anim_t;
+        self.calendar_reveal_dir = 0.0;
+        self.calendar_reveal_at = self.anim_t;
+        self.view_mode = mode;
+    }
+
+    /// 视图切换揭示横移偏移（px；弹簧方向滑入；减弱动效/无方向/首帧为 0）。
+    pub fn view_reveal_offset(&self) -> f32 {
+        if self.reduced_motion.get() || self.view_switch_dir == 0.0 {
+            return 0.0;
+        }
+        let elapsed = self.anim_t - self.view_switch_at;
+        if !theme::reveal_running(elapsed, theme::REVEAL_SECS, self.view_switch_dir, false) {
+            return 0.0;
+        }
+        let p = theme::spring_progress(theme::reveal_progress(elapsed, theme::REVEAL_SECS));
+        let dir = if self.view_switch_dir > 0.0 {
+            theme::MotionDirection::Forward
+        } else {
+            theme::MotionDirection::Backward
+        };
+        theme::spring_slide_offset(p, 12.0, dir)
+    }
+
+    /// 日历翻页揭示横移偏移（px；180ms 弹簧方向滑入，规则同视图揭示）。
+    pub fn calendar_reveal_offset(&self) -> f32 {
+        if self.reduced_motion.get() || self.calendar_reveal_dir == 0.0 {
+            return 0.0;
+        }
+        let elapsed = self.anim_t - self.calendar_reveal_at;
+        if !theme::reveal_running(
+            elapsed,
+            theme::CALENDAR_REVEAL_SECS,
+            self.calendar_reveal_dir,
+            false,
+        ) {
+            return 0.0;
+        }
+        let p =
+            theme::spring_progress(theme::reveal_progress(elapsed, theme::CALENDAR_REVEAL_SECS));
+        let dir = if self.calendar_reveal_dir > 0.0 {
+            theme::MotionDirection::Forward
+        } else {
+            theme::MotionDirection::Backward
+        };
+        theme::spring_slide_offset(p, 12.0, dir)
+    }
+
+    /// 单条任务完成反馈浅底透明度（220ms 淡出；减弱动效/非该任务/过期返回 0）。
+    pub fn completion_flash(&self, task_id: i64) -> f32 {
+        if self.reduced_motion.get() {
+            return 0.0;
+        }
+        let Some((id, since)) = self.recent_completion else {
+            return 0.0;
+        };
+        if id != task_id {
+            return 0.0;
+        }
+        let elapsed = self.anim_t - since;
+        if elapsed < 0.0 || elapsed >= f64::from(theme::COMPLETION_FLASH_SECS) {
+            return 0.0;
+        }
+        theme::flash_opacity(theme::reveal_progress(
+            elapsed,
+            theme::COMPLETION_FLASH_SECS,
+        ))
+    }
+
+    /// 完成打勾弹跳缩放（1→约 1.13→1；非活动期恒 1）。
+    pub fn completion_pop_scale(&self, task_id: i64) -> f32 {
+        if self.reduced_motion.get() {
+            return 1.0;
+        }
+        let Some((id, since)) = self.recent_completion else {
+            return 1.0;
+        };
+        if id != task_id {
+            return 1.0;
+        }
+        let elapsed = self.anim_t - since;
+        if elapsed < 0.0 || elapsed >= f64::from(theme::COMPLETION_FLASH_SECS) {
+            return 1.0;
+        }
+        theme::pop_scale(theme::reveal_progress(
+            elapsed,
+            theme::COMPLETION_FLASH_SECS,
+        ))
+    }
+
+    /// 揭示/完成反馈是否有活跃动画（poll 续帧依据；减弱动效全部关闭）。
+    pub fn reveal_animating(&self) -> bool {
+        let reduced = self.reduced_motion.get();
+        theme::reveal_running(
+            self.anim_t - self.view_switch_at,
+            theme::REVEAL_SECS,
+            self.view_switch_dir,
+            reduced,
+        ) || theme::reveal_running(
+            self.anim_t - self.calendar_reveal_at,
+            theme::CALENDAR_REVEAL_SECS,
+            self.calendar_reveal_dir,
+            reduced,
+        ) || self.recent_completion.is_some_and(|(_, since)| {
+            !reduced
+                && self.anim_t >= since
+                && self.anim_t - since < f64::from(theme::COMPLETION_FLASH_SECS)
+        })
     }
 
     /// 切换界面密度：更新全局度量、推进行表/回收站代次触发虚拟列表重测并落盘。
@@ -15149,7 +15303,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             .iter()
             .position(|mode| *mode == s.view_mode)
             .unwrap_or(0);
-        s.view_mode = ViewMode::ALL[(current + 1) % ViewMode::ALL.len()];
+        s.set_view_mode(ViewMode::ALL[(current + 1) % ViewMode::ALL.len()]);
         s.page = Page::Todo;
         return true;
     }
@@ -15543,6 +15697,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
     }
     // 图标 hover 动效：播放在跑时续帧，播完自动停（静止后零开销）。
     if s.tick_icon_motions() {
+        tx.request_poll();
+        changed = true;
+    }
+    // 视图/日历揭示与完成反馈：播放窗口内每帧续帧，结束后零开销。
+    if s.reveal_animating() {
         tx.request_poll();
         changed = true;
     }
@@ -16222,5 +16381,43 @@ mod state_cache_tests {
             assert_eq!(row.row_idx, pos);
             assert_eq!(row.id, snapshot.tasks[pos].id);
         }
+    }
+
+    /// 方向感知揭示、日历翻页方向与完成反馈（含减弱动效门控）。
+    #[test]
+    fn motion_reveal_and_completion_feedback_primitives() {
+        let mut state = State::default();
+        state.reduced_motion.set(false);
+        state.anim_t = 1.0;
+        state.set_view_mode(ViewMode::Board);
+        assert_eq!(state.view_switch_dir, 1.0);
+        assert!(state.view_reveal_offset() > 0.0);
+        assert!(state.reveal_animating());
+        state.anim_t = 1.5;
+        assert_eq!(state.view_reveal_offset(), 0.0);
+        assert!(!state.reveal_animating());
+        state.set_view_mode(ViewMode::List);
+        assert_eq!(state.view_switch_dir, -1.0);
+
+        state.calendar_mode = CalendarMode::Month;
+        state.calendar_month = 0;
+        state.anim_t = 2.0;
+        state.calendar_nav(1);
+        assert_eq!((state.calendar_month, state.calendar_reveal_dir), (1, 1.0));
+        assert!(state.calendar_reveal_offset() > 0.0);
+        state.anim_t = 2.5;
+        assert_eq!(state.calendar_reveal_offset(), 0.0);
+
+        state.recent_completion = Some((42, 3.0));
+        state.anim_t = 3.05;
+        assert!(state.completion_flash(42) > 0.0);
+        assert!(state.completion_pop_scale(42) > 1.0);
+        assert_eq!(state.completion_flash(7), 0.0);
+        assert_eq!(state.completion_pop_scale(7), 1.0);
+        state.reduced_motion.set(true);
+        assert_eq!(state.completion_flash(42), 0.0);
+        assert_eq!(state.completion_pop_scale(42), 1.0);
+        assert_eq!(state.view_reveal_offset(), 0.0);
+        assert!(!state.reveal_animating());
     }
 }

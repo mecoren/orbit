@@ -24,14 +24,20 @@ pub fn render(s: &State, p: &Palette) -> El {
         CalendarMode::Agenda => agenda_view(s, p),
         CalendarMode::Year => year_view(s, p),
     };
-    widgets::card(p)
+    let mut card = widgets::card(p)
         .key("calendar-card")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
         .child(header)
-        .child(body)
+        .child(body);
+    // 方向感知翻页揭示：前后翻页按方向 180ms 弹簧横向滑入（无方向/减弱动效为 0）。
+    let reveal_dx = s.calendar_reveal_offset();
+    if reveal_dx != 0.0 {
+        card = card.transform_matrix([1.0, 0.0, 0.0, 1.0, reveal_dx, 0.0]);
+    }
+    card
 }
 
 fn calendar_content_width(s: &State) -> f32 {
@@ -122,12 +128,7 @@ fn header(s: &State, p: &Palette) -> El {
         &icons::CHEVRON_LEFT,
         "上一段",
         false,
-        |s: &mut State| match s.calendar_mode {
-            CalendarMode::Month => s.calendar_month -= 1,
-            CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset -= 1,
-            CalendarMode::Agenda => s.calendar_month -= 1,
-            CalendarMode::Year => s.calendar_year -= 1,
-        },
+        |s: &mut State| s.calendar_nav(-1),
     );
     let today = el()
         .key("cal-today")
@@ -146,6 +147,7 @@ fn header(s: &State, p: &Palette) -> El {
             s.calendar_week_offset = 0;
             s.calendar_year = 0;
             s.timeline_scroll = 7.0 * 48.0;
+            s.calendar_reveal_dir = 0.0;
             s.calendar_selected_day = Some(logic::day_start(logic::now_ms()));
         })
         .child(
@@ -160,12 +162,7 @@ fn header(s: &State, p: &Palette) -> El {
         &icons::CHEVRON_RIGHT,
         "下一段",
         false,
-        |s: &mut State| match s.calendar_mode {
-            CalendarMode::Month => s.calendar_month += 1,
-            CalendarMode::Week | CalendarMode::Timeline => s.calendar_week_offset += 1,
-            CalendarMode::Agenda => s.calendar_month += 1,
-            CalendarMode::Year => s.calendar_year += 1,
-        },
+        |s: &mut State| s.calendar_nav(1),
     );
     // 窄内容区（900 窗 + 详情展开）折成两行：标题/导航一行、视图档/日期口径一行，
     // 避免单行固定控件挤出卡片右缘。
