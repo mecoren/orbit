@@ -136,3 +136,11 @@ codegen-units = 1
 # 桌面壳 release 无跨 FFI 的 panic 恢复语义：abort 去掉展开表/landing pad，
 # 缩减 exe 与 NSIS 包体（2026-12-22 R55 起；测试 profile 仍走 unwind）。
 panic = "abort"
+
+[profile.scorecard]
+# 性能记分板专用 profile：继承 release（opt-level 3）但关闭 LTO 并放开并行
+# codegen，增量重编译约 1–2 分钟；生产包体/探针仍走 [profile.release] thin LTO。
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false

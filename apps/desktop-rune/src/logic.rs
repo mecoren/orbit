@@ -274,6 +274,50 @@ pub fn build_task_refs(tasks: &[TodoTaskListItem], today: i64, now: i64) -> Vec<
         .collect()
 }
 
+/// 单行增量刷新已有 `TaskRef`（与 [`build_task_refs`] 同口径；标题/状态/截止
+/// 未变时复用既有 `Arc`，文本字段不变即零分配，本地写后不再整表重建基线行）。
+pub fn refresh_task_ref(
+    slot: &mut TaskRef,
+    idx: usize,
+    task: &TodoTaskListItem,
+    today: i64,
+    now: i64,
+) {
+    slot.idx = idx;
+    slot.row_idx = idx;
+    if slot.title.as_ref() != task.title {
+        let lower = task.title.to_lowercase();
+        slot.title = std::sync::Arc::from(task.title.as_str());
+        slot.title_lower = (lower != task.title).then(|| std::sync::Arc::from(lower.as_str()));
+    }
+    slot.done = task.done != 0;
+    if slot.due != task.due_date {
+        slot.due = task.due_date;
+        let (label, _) = due_label(task.due_date, today, now);
+        slot.due_text = std::sync::Arc::from(label.as_str());
+    }
+    slot.start = task.start_date;
+    slot.done_at = task.done_at;
+    slot.my_day = task.my_day_date;
+    slot.my_day_today = slot.my_day == Some(today);
+    slot.project = task.project_id;
+    slot.priority = task.priority;
+    slot.favorite = task.is_favorite != 0;
+    slot.position = task.position;
+    slot.duration_minutes = task.duration_minutes;
+    if slot.status.as_ref() != task.status {
+        slot.status = std::sync::Arc::from(task.status.as_str());
+    }
+    slot.created_at = task.created_at;
+    slot.updated_at = task.updated_at;
+    slot.percent_done = task.percent_done;
+    slot.repeat_mode = task.repeat_mode;
+    slot.has_description = task
+        .description
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty());
+}
+
 /// 关键词命中描述的 `TaskRef.idx` 集合（空关键词返回空表）。
 ///
 /// 描述原文只留在快照 `Snapshot.tasks` 里，`TaskRef` 不再存小写描述副本；
@@ -332,10 +376,119 @@ pub fn parse_capacity_budget(raw: &str) -> Option<i64> {
 }
 
 /// 今日条聚合：本地日界内完成数 + 今日排程量（今日截止未完成任务的时长和）。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TodayLoad {
     pub done_today: usize,
     pub load_minutes: i64,
+}
+
+/// 任务计数事实（增量更新侧栏/摘要计数与今日条，不克隆任务行）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TaskCountFact {
+    pub done: bool,
+    pub done_at: Option<i64>,
+    pub due: Option<i64>,
+    pub my_day: Option<i64>,
+    pub favorite: bool,
+    pub project: Option<i64>,
+    pub duration_minutes: Option<i64>,
+}
+
+impl TaskCountFact {
+    pub fn of(task: &TodoTaskListItem) -> Self {
+        Self {
+            done: task.done != 0,
+            done_at: task.done_at,
+            due: task.due_date,
+            my_day: task.my_day_date,
+            favorite: task.is_favorite != 0,
+            project: task.project_id,
+            duration_minutes: task.duration_minutes,
+        }
+    }
+}
+
+/// 一次任务增/删/改对快照计数的差量（`old` 扣减、`new` 累加，零堆分配）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TaskCountDelta {
+    pub done: i64,
+    pub undone: i64,
+    pub today: i64,
+    pub week: i64,
+    pub favorite: i64,
+    pub myday: i64,
+    pub planned: i64,
+    pub ungrouped: i64,
+    pub today_done: i64,
+    pub today_load_minutes: i64,
+    /// 被移除未完成任务的旧项目（`project_undone` 减 1；`None` = 未分组已在 ungrouped）。
+    pub old_project: Option<i64>,
+    /// 新增/改后未完成项目（`project_undone` 加 1）。
+    pub new_project: Option<i64>,
+}
+
+fn accumulate_count_fact(
+    fact: TaskCountFact,
+    sign: i64,
+    today_zero: i64,
+    delta: &mut TaskCountDelta,
+) {
+    let day_end = today_zero + 86_400_000;
+    if fact.done {
+        delta.done += sign;
+        if fact
+            .done_at
+            .is_some_and(|done_at| done_at >= today_zero && done_at < day_end)
+        {
+            delta.today_done += sign;
+        }
+        return;
+    }
+    delta.undone += sign;
+    if fact.my_day == Some(today_zero) {
+        delta.myday += sign;
+    }
+    if fact.due.is_some() {
+        delta.planned += sign;
+    }
+    if fact.due.is_some_and(|due| due < day_end) {
+        delta.today += sign;
+    }
+    if fact.due.is_some_and(|due| due < day_end + 6 * 86_400_000) {
+        delta.week += sign;
+    }
+    if fact.favorite {
+        delta.favorite += sign;
+    }
+    match fact.project {
+        Some(id) if sign < 0 => delta.old_project = Some(id),
+        Some(id) => delta.new_project = Some(id),
+        None => delta.ungrouped += sign,
+    }
+    if fact
+        .due
+        .is_some_and(|due| due >= today_zero && due < day_end)
+        && let Some(minutes) = fact.duration_minutes
+        && minutes > 0
+    {
+        delta.today_load_minutes += sign * minutes;
+    }
+}
+
+/// 任务变更差量（旧值扣减、新值累加）：O(1) 更新计数，不再整表重扫。
+pub fn task_count_delta(
+    old: Option<TaskCountFact>,
+    new: Option<TaskCountFact>,
+    today_zero: i64,
+) -> TaskCountDelta {
+    let mut delta = TaskCountDelta::default();
+    if let Some(fact) = old {
+        accumulate_count_fact(fact, -1, today_zero, &mut delta);
+    }
+    if let Some(fact) = new {
+        accumulate_count_fact(fact, 1, today_zero, &mut delta);
+    }
+    delta
 }
 
 /// 今日条数据（Tauri `today-strip` 同口径）：逾期任务不计入排程量。
@@ -730,15 +883,36 @@ pub fn overdue_group_ids(rows: &[ListRow], tasks: &[TaskRef]) -> Vec<i64> {
     ids
 }
 
+thread_local! {
+    /// 本地日界缓存：(采样 UTC 毫秒, 当日零点)。Windows `chrono::Local::now()` + 时区
+    /// 解析实测几十微秒，写路径每步都取「今天零点」会被固定开销拖慢；缓存 250ms 并在
+    /// 临近当日结束前 500ms 主动失效（跨午夜精确重算，无日界漂移）。
+    static TODAY_ZERO_CACHE: std::cell::Cell<(i64, i64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn system_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// 本地时区「今天零点」。
 pub fn local_today_zero() -> i64 {
+    let now_ms = system_now_ms();
+    let cached = TODAY_ZERO_CACHE.with(|cell| cell.get());
+    if cached.0 > 0 && (now_ms - cached.0).abs() < 250 && now_ms < cached.1 + 86_400_000 - 500 {
+        return cached.1;
+    }
     let now = Local::now();
     let midnight = now.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
-    Local
+    let zero = Local
         .from_local_datetime(&midnight)
         .single()
         .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|| now.timestamp_millis() - now.timestamp_millis().rem_euclid(86_400_000))
+        .unwrap_or_else(|| now.timestamp_millis() - now.timestamp_millis().rem_euclid(86_400_000));
+    TODAY_ZERO_CACHE.with(|cell| cell.set((now_ms, zero)));
+    zero
 }
 
 /// 当前本地时间毫秒戳（与前端 `Date.now()` 同口径）。
@@ -809,7 +983,7 @@ pub fn due_on_day(current: Option<i64>, target_zero: i64) -> i64 {
 }
 
 pub fn now_ms() -> i64 {
-    Local::now().timestamp_millis()
+    system_now_ms()
 }
 
 /// 提醒推迟目标时刻：过时/长时间停留的提醒以当前时刻为锚，
@@ -4249,5 +4423,280 @@ mod compact_row_tests {
             }
             _ => panic!("expected header"),
         }
+    }
+}
+
+#[cfg(test)]
+mod task_count_delta_fn_tests {
+    use super::*;
+
+    fn task(
+        id: i64,
+        done: bool,
+        done_at: Option<i64>,
+        due: Option<i64>,
+        my_day: Option<i64>,
+        favorite: bool,
+        project: Option<i64>,
+        duration_minutes: Option<i64>,
+    ) -> TodoTaskListItem {
+        TodoTaskListItem {
+            id,
+            title: format!("任务 {id}"),
+            description: None,
+            project_id: project,
+            priority: 0,
+            status: if done {
+                "done".to_string()
+            } else {
+                "pending".to_string()
+            },
+            done: i32::from(done),
+            done_at,
+            due_date: due,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: i32::from(favorite),
+            my_day_date: my_day,
+            duration_minutes,
+            is_deleted: 0,
+            created_at: 1_000,
+            updated_at: 1_000,
+        }
+    }
+
+    /// 全表口径计数（测试基准，与 `Snapshot::recompute_counts` 同式）。
+    #[derive(Debug, PartialEq, Eq)]
+    struct FullScan {
+        done: i64,
+        undone: i64,
+        today: i64,
+        week: i64,
+        favorite: i64,
+        myday: i64,
+        planned: i64,
+        ungrouped: i64,
+        projects: HashMap<i64, i64>,
+        today_done: i64,
+        load_minutes: i64,
+    }
+
+    fn full_scan(tasks: &[TodoTaskListItem], today: i64) -> FullScan {
+        let mut out = FullScan {
+            done: 0,
+            undone: 0,
+            today: 0,
+            week: 0,
+            favorite: 0,
+            myday: 0,
+            planned: 0,
+            ungrouped: 0,
+            projects: HashMap::new(),
+            today_done: 0,
+            load_minutes: 0,
+        };
+        for t in tasks {
+            if t.done != 0 {
+                out.done += 1;
+                if t.done_at
+                    .is_some_and(|at| at >= today && at < today + 86_400_000)
+                {
+                    out.today_done += 1;
+                }
+                continue;
+            }
+            out.undone += 1;
+            if t.my_day_date == Some(today) {
+                out.myday += 1;
+            }
+            if t.due_date.is_some() {
+                out.planned += 1;
+            }
+            if t.due_date.is_some_and(|due| due < today + 86_400_000) {
+                out.today += 1;
+            }
+            if t.due_date.is_some_and(|due| due < today + 7 * 86_400_000) {
+                out.week += 1;
+            }
+            if t.is_favorite != 0 {
+                out.favorite += 1;
+            }
+            match t.project_id {
+                Some(id) => *out.projects.entry(id).or_insert(0) += 1,
+                None => out.ungrouped += 1,
+            }
+            if t.due_date
+                .is_some_and(|due| due >= today && due < today + 86_400_000)
+                && let Some(minutes) = t.duration_minutes
+                && minutes > 0
+            {
+                out.load_minutes += minutes;
+            }
+        }
+        out
+    }
+
+    /// 增量差量累积与全表口径逐项一致（含跨日/项目迁移/收藏/我的一天/今日容量）。
+    #[test]
+    fn task_count_delta_accumulates_to_full_scan() {
+        let today = local_today_zero();
+        let tomorrow = today + 86_400_000;
+        let next_week = today + 8 * 86_400_000;
+        let old = task(
+            1,
+            false,
+            None,
+            Some(today + 3_600_000),
+            Some(today),
+            true,
+            Some(7),
+            Some(90),
+        );
+        let new = task(
+            1,
+            true,
+            Some(today + 1_000),
+            Some(today + 3_600_000),
+            Some(today),
+            true,
+            Some(7),
+            Some(90),
+        );
+        let moving = task(2, false, None, Some(tomorrow), None, false, None, Some(30));
+        let moved = task(
+            2,
+            false,
+            None,
+            Some(next_week),
+            Some(today),
+            true,
+            Some(9),
+            Some(30),
+        );
+        let delta1 = task_count_delta(
+            Some(TaskCountFact::of(&old)),
+            Some(TaskCountFact::of(&new)),
+            today,
+        );
+        let delta2 = task_count_delta(
+            Some(TaskCountFact::of(&moving)),
+            Some(TaskCountFact::of(&moved)),
+            today,
+        );
+
+        let before = full_scan(&[old.clone(), moving.clone()], today);
+        let after = full_scan(&[new, moved], today);
+        let (mut delta_done, mut delta_undone, mut delta_today, mut delta_week) =
+            (0i64, 0i64, 0i64, 0i64);
+        let (mut delta_fav, mut delta_myday, mut delta_planned, mut delta_ungrouped) =
+            (0i64, 0i64, 0i64, 0i64);
+        let (mut delta_today_done, mut delta_load) = (0i64, 0i64);
+        let mut delta_projects: HashMap<i64, i64> = HashMap::new();
+        for d in [&delta1, &delta2] {
+            delta_done += d.done;
+            delta_undone += d.undone;
+            delta_today += d.today;
+            delta_week += d.week;
+            delta_fav += d.favorite;
+            delta_myday += d.myday;
+            delta_planned += d.planned;
+            delta_ungrouped += d.ungrouped;
+            delta_today_done += d.today_done;
+            delta_load += d.today_load_minutes;
+            if let Some(id) = d.old_project {
+                *delta_projects.entry(id).or_insert(0) -= 1;
+            }
+            if let Some(id) = d.new_project {
+                *delta_projects.entry(id).or_insert(0) += 1;
+            }
+        }
+        delta_projects.retain(|_, v| *v != 0);
+        // 初始 + 差量 = 全表结果（逐字段断言）。
+        assert_eq!(before.done + delta_done, after.done);
+        assert_eq!(before.undone + delta_undone, after.undone);
+        assert_eq!(before.today + delta_today, after.today);
+        assert_eq!(before.week + delta_week, after.week);
+        assert_eq!(before.favorite + delta_fav, after.favorite);
+        assert_eq!(before.myday + delta_myday, after.myday);
+        assert_eq!(before.planned + delta_planned, after.planned);
+        assert_eq!(before.ungrouped + delta_ungrouped, after.ungrouped);
+        assert_eq!(before.today_done + delta_today_done, after.today_done);
+        assert_eq!(before.load_minutes + delta_load, after.load_minutes);
+        // 项目未完成计数：把初始表按差量表调整后与 after 的未完成项目表一致。
+        let mut adjusted = before.projects.clone();
+        for (id, change) in &delta_projects {
+            let entry = adjusted.entry(*id).or_insert(0);
+            *entry += *change;
+        }
+        adjusted.retain(|_, v| *v != 0);
+        assert_eq!(adjusted, after.projects);
+    }
+
+    /// 日界缓存与 UTC 毫秒直读结果自洽（快路径不漂移，仍落在当天窗口内）。
+    #[test]
+    fn local_today_zero_cache_and_now_ms_stay_consistent() {
+        let zero = local_today_zero();
+        assert_eq!(zero.rem_euclid(1000), 0, "本地零点必须是整秒");
+        let now = now_ms();
+        assert!(
+            now >= zero && now < zero + 86_400_000,
+            "now 必须落在今天窗口内"
+        );
+        assert_eq!(local_today_zero(), zero, "同一日内缓存结果一致");
+        let chrono_now = chrono::Local::now().timestamp_millis();
+        assert!((now - chrono_now).abs() < 1_000, "now_ms 与本地时钟同口径");
+    }
+
+    /// 单行增量刷新与整表重建逐字段一致（标题/截止/状态变化都会同步）。
+    #[test]
+    fn refresh_task_ref_matches_rebuild_for_updated_row() {
+        let today = local_today_zero();
+        let now = now_ms();
+        let tasks = vec![
+            task(1, false, None, Some(today), None, false, None, None),
+            task(2, false, None, None, None, false, None, None),
+        ];
+        let mut refs = build_task_refs(&tasks, today, now);
+        let mut updated = tasks[0].clone();
+        updated.title = "新标题 ABC".to_string();
+        updated.done = 1;
+        updated.done_at = Some(now);
+        updated.due_date = Some(today + 86_400_000);
+        updated.status = "doing".to_string();
+        updated.description = Some("描述".to_string());
+        updated.is_favorite = 1;
+        updated.my_day_date = Some(today);
+        refresh_task_ref(&mut refs[0], 0, &updated, today, now);
+        let mut fresh_tasks = tasks.clone();
+        fresh_tasks[0] = updated;
+        let fresh = build_task_refs(&fresh_tasks, today, now);
+        let a = &refs[0];
+        let b = &fresh[0];
+        assert_eq!(a.idx, b.idx);
+        assert_eq!(a.title.as_ref(), b.title.as_ref());
+        assert_eq!(a.title_lower.as_deref(), b.title_lower.as_deref());
+        assert_eq!(a.due_text.as_ref(), b.due_text.as_ref());
+        assert_eq!(a.status.as_ref(), b.status.as_ref());
+        assert_eq!(
+            (
+                a.done,
+                a.due,
+                a.done_at,
+                a.my_day,
+                a.my_day_today,
+                a.favorite
+            ),
+            (
+                b.done,
+                b.due,
+                b.done_at,
+                b.my_day,
+                b.my_day_today,
+                b.favorite
+            )
+        );
+        assert_eq!(a.has_description, b.has_description);
     }
 }
