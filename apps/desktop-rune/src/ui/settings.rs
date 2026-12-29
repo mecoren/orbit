@@ -596,6 +596,10 @@ pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
             Some("切换关于页页签：应用信息 / 更新日志 / 开源许可 / 开源组件"),
         ),
         "版本" => (&icons::INFO, Some("当前构建版本")),
+        "当前版本" => (
+            &icons::INFO,
+            Some("当前构建版本与已发布版本数；点击版本行展开或收起"),
+        ),
         "应用版本" => (&icons::INFO, Some("当前构建版本")),
         "技术栈" => (
             &icons::LAYERS,

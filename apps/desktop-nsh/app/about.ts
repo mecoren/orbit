@@ -47,3 +47,19 @@ export function logPathSummary(logFile?: string | null): string {
   const path = (logFile ?? "").trim();
   return path || "当前平台无独立日志文件（日志走系统统一输出）";
 }
+
+/** 更新日志分类计数（Arke 版本行口径）：「新增 N · 修复 N · 优化 N · 其他 N」。 */
+export function changelogCountsText(changes: Array<{ category: string }>): string {
+  const labels: Array<[string, string]> = [
+    ["feature", "新增"],
+    ["fix", "修复"],
+    ["refactor", "优化"],
+    ["chore", "其他"],
+  ];
+  const counts: string[] = [];
+  for (const [key, label] of labels) {
+    const count = changes.filter((change) => change.category === key).length;
+    if (count > 0) counts.push(`${label} ${count}`);
+  }
+  return counts.join(" · ");
+}

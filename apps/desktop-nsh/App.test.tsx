@@ -1347,6 +1347,15 @@ test("shows the changelog in the standalone about view", async () => {
   await app.waitFor("text:更新日志", { timeout: 15000 });
   await app.waitFor("text:v0.1.4", { timeout: 15000 });
   expect(app.texts()).toContain("更新日志");
+  // Arke 折叠口径：默认只展开最新版本，旧版本摘要默认不渲染；点击旧版本行后展开。
+  await app.waitUntil(() => app.texts().some((text) => text.includes("多壳集中发版")), {
+    timeout: 15000,
+  });
+  expect(app.texts().some((text) => text.includes("桌面稳定性修复"))).toBe(false);
+  await app.press("label:展开 v0.1.4 更新日志");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("桌面稳定性修复")), {
+    timeout: 15000,
+  });
   // 关于不再出现在设置导航中。
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });

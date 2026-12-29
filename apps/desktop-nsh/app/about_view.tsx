@@ -1,9 +1,10 @@
 // 独立关于视图：应用信息与更新、开源组件、更新日志（设置页不再包含关于分区）。
 import { appInfo, Clipboard, effect, platform, signal, Text, View } from "nsh";
-import { Button, Card, ScrollArea, SettingsTitle, Spinner, UiText } from "./kit";
+import { Button, Card, Icon, ScrollArea, SettingsTitle, Spinner, UiText } from "./kit";
 import { checkForUpdate, promptForUpdate } from "nsh/updater";
 import { resolveReleaseFallbackUrl } from "./update_fallback";
 import {
+  changelogCountsText,
   databaseModeDetail,
   databaseModeLabel,
   NSH_SHELL_LABEL,
@@ -39,6 +40,16 @@ export function AboutView() {
   const info = appInfo();
   const checking = signal(false);
   const updateText = signal("");
+  // null = 默认只展开最新版本；用户点选后写死展开的版本集合（可多开）。
+  const openVersions = signal<string[] | null>(null);
+  const expandedVersions = () =>
+    openVersions() ?? (changelog().length > 0 ? [changelog()[0].version] : []);
+  const toggleVersion = (version: string) => {
+    const current = expandedVersions();
+    openVersions.set(
+      current.includes(version) ? current.filter((v) => v !== version) : [...current, version],
+    );
+  };
   effect(() => {
     void loadChangelog();
     void loadOssComponents();
@@ -150,7 +161,12 @@ export function AboutView() {
                 </View>
               </ScrollArea>
             </Card>
-            <SettingsTitle text="更新日志" />
+            <View class="flex-col gap-[6px]">
+              <SettingsTitle text="更新日志" />
+              <Text class="text-[12px] text-muted-foreground">
+                {`当前版本 v${info.version ?? ""} · 共 ${changelog().length} 个版本 · 点击版本行展开或收起`}
+              </Text>
+            </View>
             <Card>
               <If when={changelog().length === 0}>
                 <View class="p-[12px] flex-row items-center gap-[8px]">
@@ -162,19 +178,45 @@ export function AboutView() {
               </If>
               <Each of={changelog()} key={(entry) => entry.version}>
                 {(entry) => (
-                  <View class="px-[12px] py-[10px] flex-col gap-[4px] border-b border-border">
-                    <View class="flex-row items-center gap-[8px]">
+                  <View class="flex-col border-b border-border">
+                    <View
+                      class="min-h-[44px] px-[12px] py-[8px] flex-row items-center gap-[8px] hover:bg-muted"
+                      role="button"
+                      accessibilityLabel={`${expandedVersions().includes(entry().version) ? "收起" : "展开"} v${entry().version} 更新日志`}
+                      onPress={() => toggleVersion(entry().version)}
+                    >
+                      <Icon
+                        name={
+                          expandedVersions().includes(entry().version)
+                            ? "ChevronDown"
+                            : "ChevronRight"
+                        }
+                        size="xs"
+                      />
                       <Text class="text-[15px] font-semibold text-foreground">
                         {`v${entry().version}`}
                       </Text>
                       <Text class="text-[12px] text-muted-foreground">{entry().date}</Text>
+                      <If when={entry().version === (changelog()[0]?.version ?? "")}>
+                        <Text class="text-[12px] text-muted-foreground">
+                          {changelogCountsText(entry().changes)}
+                        </Text>
+                      </If>
                     </View>
-                    <Text class="text-[12px] text-muted-foreground">{entry().summary}</Text>
-                    <Each of={entry().changes} key={(change) => change.description}>
-                      {(change) => (
-                        <Text class="text-[12px] text-foreground">{`· ${change().description}`}</Text>
-                      )}
-                    </Each>
+                    <If when={expandedVersions().includes(entry().version)}>
+                      <View class="px-[12px] pb-[10px] flex-col gap-[4px]">
+                        <If when={entry().summary !== ""}>
+                          <Text class="text-[12px] text-muted-foreground">{entry().summary}</Text>
+                        </If>
+                        <Each of={entry().changes} key={(change) => change.description}>
+                          {(change) => (
+                            <Text class="text-[12px] text-foreground">
+                              {`· ${change().description}`}
+                            </Text>
+                          )}
+                        </Each>
+                      </View>
+                    </If>
                   </View>
                 )}
               </Each>

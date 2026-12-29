@@ -65,7 +65,7 @@ impl OrbitApp {
 
         let content: AnyElement = match self.about_tab {
             AboutTab::Info => self.about_info(&p, cx),
-            AboutTab::Changelog => Self::about_changelog(&p),
+            AboutTab::Changelog => self.about_changelog(&p, cx),
             AboutTab::Licenses => Self::about_licenses(&p),
             AboutTab::Components => self.about_components(&p, cx),
         };
@@ -636,75 +636,150 @@ impl OrbitApp {
         .detach();
     }
 
-    /// 关于 → 更新日志：core `models::changelog` 全量（与桌面/移动同源）。
-    pub(super) fn about_changelog(p: &Palette) -> AnyElement {
+    /// 关于 → 更新日志：参考 Arke「新功能」页——当前版本头 + 版本折叠行，
+    /// 默认只展开最新版本，点版本行可展开/收起（可多开）。
+    pub(super) fn about_changelog(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         // core 的版本表是编译期常量：进程内缓存一份，滚动时不再逐帧深拷贝。
         static VERSIONS: std::sync::OnceLock<Vec<orbit_core::models::changelog::ChangelogVersion>> =
             std::sync::OnceLock::new();
         let versions = VERSIONS.get_or_init(orbit_core::models::changelog::all);
-        let mut list = div().flex().flex_col().gap(px(SPACE_LG)).w_full().child(
-            div()
-                .text_size(crate::theme::font(13.))
-                .text_color(p.muted)
-                .child(format!("版本迭代记录（共 {} 个版本）", versions.len())),
-        );
-        for version in versions.iter() {
-            let mut card = widgets::card(p)
-                .w_full()
-                .p(px(SPACE_XL))
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_SM));
-            card = card.child(
+        let brand = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_LG))
+            .pb(px(SPACE_XS))
+            .child(img(APP_ICON).size(px(40.)).flex_none())
+            .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(SPACE_MD))
+                    .flex_1()
+                    .min_w_0()
+                    .flex_col()
+                    .gap(px(SPACE_XXS))
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_MD))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::theme::font(FONT_SM))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(p.ink)
-                            .child(format!("v{}", version.version)),
+                            .child(format!("当前版本 v{VERSION}")),
                     )
                     .child(
                         div()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(version.date.clone()),
+                            .text_size(crate::theme::font(FONT_XS))
+                            .text_color(p.muted)
+                            .child(format!(
+                                "共 {} 个版本 · 点击版本行展开或收起",
+                                versions.len()
+                            )),
                     ),
             );
-            if !version.summary.is_empty() {
-                card = card.child(
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .w_full()
+            .child(brand);
+        for (index, version) in versions.iter().enumerate() {
+            let open = self.about_changelog_open.contains(&index);
+            let hover_bg = p.hover;
+            let counts = if index == 0 {
+                changelog_counts(version)
+            } else {
+                String::new()
+            };
+            let mut row = div()
+                .id(("about-changelog-row", index))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .min_h(px(44.))
+                .px(px(SPACE_XL))
+                .py(px(SPACE_MD))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if !this.about_changelog_open.remove(&index) {
+                        this.about_changelog_open.insert(index);
+                    }
+                    cx.notify();
+                }))
+                .child(widgets::icon(
+                    if open {
+                        icons::CHEVRON_DOWN
+                    } else {
+                        icons::CHEVRON_RIGHT
+                    },
+                    ICON_SM,
+                    p.muted,
+                ))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(format!("v{}", version.version)),
+                )
+                .child(
                     div()
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(p.muted)
-                        .child(version.summary.clone()),
+                        .child(version.date.clone()),
+                );
+            if !counts.is_empty() {
+                row = row.child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(counts),
                 );
             }
-            for change in &version.changes {
-                let (label, color) = match change.category {
-                    orbit_core::models::changelog::ChangelogCategory::Feature => ("新增", p.accent),
-                    orbit_core::models::changelog::ChangelogCategory::Fix => ("修复", p.danger),
-                    orbit_core::models::changelog::ChangelogCategory::Refactor => ("优化", p.muted),
-                    orbit_core::models::changelog::ChangelogCategory::Chore => ("其他", p.faint),
-                };
-                card = card.child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(SPACE_MD))
-                        .py(px(SPACE_XXS))
-                        .child(widgets::pill(label, color.opacity(0.12), color))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(crate::theme::font(13.))
-                                .text_color(p.ink)
-                                .child(change.description.clone()),
-                        ),
-                );
+            let mut card = widgets::card(p).w_full().child(row);
+            if open {
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM))
+                    .px(px(SPACE_XL))
+                    .pb(px(SPACE_XL));
+                if !version.summary.trim().is_empty() {
+                    body = body.child(
+                        div()
+                            .text_size(crate::theme::font(13.))
+                            .text_color(p.muted)
+                            .child(version.summary.clone()),
+                    );
+                }
+                for change in &version.changes {
+                    let (label, color) = match change.category {
+                        orbit_core::models::changelog::ChangelogCategory::Feature => {
+                            ("新增", p.accent)
+                        }
+                        orbit_core::models::changelog::ChangelogCategory::Fix => ("修复", p.danger),
+                        orbit_core::models::changelog::ChangelogCategory::Refactor => {
+                            ("优化", p.muted)
+                        }
+                        orbit_core::models::changelog::ChangelogCategory::Chore => {
+                            ("其他", p.faint)
+                        }
+                    };
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(SPACE_MD))
+                            .py(px(SPACE_XXS))
+                            .child(widgets::pill(label, color.opacity(0.12), color))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(crate::theme::font(13.))
+                                    .text_color(p.ink)
+                                    .child(change.description.clone()),
+                            ),
+                    );
+                }
+                card = card.child(body);
             }
             list = list.child(card);
         }
@@ -979,4 +1054,27 @@ impl OrbitApp {
             .child(card)
             .into_any_element()
     }
+}
+
+/// 更新日志分类计数（Arke 版本行口径）：「新增 N · 修复 N · 优化 N · 其他 N」。
+fn changelog_counts(version: &orbit_core::models::changelog::ChangelogVersion) -> String {
+    use orbit_core::models::changelog::ChangelogCategory as C;
+    let mut counts = [0usize; 4];
+    for change in &version.changes {
+        let slot = match change.category {
+            C::Feature => 0,
+            C::Fix => 1,
+            C::Refactor => 2,
+            C::Chore => 3,
+        };
+        counts[slot] += 1;
+    }
+    const LABELS: [&str; 4] = ["新增", "修复", "优化", "其他"];
+    counts
+        .iter()
+        .zip(LABELS)
+        .filter(|(n, _)| **n > 0)
+        .map(|(n, label)| format!("{label} {n}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }

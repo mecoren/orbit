@@ -1226,8 +1226,8 @@ pub struct State {
         std::cell::RefCell<std::collections::HashMap<String, crate::ui::fold::FoldEntry>>,
     /// 字段级校验错误：`(设置项标题, 错误文案)`。仅当顶部提示仍是同一错误时展示在行内。
     pub settings_error: Option<(String, String)>,
-    /// 关于页更新日志：选中的版本（None = 版本列表；Some = 原地详情）。
-    pub about_version: Option<String>,
+    /// 关于页更新日志：展开的版本下标（新版本在前；默认只展开最新一条，可多开）。
+    pub about_changelog_open: Vec<usize>,
     /// 关于页开源组件筛选/排序/详情（R52）：查询串、来源档、排序档、倒序、展开项。
     pub about_oss_query: TextEdit,
     pub about_oss_filter: u8,
@@ -1748,7 +1748,7 @@ impl Default for State {
             settings_located: None,
             fold_animations: std::cell::RefCell::new(std::collections::HashMap::new()),
             settings_error: None,
-            about_version: None,
+            about_changelog_open: vec![0],
             about_oss_query: TextEdit::new(""),
             about_oss_filter: 0,
             about_oss_sort: 0,
@@ -8792,15 +8792,6 @@ impl State {
     pub fn load_log_overview(&mut self) {
         let data_dir = self.data_dir.clone();
         self.spawn(async move { Msg::Logs(Box::new(service::log_overview(&data_dir))) });
-    }
-
-    /// 关于页更新日志：进入版本详情（原地展开，不走路由）。
-    pub fn open_about_version(&mut self, version: String) {
-        self.about_version = Some(version);
-    }
-
-    pub fn close_about_version(&mut self) {
-        self.about_version = None;
     }
 
     pub fn load_settings(&mut self) {

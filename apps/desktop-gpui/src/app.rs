@@ -825,6 +825,8 @@ pub struct OrbitApp {
     label_filter: Option<i64>,
     /// 关于页当前分类。
     about_tab: AboutTab,
+    /// 关于页更新日志展开的版本下标（新版本在前；默认只展开最新一条，可多开）。
+    about_changelog_open: HashSet<usize>,
     /// 关于页：检查更新的最近一次结果（None = 尚未检查；不做自动轮询）。
     /// 与「下载并安装」同源：均读 GPUI 独立清单 `latest-gpui.json`，
     /// `Ok(None)` = 清单可达且已最新（Tauri 的 `latest.json` 不参与本壳）。
@@ -1571,6 +1573,7 @@ impl OrbitApp {
             priority_filter: None,
             label_filter: None,
             about_tab,
+            about_changelog_open: HashSet::from([0]),
             update_check: None,
             update_checking: false,
             update_checked_at: None,

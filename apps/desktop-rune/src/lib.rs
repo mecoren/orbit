@@ -5972,6 +5972,64 @@ mod tests {
         }
     }
 
+    /// 关于页更新日志：参考 Arke 折叠行，默认只展开最新版本；点击旧版本行可展开/收起（可多开）。
+    #[test]
+    fn about_changelog_accordion_defaults_to_latest_and_toggles() {
+        use crate::state::Page;
+
+        let versions = orbit_core::api::changelog_api::changelog_versions();
+        assert!(versions.len() >= 2, "需要至少两个已发布版本");
+        let latest = versions[0].version.clone();
+        let older = versions[1].version.clone();
+
+        let mut state = State::default();
+        state.boot = crate::state::Boot::Ready;
+        state.snapshot = Some(crate::service::Snapshot::default());
+        state.page = Page::About;
+        state.about_tab = 1;
+        state.data_dir =
+            std::env::temp_dir().join(format!("orbit-rune-about-changelog-{}", std::process::id()));
+        // 最高版本展开后内容较长：用高视口保证旧版本行在可点击区域内。
+        let mut rt = Runtime::new(state, app::view, (1280.0, 1800.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        assert!(
+            rt.find(&format!("about-changelog-{latest}")).is_some(),
+            "最新版本行应常显"
+        );
+        assert!(
+            rt.find(&format!("about-changelog-body-{latest}")).is_some(),
+            "默认应展开最新版本"
+        );
+        assert!(
+            rt.find(&format!("about-changelog-body-{older}")).is_none(),
+            "旧版本默认应收起"
+        );
+
+        let (x, y) = rt
+            .find(&format!("about-changelog-{older}"))
+            .expect("旧版本行");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find(&format!("about-changelog-body-{older}")).is_some(),
+            "点击旧版本行应展开其内容"
+        );
+        assert!(
+            rt.find(&format!("about-changelog-body-{latest}")).is_some(),
+            "可多开：展开旧版本不应收起最新版本"
+        );
+
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(
+            rt.find(&format!("about-changelog-body-{older}")).is_none(),
+            "再次点击应收起旧版本"
+        );
+    }
+
     /// 附件移除与子任务删除先走二次确认弹层（R52）。
     #[test]
     fn attachment_and_subtask_delete_require_confirmation() {

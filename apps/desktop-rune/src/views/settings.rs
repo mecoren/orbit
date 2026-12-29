@@ -4488,6 +4488,29 @@ fn oss_rows(
     rows
 }
 
+/// 更新日志分类计数（Arke 版本行口径）：「新增 N · 修复 N · 优化 N · 其他 N」。
+fn changelog_counts_text(changes: &[orbit_core::models::changelog::ChangelogEntry]) -> String {
+    use orbit_core::models::changelog::ChangelogCategory as C;
+    let mut counts = [0usize; 4];
+    for change in changes {
+        let slot = match change.category {
+            C::Feature => 0,
+            C::Fix => 1,
+            C::Refactor => 2,
+            C::Chore => 3,
+        };
+        counts[slot] += 1;
+    }
+    const LABELS: [&str; 4] = ["新增", "修复", "优化", "其他"];
+    counts
+        .iter()
+        .zip(LABELS)
+        .filter(|(n, _)| **n > 0)
+        .map(|(n, label)| format!("{label} {n}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// 独立「关于」页（侧栏/标题栏/命令面板入口）：四页签 + 检查更新（设置页已不再重复承载）。
 pub fn about_page(s: &State, p: &Palette) -> El {
     col()
@@ -4625,54 +4648,97 @@ fn about_card(s: &State, p: &Palette) -> El {
             ));
         }
         1 => {
-            // 原地两段式（Tauri 关于页同口径）：版本列表 ←→ 单版详情；详情内逐条
-            // 展示分类徽标 + 描述，标题行给「返回版本列表」。
-            match s
-                .about_version
-                .as_deref()
-                .and_then(|selected| versions.iter().find(|v| v.version == selected))
-            {
-                Some(version) => {
-                    let back = version.version.clone();
-                    let _ = back;
-                    rows.push(action_row(
-                        s,
-                        p,
-                        "版本详情",
-                        format!(
-                            "v{} · {} · {} 项更新",
-                            version.version,
-                            version.date,
-                            version.changes.len()
-                        ),
-                        "返回列表",
-                        |s: &mut State| s.close_about_version(),
-                    ));
-                    rows.push(setting_row(
-                        s,
-                        p,
-                        "摘要",
-                        Some(
-                            text(if version.summary.trim().is_empty() {
-                                "本版本未提供摘要。".to_string()
+            // Arke「新功能」口径：当前版本头 + 版本折叠行，默认只展开最新版本，
+            // 点击版本行展开/收起（可多开）。
+            rows.push(setting_row(
+                s,
+                p,
+                "当前版本",
+                Some(info_text(
+                    p,
+                    format!(
+                        "v{} · 共 {} 个版本",
+                        env!("CARGO_PKG_VERSION"),
+                        versions.len()
+                    ),
+                )),
+            ));
+            for (index, version) in versions.iter().enumerate() {
+                let open = s.about_changelog_open.contains(&index);
+                let counts = if index == 0 {
+                    changelog_counts_text(&version.changes)
+                } else {
+                    String::new()
+                };
+                let mut header = row()
+                    .key(format!("about-changelog-{}", version.version))
+                    .role("button")
+                    .label(format!(
+                        "{} v{} 更新日志",
+                        if open { "收起" } else { "展开" },
+                        version.version
+                    ))
+                    .focusable(true)
+                    .w_full()
+                    .min_h(44.0)
+                    .px(SPACE_XL)
+                    .py(SPACE_MD)
+                    .gap(SPACE_MD)
+                    .center_y()
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_press(move |s: &mut State| {
+                        if let Some(pos) = s.about_changelog_open.iter().position(|i| *i == index) {
+                            s.about_changelog_open.remove(pos);
+                        } else {
+                            s.about_changelog_open.push(index);
+                        }
+                    })
+                    .child(
+                        icon(
+                            if open {
+                                &icons::CHEVRON_DOWN
                             } else {
-                                version.summary.clone()
-                            })
+                                &icons::CHEVRON_RIGHT
+                            },
+                            ICON_SM,
+                        )
+                        .color(p.muted),
+                    )
+                    .child(
+                        text(format!("v{}", version.version))
+                            .font(theme::style(theme::TEXT_14_SEMIBOLD))
+                            .color(p.ink),
+                    )
+                    .child(
+                        text(version.date.clone())
                             .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.muted)
-                            .max_w(560.0)
-                            .truncate(),
-                        ),
-                    ));
-                    if version.changes.is_empty() {
-                        rows.push(setting_row(
-                            s,
-                            p,
-                            "变更",
-                            Some(info_text(p, "本版本未逐条记录变更。".to_string())),
-                        ));
+                            .color(p.muted),
+                    );
+                if !counts.is_empty() {
+                    header = header.child(
+                        text(counts)
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.muted),
+                    );
+                }
+                let mut block = col().w_full().child(header);
+                if open {
+                    let mut body = col()
+                        .key(format!("about-changelog-body-{}", version.version))
+                        .w_full()
+                        .px(SPACE_XL)
+                        .pb(SPACE_LG)
+                        .gap(SPACE_SM);
+                    if !version.summary.trim().is_empty() {
+                        body = body.child(
+                            text(version.summary.clone())
+                                .font(theme::style(theme::TEXT_BODY_13))
+                                .color(p.muted)
+                                .wrap(),
+                        );
                     }
-                    for (index, change) in version.changes.iter().enumerate() {
+                    for (change_index, change) in version.changes.iter().enumerate() {
                         let (label, color) = match change.category {
                             orbit_core::models::changelog::ChangelogCategory::Feature => {
                                 ("新增", p.accent)
@@ -4687,13 +4753,13 @@ fn about_card(s: &State, p: &Palette) -> El {
                                 ("其他", p.muted)
                             }
                         };
-                        rows.push(
+                        body = body.child(
                             row()
-                                .key(format!("about-change-{index}"))
+                                .key(format!(
+                                    "about-changelog-{}-change-{change_index}",
+                                    version.version
+                                ))
                                 .w_full()
-                                .min_h(36.0)
-                                .px(SPACE_XL)
-                                .py(SPACE_SM)
                                 .gap(SPACE_MD)
                                 .center_y()
                                 .child(
@@ -4712,26 +4778,14 @@ fn about_card(s: &State, p: &Palette) -> El {
                                     text(change.description.clone())
                                         .font(theme::style(theme::TEXT_CAPTION))
                                         .color(p.ink)
-                                        .grow(1.0),
+                                        .grow(1.0)
+                                        .wrap(),
                                 ),
                         );
                     }
+                    block = block.child(body);
                 }
-                None => {
-                    for version in versions.iter() {
-                        let summary =
-                            format!("{} · {} 项变更", version.summary, version.changes.len());
-                        let selected = version.version.clone();
-                        rows.push(action_row(
-                            s,
-                            p,
-                            &format!("{} · {}", version.version, version.date),
-                            summary,
-                            "查看",
-                            move |s: &mut State| s.open_about_version(selected.clone()),
-                        ));
-                    }
-                }
+                rows.push(block);
             }
         }
         2 => {
