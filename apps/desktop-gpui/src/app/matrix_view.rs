@@ -373,9 +373,18 @@ impl OrbitApp {
                     .id(("matrix-check", id as usize))
                     .flex_shrink_0()
                     .flex()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
-                        this.toggle_task(id, done, cx);
+                        let shift = match event {
+                            ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                            _ => false,
+                        };
+                        if shift {
+                            this.select_range(id, cx);
+                            this.sync_views(cx);
+                        } else {
+                            this.toggle_task(id, done, cx);
+                        }
                     }))
                     .child(widgets::checkbox_sized(&p, done, priority_ring, 18.)),
             )

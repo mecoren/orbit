@@ -455,6 +455,19 @@ ok(
     /transition_slow\(\)/.test(read("views/search.rs")) &&
     /search_filter_pill_rect_tracks_selection_and_widths/.test(pureLogic),
 );
+ok(
+  "功能覆盖 2.0（列表关键词拼音全拼/首字母 + 勾选框 Shift 区间多选）",
+  /pinyin_bigrams_into/.test(read("search_index.rs")) &&
+    /keyword_matches\(/.test(read("search_index.rs")) &&
+    /pub fn title_pinyin_matches/.test(read("logic.rs")) &&
+    /pub fn keyword_matches/.test(read("logic.rs")) &&
+    /select_range_public/.test(read("app/writes.rs")) &&
+    /Shift\+点击勾选框 = 以最近一次勾选为锚做区间多选/.test(read("app/task_row.rs")) &&
+    /select_range_public/.test(read("views/table.rs")) &&
+    /this\.select_range\(id, cx\)/.test(read("app/kanban_view.rs")) &&
+    /this\.select_range\(id, cx\)/.test(read("app/matrix_view.rs")) &&
+    /search_index_pinyin_full_and_initials_match_list_scan/.test(pureLogic),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

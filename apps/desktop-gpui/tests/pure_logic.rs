@@ -5064,13 +5064,7 @@ fn search_full_scan(
     tasks
         .iter()
         .enumerate()
-        .filter(|(_, task)| {
-            logic::contains_ci(&task.title, &needle)
-                || task
-                    .description
-                    .as_deref()
-                    .is_some_and(|description| logic::contains_ci(description, &needle))
-        })
+        .filter(|(_, task)| logic::keyword_matches(task, &needle))
         .map(|(index, _)| index)
         .collect()
 }
@@ -5113,6 +5107,13 @@ fn search_index_matches_full_scan_and_incremental_updates() {
         "不存在",
         "📌",
         "a",
+        // R72：标题拼音全拼/首字母（ASCII 查询走拼音通道）。
+        "zljdbg",
+        "ZLJDBG",
+        "zhengli",
+        "jidubaogao",
+        "fbjh",
+        "chunji",
     ];
     let mut tasks = vec![
         search_item(1, "整理季度报告", None),
@@ -5234,6 +5235,54 @@ fn search_index_slot_compaction_tracks_swap_remove_reuse_and_order() {
     }
     assert!(index.approx_bytes() > 0);
     assert!(index.gram_count() > 0);
+}
+
+#[test]
+fn search_index_pinyin_full_and_initials_match_list_scan() {
+    use orbit_gpui::search_index::TaskSearchIndex;
+    let tasks = vec![
+        search_item(1, "整理季度报告", None),
+        search_item(2, "发布计划", None),
+        search_item(3, "Weekly Report", Some("包含 QP000123 标记")),
+    ];
+    let index = TaskSearchIndex::build(&tasks);
+    let expect_hit = |query: &str, ids: &[i64]| {
+        let scanned: Vec<i64> = search_full_scan(&tasks, query)
+            .into_iter()
+            .map(|index| tasks[index].id)
+            .collect();
+        assert_eq!(scanned, ids, "全量扫描命中 {query}");
+        let indexed: Vec<i64> = index
+            .matching_indices(&tasks, query)
+            .expect("≥2 字符查询走索引")
+            .into_iter()
+            .map(|index| tasks[index].id)
+            .collect();
+        assert_eq!(indexed, ids, "索引命中 {query}");
+    };
+    expect_hit("zljdbg", &[1]); // 首字母
+    expect_hit("ZLJDBG", &[1]); // 大小写不敏感
+    expect_hit("zhengli", &[1]); // 全拼
+    expect_hit("jidubaogao", &[1]);
+    expect_hit("fbjh", &[2]);
+    expect_hit("weekly", &[3]); // 非汉字标题原文直命中
+    expect_hit("report", &[3]);
+    expect_hit("计划", &[2]); // 既有中文子串语义保持
+    expect_hit("xyzq", &[]);
+    // 拼音校验只对纯 ASCII 字母查询生效；带数字/中文仍走原文子串。
+    assert!(logic::title_pinyin_matches("整理季度报告", "zljdbg"));
+    assert!(logic::title_pinyin_matches("整理季度报告", "zhengli"));
+    assert!(!logic::title_pinyin_matches("整理季度报告", "zljdbg1"));
+    assert!(!logic::title_pinyin_matches("整理季度报告", "qqq"));
+    // 单字符查询不走索引（调用方全量扫描），但 keyword_matches 仍可命中拼音首字母。
+    assert!(index.matching_indices(&tasks, "z").is_none());
+    assert!(logic::is_visible(
+        &tasks[0],
+        orbit_gpui::state::Selection::QuickView(orbit_gpui::state::QuickView::All),
+        &orbit_gpui::state::Prefs::default(),
+        "z",
+        0
+    ));
 }
 
 #[test]

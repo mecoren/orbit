@@ -186,6 +186,11 @@ impl OrbitApp {
         self.toggle_selected(id, cx);
         self.sync_views(cx);
     }
+    /// 多选区间（独立视图勾选框 Shift+点击调用；与列表行 Shift+点击同语义）。
+    pub fn select_range_public(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.select_range(id, cx);
+        self.sync_views(cx);
+    }
     /// 清空多选（独立视图行内 Esc 调用；Tauri 行级 Escape 同口径）。
     pub fn clear_selection_public(&mut self, cx: &mut Context<Self>) {
         if !self.selected_ids.is_empty() {

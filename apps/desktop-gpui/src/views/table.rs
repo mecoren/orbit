@@ -907,6 +907,7 @@ impl TableView {
         let app_toggle = self.app.clone();
         let app_toggle_key = self.app.clone();
         let app_toggle_a11y = self.app.clone();
+        let app_toggle_range = self.app.clone();
         let app_my_day = self.app.clone();
         let app_select = self.app.clone();
         let app_select_key = self.app.clone();
@@ -962,11 +963,22 @@ impl TableView {
                         .bg(p.accent)
                         .child(widgets::glyph("icons/check.svg", 13.).text_color(p.on_accent))
                 })
-                .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
-                    cx.stop_propagation();
-                    let _ =
-                        app_select.update(cx, |app, cx| app.toggle_selected_public(task_id, cx));
-                })
+                .on_click(
+                    move |event: &ClickEvent, _window: &mut Window, cx: &mut App| {
+                        cx.stop_propagation();
+                        let shift = match event {
+                            ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                            _ => false,
+                        };
+                        let _ = app_select.update(cx, |app, cx| {
+                            if shift {
+                                app.select_range_public(task_id, cx);
+                            } else {
+                                app.toggle_selected_public(task_id, cx);
+                            }
+                        });
+                    },
+                )
         } else {
             div()
                 .id(("table-checkbox", task_id as usize))
@@ -1002,11 +1014,22 @@ impl TableView {
                         .bg(p.accent)
                         .child(widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent))
                 })
-                .on_click(move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
-                    cx.stop_propagation();
-                    let _ =
-                        app_toggle.update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
-                })
+                .on_click(
+                    move |event: &ClickEvent, _window: &mut Window, cx: &mut App| {
+                        cx.stop_propagation();
+                        let shift = match event {
+                            ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                            _ => false,
+                        };
+                        if shift {
+                            let _ = app_toggle_range
+                                .update(cx, |app, cx| app.select_range_public(task_id, cx));
+                        } else {
+                            let _ = app_toggle
+                                .update(cx, |app, cx| app.toggle_task_public(task_id, done, cx));
+                        }
+                    },
+                )
         };
 
         let title_cell = div()

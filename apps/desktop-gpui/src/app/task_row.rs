@@ -1055,10 +1055,18 @@ impl OrbitApp {
                     }
                 }
             }))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
                 // 勾选只切完成态，不冒泡到行 on_click 打开详情（Tauri stopPropagation 同口径）。
                 cx.stop_propagation();
-                if this.selected_ids.is_empty() {
+                let shift = match event {
+                    ClickEvent::Mouse(click) => click.down.modifiers.shift,
+                    _ => false,
+                };
+                // Shift+点击勾选框 = 以最近一次勾选为锚做区间多选（快捷键手册同口径）。
+                if shift {
+                    this.select_range(id, cx);
+                    this.sync_views(cx);
+                } else if this.selected_ids.is_empty() {
                     this.toggle_task(id, done, cx);
                 } else {
                     this.toggle_selected(id, cx);

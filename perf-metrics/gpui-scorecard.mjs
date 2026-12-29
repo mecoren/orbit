@@ -180,6 +180,8 @@ function checkSourceGuards() {
       "index_for_slot",
       "free_slots",
       "task_grams_into",
+      "pinyin_bigrams_into",
+      "keyword_matches",
       "GramHasher",
     ]) {
       if (!searchIndex.includes(required)) {
@@ -209,6 +211,9 @@ function checkSourceGuards() {
     }
     if (!logicSource.includes("BOUNDS_CACHE")) {
       errors.push("logic.rs QuickViewBounds 缺少线程本地缓存（投影热路径不得每次重做 chrono 日界换算）");
+    }
+    if (!logicSource.includes("pub fn title_pinyin_matches") || !logicSource.includes("pub fn keyword_matches")) {
+      errors.push("logic.rs 缺少 keyword_matches / title_pinyin_matches（关键词匹配必须与拼音通道共用单一判定）");
     }
     const projectionBody = extractFunctionBody(logicSource, "build_list_projection_with_candidates");
     if (!projectionBody) {
