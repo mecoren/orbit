@@ -5437,6 +5437,14 @@ fn settings_theme_mode_drives_darkness_without_skin() {
 }
 
 #[test]
+fn titlebar_theme_toggle_flips_effective_appearance_in_one_click() {
+    // 标题栏钮按当前生效亮暗直接取反：浅色下点一次就是深色、深色下点一次就是浅色，
+    // 不能再停在三态循环的「system → light」这种与当前画面相同的中间档。
+    assert_eq!(gpui_settings::toggled_theme_mode(false), "dark");
+    assert_eq!(gpui_settings::toggled_theme_mode(true), "light");
+}
+
+#[test]
 fn search_filter_indices_and_counts_follow_kind_order() {
     use orbit_gpui::views::search::{
         SearchFilter, SearchHit, SearchKind, filter_count, filter_indices,
@@ -6159,4 +6167,60 @@ fn point_menu_flips_and_clamps_to_viewport_margin() {
         size(px(1280.), px(800.)),
     );
     assert_eq!((f32::from(origin.x), f32::from(origin.y)), (1052., 592.));
+}
+
+/// HyperOS 加载指示几何（移动端 OrbitSpinner / flutter_miuix 同源）：
+/// 描边 8%、绕行点半径 10%、轨道半径 = 环半径 − 2×点半径；四方位偏移顺时针推进；
+/// 极小尺寸不产生负半径。
+#[test]
+fn spinner_geometry_matches_hyperos_ratios() {
+    use orbit_gpui::ui::spinner::{DOT_RATIO, PERIOD_MS, STROKE_RATIO, metrics};
+    assert_eq!(STROKE_RATIO, 0.08);
+    assert_eq!(DOT_RATIO, 0.10);
+    assert_eq!(PERIOD_MS, 800);
+    for size in [12., 14., 20., 24., 40.] {
+        let m = metrics(size);
+        assert!((m.stroke - size * 0.08).abs() < 1e-4, "size={size}");
+        assert!(
+            (m.ring - (size - m.stroke) / 2.).abs() < 1e-4,
+            "size={size}"
+        );
+        assert!((m.dot - size * 0.10).abs() < 1e-4, "size={size}");
+        assert!(
+            (m.orbit - (m.ring - 2. * m.dot)).abs() < 1e-4,
+            "size={size}"
+        );
+        // 点外缘不压到环描边内缘（HyperOS 轨道与点之间留缝）。
+        assert!(m.orbit + m.dot < m.ring - m.stroke / 2., "size={size}");
+        // 细环与绕行点都收在 size×size 占位内。
+        assert!(m.ring + m.stroke / 2. <= size / 2. + 1e-3, "size={size}");
+    }
+}
+
+#[test]
+fn spinner_dot_orbits_clockwise_from_three_oclock() {
+    use orbit_gpui::ui::spinner::{dot_offset, metrics};
+    let m = metrics(24.);
+    let eps = 1e-3;
+    let (x, y) = dot_offset(24., 0.);
+    assert!((x - m.orbit).abs() < eps && y.abs() < eps);
+    let (x, y) = dot_offset(24., 0.25);
+    assert!(x.abs() < eps && (y - m.orbit).abs() < eps);
+    let (x, y) = dot_offset(24., 0.5);
+    assert!((x + m.orbit).abs() < eps && y.abs() < eps);
+    let (x, y) = dot_offset(24., 0.75);
+    assert!(x.abs() < eps && (y + m.orbit).abs() < eps);
+    let (x, y) = dot_offset(24., 1.);
+    assert!((x - m.orbit).abs() < eps && y.abs() < eps);
+}
+
+#[test]
+fn spinner_geometry_clamps_tiny_sizes() {
+    use orbit_gpui::ui::spinner::{dot_offset, metrics};
+    for size in [0., 1., 2.] {
+        let m = metrics(size);
+        assert!(m.stroke >= 0. && m.ring >= 0. && m.dot >= 0. && m.orbit >= 0.);
+        let (x, y) = dot_offset(size, 0.37);
+        assert!(x.is_finite() && y.is_finite());
+    }
 }

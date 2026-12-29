@@ -265,19 +265,17 @@ impl Render for ReviewCenter {
             .track_scroll(&self.scroll)
             .overflow_y_scroll();
         if self.rows.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(SPACE_XXL))
-                    .flex()
-                    .justify_center()
-                    .text_size(crate::theme::font(FONT_SM))
-                    .text_color(p.muted)
-                    .child(if self.loading {
-                        "正在检查待回顾项目…"
-                    } else {
-                        "没有到期的回顾项目"
-                    }),
-            );
+            let empty = div()
+                .py(px(SPACE_XXL))
+                .flex()
+                .justify_center()
+                .text_size(crate::theme::font(FONT_SM))
+                .text_color(p.muted);
+            list = list.child(if self.loading {
+                empty.child(crate::ui::spinner::spinner_text(&p, "正在检查待回顾项目…"))
+            } else {
+                empty.child("没有到期的回顾项目")
+            });
         } else {
             for row in &self.rows {
                 list = list.child(self.render_row(&p, row, cx));

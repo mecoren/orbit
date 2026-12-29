@@ -2096,10 +2096,17 @@ pub fn csv_import_modal(s: &State, p: &Palette) -> El {
     let mut body = col().key("csv-preview").w_full().gap(0.0);
     if state.busy && state.preview.is_none() {
         body = body.child(
-            text("正在解析预览…")
-                .font(theme::style(theme::TEXT_SMALL))
-                .color(p.faint)
-                .py(SPACE_LG),
+            row()
+                .key("csv-preview-loading")
+                .gap(SPACE_SM)
+                .center_y()
+                .py(SPACE_LG)
+                .child(widgets::ring_spinner(p, s.spinner_phase(), 14.0))
+                .child(
+                    text("正在解析预览…")
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.faint),
+                ),
         );
     }
     if let Some(error) = &state.error {

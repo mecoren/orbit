@@ -1,7 +1,7 @@
 // Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全部由 nsh 原生原语 + nsh/base 组件承载。
 import { effect, keymap, mount, Storage, Text, token, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
-import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
+import { Scaffold, Spinner, ThemeScope } from "./app/kit";
 import {
   EditProjectDialog,
   NewLabelDialog,
@@ -348,7 +348,7 @@ function App() {
 
       <If when={phase() === "booting"}>
         <View class="flex-1 items-center justify-center gap-[10px]">
-          <ProgressIndicator variant="infinite" />
+          <Spinner size={24} />
           <Text class="text-[12px] text-muted-foreground">正在打开 Orbit 数据库…</Text>
         </View>
       </If>
@@ -398,7 +398,7 @@ function App() {
           class="absolute inset-0 z-[60] items-center justify-center bg-background/70"
         >
           <View class="flex-col items-center gap-[10px] rounded-[20px] border border-border bg-card px-[24px] py-[20px] shadow-[0_18px_40px_rgba(17,17,20,0.12)]">
-            <ProgressIndicator variant="infinite" />
+            <Spinner size={24} />
             <Text class="text-[13px] text-foreground">正在同步云端数据…</Text>
           </View>
         </View>

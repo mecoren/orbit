@@ -2655,11 +2655,18 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
         let mut cloud_list = col().key("cloud-backup-list").w_full();
         if s.cloud_backups_loading {
             cloud_list = cloud_list.child(
-                text("加载中…")
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(p.faint)
+                row()
+                    .key("cloud-backups-loading")
                     .px(SPACE_XL)
-                    .py(SPACE_MD),
+                    .py(SPACE_MD)
+                    .gap(SPACE_SM)
+                    .center_y()
+                    .child(widgets::ring_spinner(p, s.spinner_phase(), 14.0))
+                    .child(
+                        text("加载中…")
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(p.faint),
+                    ),
             );
         } else if let Some(error) = &s.cloud_backups_error {
             cloud_list = cloud_list.child(

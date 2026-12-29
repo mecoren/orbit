@@ -1,6 +1,6 @@
 // 统计页：总览卡 / 连续完成 / 年度热力图 / 项目·优先级·星期分布（stats.aggregate 单次往返）。
 import { computed, effect, Text, token, untracked, View } from "nsh";
-import { Button, Card, UiText, ProgressIndicator, ScrollArea, SmallTitle } from "./kit";
+import { Button, Card, UiText, ProgressIndicator, ScrollArea, SmallTitle, Spinner } from "./kit";
 import { loadStats, stats, statsError, statsLoading, statsYear } from "./store";
 import type { StatsAggregate } from "./types";
 import { PRIORITY_LABEL } from "./format";
@@ -104,7 +104,7 @@ export function StatsView() {
       <View class="p-[16px] flex-col gap-[12px] max-w-[960px]">
         <If when={statsLoading() && data() == null}>
           <View class="flex-row items-center gap-[8px]">
-            <ProgressIndicator variant="infinite" class="w-[120px]" />
+            <Spinner size={16} />
             <UiText textType="body2" tone="muted">
               正在聚合统计…
             </UiText>

@@ -56,7 +56,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let search_width = (viewport_w * 0.30).clamp(280.0, 480.0);
 
     let body = match &s.boot {
-        Boot::Checking => boot_page(&p, "正在打开本地数据库…"),
+        Boot::Checking => boot_page(&p, s.spinner_phase(), "正在打开本地数据库…"),
         Boot::Unlock => unlock_page(s, &p, dark),
         Boot::Failed(error) => boot_failed_page(&p, error),
         Boot::Ready => shell_body(s, &p, dark),
@@ -848,7 +848,7 @@ fn search_overlay(s: &State, p: &Palette, dark: bool) -> El {
         let body = if s.search_pending.is_some() {
             search_loading(s, p)
         } else {
-            search_status(p, "正在搜索…")
+            search_status_loading(s, p, "正在搜索…")
         };
         return search_card(s, p, dark, body, String::new(), false);
     };
@@ -1304,6 +1304,26 @@ fn search_status(p: &Palette, message: &'static str) -> El {
             text(message)
                 .font(theme::style(theme::TEXT_SMALL))
                 .color(p.muted),
+        )
+}
+
+/// 搜索等待态：HyperOS 环 + 点 + 文案（替代纯文字「正在搜索…」）。
+fn search_status_loading(s: &State, p: &Palette, message: &'static str) -> El {
+    col()
+        .key("search-status")
+        .w_full()
+        .h(SEARCH_STATUS_HEIGHT)
+        .center()
+        .child(
+            row()
+                .gap(SPACE_SM)
+                .center_y()
+                .child(widgets::ring_spinner(p, s.spinner_phase(), 14.0))
+                .child(
+                    text(message)
+                        .font(theme::style(theme::TEXT_SMALL))
+                        .color(p.muted),
+                ),
         )
 }
 
@@ -3672,14 +3692,14 @@ fn error_banner(p: &Palette, error: &str) -> El {
 
 // ── 启动 / 解锁 ──────────────────────────────────────────────────────────────
 
-fn boot_page(p: &Palette, message: &'static str) -> El {
+fn boot_page(p: &Palette, phase: f64, message: &'static str) -> El {
     col().key("boot-page").w_full().grow(1.0).center().child(
         widgets::card(p)
             .w(380.0)
             .padding(SPACE_XXXL)
             .gap(SPACE_MD)
             .items_center()
-            .child(el().size(28.0, 28.0).radius(14.0).fill(p.accent_soft()))
+            .child(widgets::ring_spinner(p, phase, 24.0))
             .child(
                 text(message)
                     .font(theme::style(theme::TEXT_SMALL_MEDIUM))

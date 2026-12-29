@@ -4677,7 +4677,11 @@ impl DetailDrawer {
                     if picker_empty {
                         list = list.child(Self::muted_hint(&picker_palette, "输入关键词搜索任务"));
                     } else if picker_loading {
-                        list = list.child(Self::muted_hint(&picker_palette, "搜索中…"));
+                        list = list.child(
+                            crate::ui::spinner::spinner_text(&picker_palette, "搜索中…")
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(picker_palette.faint),
+                        );
                     } else if picker_rows.is_empty() {
                         list = list.child(Self::muted_hint(&picker_palette, "没有可关联的任务"));
                     }

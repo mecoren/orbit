@@ -11,7 +11,9 @@ import {
   ProgressIndicator,
   ScrollArea,
   SmallTitle,
+  Spinner,
   TextField,
+  UiText,
 } from "./kit";
 import {
   appearanceMode,
@@ -883,7 +885,12 @@ export function GlobalSearchDialog() {
           onChange={(e) => keyword.set(e.value)}
         />
         <If when={loading()}>
-          <ProgressIndicator variant="infinite" />
+          <View class="flex-row items-center gap-[8px]">
+            <Spinner size={14} />
+            <UiText textType="body2" tone="muted">
+              搜索中…
+            </UiText>
+          </View>
         </If>
         <If when={error() !== ""}>
           <Text class="text-[12px] text-destructive">搜索失败：{error()}</Text>

@@ -12,6 +12,7 @@ import {
   Icon,
   IconButton,
   ProgressIndicator,
+  Spinner,
   UiText,
   ScrollArea,
   SettingsTitle,
@@ -1449,7 +1450,7 @@ function DataSection() {
             </View>
             <If
               when={importProgress()?.total != null && (importProgress()?.total ?? 0) > 0}
-              else={<ProgressIndicator variant="infinite" />}
+              else={<Spinner size={14} />}
             >
               <ProgressIndicator
                 variant="linear"
@@ -2212,7 +2213,8 @@ function AboutSection() {
       <SettingsTitle text="开源组件" />
       <Card>
         <If when={ossComponents().length === 0}>
-          <View class="p-[12px]">
+          <View class="p-[12px] flex-row items-center gap-[8px]">
+            <Spinner size={14} />
             <UiText textType="body2" tone="muted">
               开源组件清单加载中…
             </UiText>
@@ -2241,7 +2243,8 @@ function AboutSection() {
       <SettingsTitle text="更新日志" />
       <Card>
         <If when={changelog().length === 0}>
-          <View class="p-[12px]">
+          <View class="p-[12px] flex-row items-center gap-[8px]">
+            <Spinner size={14} />
             <UiText textType="body2" tone="muted">
               更新日志加载中…
             </UiText>

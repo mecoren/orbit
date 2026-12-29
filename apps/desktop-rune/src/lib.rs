@@ -12,6 +12,7 @@ pub mod lunar;
 pub mod notify;
 pub mod quick_input;
 pub mod scheduled_toast;
+pub mod search_index;
 pub mod service;
 pub mod settings;
 pub mod state;

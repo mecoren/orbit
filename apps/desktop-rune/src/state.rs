@@ -1282,6 +1282,8 @@ pub struct State {
     pub csv_import: CsvImportState,
     /// 统计页 core 聚合（只读；年份 None/0 = 当前年）。
     pub stats_data: Option<orbit_core::api::stats_api::StatsAggregate>,
+    /// 统计增量索引（与 `stats_data` 成对装载；本地任务写后按差量续期）。
+    pub stats_index: Option<orbit_core::api::stats_api::StatsIndex>,
     pub stats_loading: bool,
     pub stats_year: i64,
     /// 周回顾 / 规划今天 / 分诊弹层。
@@ -1777,6 +1779,7 @@ impl Default for State {
             cloud_backups_error: None,
             csv_import: CsvImportState::default(),
             stats_data: None,
+            stats_index: None,
             stats_loading: false,
             stats_year: 0,
             weekly_review: WeeklyReviewState::default(),
@@ -2340,6 +2343,15 @@ impl State {
 
     pub fn rebuild_rows(&mut self) {
         self.flush_count_dirty();
+        let keyword = self.search.text.trim().to_lowercase();
+        // ≥2 字符关键词走内存倒排索引候选（懒构建；1 字符/空回落全量扫描）。
+        let keyword_matches = if keyword.chars().count() >= 2 {
+            self.snapshot
+                .as_mut()
+                .and_then(|snapshot| snapshot.search_matching_indices(&keyword))
+        } else {
+            None
+        };
         let Some(snapshot) = &self.snapshot else {
             self.task_refs = std::rc::Rc::new(Vec::new());
             self.rows.clear();
@@ -2424,19 +2436,29 @@ impl State {
             || self.status_filter != 0
             || self.priority_filter.is_some()
             || self.label_filter.is_some()
-            || logbook_filtered;
+            || logbook_filtered
+            || keyword_matches.is_some();
         if narrowed {
-            // 标签筛选走反查索引候选裁剪（O(K) 行拷贝 + 其余过滤 retain），
-            // 不再整表克隆后逐行查 `task_label_index`；候选保持原快照顺序。
+            // 标签/关键词筛选走反查索引候选裁剪（O(K) 行拷贝 + 其余过滤 retain），
+            // 不再整表克隆后逐行查 `task_label_index`/逐行包含匹配；候选保持原快照顺序。
             let label_index = self
                 .label_filter
                 .map(|label| (label, self.label_task_index_map(snapshot)));
+            let keyword_set: Option<HashSet<usize>> = keyword_matches
+                .as_ref()
+                .map(|matches| matches.iter().copied().collect());
             let mut refs = if let Some((label, map)) = &label_index {
                 let candidates = map.get(label).map(Vec::as_slice).unwrap_or(&[]);
                 let base = &self.base_refs;
                 candidates
                     .iter()
+                    .filter(|index| keyword_set.as_ref().is_none_or(|set| set.contains(index)))
                     .filter_map(|index| base.get(*index).cloned())
+                    .collect::<Vec<TaskRef>>()
+            } else if let Some(matches) = &keyword_matches {
+                matches
+                    .iter()
+                    .filter_map(|index| self.base_refs.get(*index).cloned())
                     .collect::<Vec<TaskRef>>()
             } else {
                 self.base_refs.as_ref().clone()
@@ -2495,12 +2517,22 @@ impl State {
             self.task_refs = self.base_refs.clone();
         }
         self.keyword_pending = None;
-        let keyword = self.search.text.trim().to_lowercase();
-        let description_hits = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| logic::description_keyword_hits(&snapshot.tasks, &keyword))
-            .unwrap_or_default();
+        // 索引候选已精确命中（title/description 与全量扫描等价）：不再传关键词二次过滤；
+        // 仅 1 字符/空关键词走原全量扫描口径。
+        let use_scan_keyword = keyword_matches.is_none() && !keyword.is_empty();
+        let description_hits = if use_scan_keyword {
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| logic::description_keyword_hits(&snapshot.tasks, &keyword))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        let build_keyword = if keyword_matches.is_some() {
+            ""
+        } else {
+            keyword.as_str()
+        };
         let rows = logic::build_rows(
             self.task_refs.as_slice(),
             ListQuery {
@@ -2508,8 +2540,8 @@ impl State {
                 today,
                 now: logic::now_ms(),
                 hide_completed: self.hide_completed,
-                keyword: &keyword,
-                description_hits: (!keyword.is_empty()).then_some(&description_hits),
+                keyword: build_keyword,
+                description_hits: use_scan_keyword.then_some(&description_hits),
                 project: None,
                 sort: self.table_sort,
                 sort_desc: self.table_sort_desc,
@@ -2945,6 +2977,12 @@ impl State {
         self.base_needs_full = true;
         self.base_dirty_ids.clear();
         self.count_dirty.clear();
+        // 整快照替换后旧统计聚合与索引失效（统计页打开时由消息入口补拉）。
+        if self.stats_data.is_some() || self.stats_index.is_some() {
+            self.stats_data = None;
+            self.stats_index = None;
+            self.stats_gen = self.stats_gen.wrapping_add(1);
+        }
     }
 
     /// 项目域写路径（局部 patch）：写成功后只重载项目列表/归档/待回顾，不重拉全部任务。
@@ -5185,9 +5223,11 @@ impl State {
             Some(self.stats_year)
         };
         self.stats_loading = true;
-        self.spawn(
-            async move { Msg::Stats(Box::new(service::stats_aggregate(&pool, year).await)) },
-        );
+        self.spawn(async move {
+            Msg::Stats(Box::new(
+                service::stats_aggregate_with_index(&pool, year).await,
+            ))
+        });
     }
 
     pub fn set_stats_year(&mut self, year: i64) {
@@ -6964,9 +7004,150 @@ impl State {
         });
     }
 
+    /// 统计页是否已装载增量索引（未装载时本地写不维护统计，零开销）。
+    fn stats_loaded(&self) -> bool {
+        self.stats_index.is_some() && self.stats_data.is_some()
+    }
+
+    fn stats_fact_of(
+        item: &orbit_core::models::business::TodoTaskListItem,
+    ) -> orbit_core::api::stats_api::StatsTaskFact {
+        orbit_core::api::stats_api::StatsTaskFact::from_fields(
+            item.done,
+            item.done_at,
+            item.project_id,
+            item.priority,
+        )
+    }
+
+    fn stats_facts_for_ids(
+        &self,
+        ids: &[i64],
+    ) -> Vec<Option<orbit_core::api::stats_api::StatsTaskFact>> {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return vec![None; ids.len()];
+        };
+        ids.iter()
+            .map(|id| {
+                snapshot
+                    .task_by_id
+                    .get(id)
+                    .and_then(|&index| snapshot.tasks.get(index))
+                    .map(Self::stats_fact_of)
+            })
+            .collect()
+    }
+
+    fn begin_stats_tracking(
+        &self,
+        ids: &[i64],
+    ) -> Option<Vec<Option<orbit_core::api::stats_api::StatsTaskFact>>> {
+        self.stats_loaded().then(|| self.stats_facts_for_ids(ids))
+    }
+
+    fn finish_stats_tracking(
+        &mut self,
+        ids: &[i64],
+        before: Option<Vec<Option<orbit_core::api::stats_api::StatsTaskFact>>>,
+    ) {
+        let Some(before) = before else {
+            return;
+        };
+        let after = self.stats_facts_for_ids(ids);
+        let changes = before.into_iter().zip(after).collect::<Vec<_>>();
+        self.record_stats_changes(changes);
+    }
+
+    /// 本地任务写后按差量续期统计聚合；增量不支持（跨日/缺项目元数据/年份窗口）时
+    /// 丢弃缓存并在统计页打开时自动重拉（与 GPUI `absorbe_local_changes` 同口径）。
+    fn record_stats_changes(
+        &mut self,
+        changes: Vec<(
+            Option<orbit_core::api::stats_api::StatsTaskFact>,
+            Option<orbit_core::api::stats_api::StatsTaskFact>,
+        )>,
+    ) {
+        if changes.is_empty() || !self.stats_loaded() {
+            return;
+        }
+        let project_ids: Vec<i64> = changes
+            .iter()
+            .flat_map(|(old, new)| {
+                [
+                    old.and_then(|fact| fact.project_id),
+                    new.and_then(|fact| fact.project_id),
+                ]
+            })
+            .flatten()
+            .collect();
+        let mut projects: Vec<orbit_core::api::stats_api::StatsProjectFact> = Vec::new();
+        if let Some(snapshot) = &self.snapshot {
+            for id in project_ids {
+                if projects.iter().any(|project| project.id == id) {
+                    continue;
+                }
+                if let Some(project) = snapshot
+                    .project_index
+                    .get(&id)
+                    .and_then(|&index| snapshot.projects.get(index))
+                {
+                    projects.push(orbit_core::api::stats_api::StatsProjectFact {
+                        id: project.id,
+                        uuid: project.uuid.clone(),
+                        title: project.title.clone(),
+                        hex_color: project.hex_color.clone(),
+                    });
+                }
+            }
+        }
+        let now_ms = logic::now_ms();
+        let mut ok = true;
+        {
+            let (Some(index), Some(aggregate)) =
+                (self.stats_index.as_mut(), self.stats_data.as_mut())
+            else {
+                return;
+            };
+            for (old, new) in changes {
+                let change = orbit_core::api::stats_api::StatsTaskChange {
+                    old,
+                    new,
+                    projects: projects.clone(),
+                    now_ms,
+                };
+                if !index.apply_task_change(aggregate, &change) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        self.stats_gen = self.stats_gen.wrapping_add(1);
+        if !ok {
+            self.stats_index = None;
+            self.stats_data = None;
+            if self.page == Page::Stats {
+                self.load_stats();
+            }
+        }
+    }
+
+    fn invalidate_stats(&mut self) {
+        if self.stats_index.is_none() && self.stats_data.is_none() {
+            return;
+        }
+        self.stats_index = None;
+        self.stats_data = None;
+        self.stats_gen = self.stats_gen.wrapping_add(1);
+        if self.page == Page::Stats {
+            self.load_stats();
+        }
+    }
+
     /// 用详情包局部 patch 快照；成功时推进快照代次（派生缓存失效）。
     /// 返回是否收敛。
     pub(crate) fn apply_detail_patch(&mut self, data: &service::DetailData) -> bool {
+        let ids = [data.task_id];
+        let stats_before = self.begin_stats_tracking(&ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -6975,11 +7156,14 @@ impl State {
         }
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.base_dirty_ids.push(data.task_id);
+        self.finish_stats_tracking(&ids, stats_before);
         true
     }
 
     /// 新建任务局部收敛：把详情任务行插入快照（或更新已存在行）并推进代际。
     pub(crate) fn apply_detail_upsert(&mut self, data: &service::DetailData) -> bool {
+        let ids = [data.task_id];
+        let stats_before = self.begin_stats_tracking(&ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -6990,6 +7174,7 @@ impl State {
         // 新任务插到快照首位会推移所有基线下标：置全量重建标记。
         self.base_needs_full = true;
         self.base_dirty_ids.clear();
+        self.finish_stats_tracking(&ids, stats_before);
         true
     }
 
@@ -7009,11 +7194,15 @@ impl State {
         if base_synced {
             self.base_gen = self.snapshot_gen;
         }
+        // 项目名/色值变化影响统计分布：统计缓存失效并按需重拉。
+        self.invalidate_stats();
         true
     }
 
     /// 批量单任务写局部收敛：先校验全部详情包，再逐个原地更新快照行与投影并只推进一次代际。
     pub(crate) fn apply_details_patch(&mut self, details: &[service::DetailData]) -> bool {
+        let ids: Vec<i64> = details.iter().map(|data| data.task_id).collect();
+        let stats_before = self.begin_stats_tracking(&ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -7023,6 +7212,7 @@ impl State {
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.base_dirty_ids
             .extend(details.iter().map(|data| data.task_id));
+        self.finish_stats_tracking(&ids, stats_before);
         true
     }
 
@@ -7032,6 +7222,12 @@ impl State {
         patched: &[service::DetailData],
         upserted: &[service::DetailData],
     ) -> bool {
+        let ids: Vec<i64> = patched
+            .iter()
+            .chain(upserted.iter())
+            .map(|data| data.task_id)
+            .collect();
+        let stats_before = self.begin_stats_tracking(&ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -7041,6 +7237,7 @@ impl State {
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.base_needs_full = true;
         self.base_dirty_ids.clear();
+        self.finish_stats_tracking(&ids, stats_before);
         true
     }
 
@@ -7050,6 +7247,12 @@ impl State {
         patched: &[service::DetailData],
         removed: &[i64],
     ) -> bool {
+        let ids: Vec<i64> = patched
+            .iter()
+            .map(|data| data.task_id)
+            .chain(removed.iter().copied())
+            .collect();
+        let stats_before = self.begin_stats_tracking(&ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -7059,6 +7262,7 @@ impl State {
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.base_needs_full = true;
         self.base_dirty_ids.clear();
+        self.finish_stats_tracking(&ids, stats_before);
         true
     }
 
@@ -7072,6 +7276,8 @@ impl State {
         if !valid {
             return false;
         }
+        let ids: Vec<i64> = details.iter().map(|data| data.task_id).collect();
+        let stats_before = self.begin_stats_tracking(&ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -7083,6 +7289,7 @@ impl State {
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.base_needs_full = true;
         self.base_dirty_ids.clear();
+        self.finish_stats_tracking(&ids, stats_before);
         true
     }
 
@@ -7096,6 +7303,7 @@ impl State {
                 && self.count_dirty.is_empty()
                 && self.base_refs.len() == snapshot.tasks.len()
         });
+        let stats_before = self.begin_stats_tracking(ids);
         let Some(snapshot) = self.snapshot.as_mut() else {
             return false;
         };
@@ -7133,6 +7341,7 @@ impl State {
         } else {
             self.base_needs_full = true;
         }
+        self.finish_stats_tracking(ids, stats_before);
         true
     }
 
@@ -12831,6 +13040,9 @@ impl State {
                 self.busy = false;
                 self.reload_in_flight = false;
                 self.rebuild_rows();
+                if self.page == Page::Stats && self.stats_data.is_none() && !self.stats_loading {
+                    self.load_stats();
+                }
                 if self.reload_pending {
                     self.reload_pending = false;
                     self.reload();
@@ -13753,12 +13965,14 @@ impl State {
             Msg::Stats(result) => {
                 self.stats_loading = false;
                 match *result {
-                    Ok(data) => {
+                    Ok((data, index)) => {
                         self.stats_data = Some(data);
+                        self.stats_index = Some(index);
                         self.stats_gen = self.stats_gen.wrapping_add(1);
                         self.busy = false;
                     }
                     Err(error) => {
+                        self.stats_index = None;
                         self.error = Some(error);
                         self.busy = false;
                     }

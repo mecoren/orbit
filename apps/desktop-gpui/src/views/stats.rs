@@ -563,10 +563,9 @@ impl Render for StatsPage {
                 }
                 if self.loading {
                     column = column.child(
-                        div()
+                        crate::ui::spinner::spinner_text(&p, "刷新中…")
                             .text_size(crate::theme::font(FONT_XS))
-                            .text_color(p.muted)
-                            .child("刷新中…"),
+                            .text_color(p.muted),
                     );
                 }
                 column
