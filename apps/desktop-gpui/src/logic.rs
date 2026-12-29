@@ -510,11 +510,23 @@ pub struct QuickViewBounds {
 
 impl QuickViewBounds {
     pub fn new(today_zero: i64) -> Self {
-        Self {
+        thread_local! {
+            // bounded: 单槽标量缓存（最近一次 today_zero 对应的边界），恒定 3×i64。
+            static BOUNDS_CACHE: std::cell::Cell<Option<(i64, QuickViewBounds)>> =
+                const { std::cell::Cell::new(None) };
+        }
+        if let Some((cached_zero, bounds)) = BOUNDS_CACHE.with(std::cell::Cell::get)
+            && cached_zero == today_zero
+        {
+            return bounds;
+        }
+        let bounds = Self {
             today_zero,
             today_end: day_start(today_zero + 36 * 3_600_000),
             week_end: day_start(today_zero + 7 * DAY_MS),
-        }
+        };
+        BOUNDS_CACHE.with(|slot| slot.set(Some((today_zero, bounds))));
+        bounds
     }
 }
 
@@ -1352,7 +1364,7 @@ fn build_list_projection_with_candidates(
 ) -> ListProjection {
     let today_zero = today_zero();
     let bounds = QuickViewBounds::new(today_zero);
-    let now = chrono::Local::now().timestamp_millis();
+    let now = crate::date_utils::now_ms();
     // P9：批量过滤前只把 needle 转一次小写。
     let keyword = keyword.trim();
     let lower = (!keyword.is_empty()).then(|| keyword.to_lowercase());

@@ -5328,7 +5328,11 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
         Command, RecentTask, filter_commands, filter_recent_tasks_scored, fuzzy_match,
         sanitize_recent_commands,
     };
-    assert_eq!(Command::ALL.len(), 34, "命令面板 34 条（设置分区直达移除关于，保留打开关于）");
+    assert_eq!(
+        Command::ALL.len(),
+        34,
+        "命令面板 34 条（设置分区直达移除关于，保留打开关于）"
+    );
     let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -5685,6 +5689,130 @@ fn label_candidates_projection_matches_full_scan() {
         None,
     );
     assert_eq!(with_keyword.indices, vec![0]);
+}
+
+#[test]
+fn project_candidates_projection_matches_full_scan() {
+    use orbit_core::models::business::TodoTaskListItem;
+    use orbit_gpui::logic;
+    use orbit_gpui::state::{Prefs, QuickView, Selection};
+    use std::collections::HashSet;
+    let task = |id: i64, project_id: Option<i64>, title: &str| TodoTaskListItem {
+        id,
+        title: title.into(),
+        description: None,
+        project_id,
+        priority: 0,
+        status: "pending".into(),
+        done: 0,
+        done_at: None,
+        due_date: None,
+        start_date: None,
+        repeat_mode: 0,
+        percent_done: 0.0,
+        position: id as f64,
+        is_favorite: 0,
+        my_day_date: None,
+        duration_minutes: None,
+        is_deleted: 0,
+        created_at: 1_000,
+        updated_at: 1_000,
+    };
+    let tasks: Vec<TodoTaskListItem> = vec![
+        task(1, Some(10), "项目十 A"),
+        task(2, Some(20), "项目二十 A"),
+        task(3, Some(10), "项目十 B"),
+        task(4, None, "未分组 A"),
+        task(5, None, "未分组 B"),
+        task(6, Some(11), "子项目 A"),
+    ];
+    let prefs = Prefs::default();
+    // 项目作用域含子项目 11：候选集 = [0, 2, 5]。
+    let scope: HashSet<i64> = HashSet::from([10, 11]);
+    let candidates = [0usize, 2, 5];
+    let scope_filter =
+        |item: &TodoTaskListItem| item.project_id.is_some_and(|id| scope.contains(&id));
+    let full = logic::build_list_projection(
+        &tasks,
+        Selection::QuickView(QuickView::All),
+        &prefs,
+        "",
+        &Default::default(),
+        Some(&scope_filter),
+    );
+    let indexed = logic::build_list_projection_indexed(
+        &tasks,
+        None,
+        Some(&candidates),
+        Selection::QuickView(QuickView::All),
+        &prefs,
+        "",
+        &Default::default(),
+        Some(&scope_filter),
+    );
+    assert_eq!(indexed.indices, full.indices);
+    assert_eq!(indexed.indices, vec![0, 2, 5]);
+    assert_eq!(indexed.rows.len(), full.rows.len());
+
+    // 未分组视图：候选集 = 未分组任务下标。
+    let full_ungrouped = logic::build_list_projection(
+        &tasks,
+        Selection::Ungrouped,
+        &prefs,
+        "",
+        &Default::default(),
+        None,
+    );
+    let indexed_ungrouped = logic::build_list_projection_indexed(
+        &tasks,
+        None,
+        Some(&[3, 4]),
+        Selection::Ungrouped,
+        &prefs,
+        "",
+        &Default::default(),
+        None,
+    );
+    assert_eq!(indexed_ungrouped.indices, full_ungrouped.indices);
+    assert_eq!(indexed_ungrouped.indices, vec![3, 4]);
+
+    // 与关键词合流：投影仍按可见性二次校验，结果与全量扫描逐项一致。
+    let mut keyword_tasks = tasks.clone();
+    keyword_tasks[0].title = "alpha 报告".into();
+    keyword_tasks[2].title = "alpha 清单".into();
+    let full_kw = logic::build_list_projection(
+        &keyword_tasks,
+        Selection::QuickView(QuickView::All),
+        &prefs,
+        "alpha",
+        &Default::default(),
+        Some(&scope_filter),
+    );
+    let indexed_kw = logic::build_list_projection_indexed(
+        &keyword_tasks,
+        None,
+        Some(&candidates),
+        Selection::QuickView(QuickView::All),
+        &prefs,
+        "alpha",
+        &Default::default(),
+        Some(&scope_filter),
+    );
+    assert_eq!(indexed_kw.indices, full_kw.indices);
+    assert_eq!(indexed_kw.indices, vec![0, 2]);
+
+    let empty = logic::build_list_projection_indexed(
+        &tasks,
+        None,
+        Some(&[]),
+        Selection::QuickView(QuickView::All),
+        &prefs,
+        "",
+        &Default::default(),
+        Some(&scope_filter),
+    );
+    assert!(empty.indices.is_empty());
+    assert!(empty.rows.is_empty());
 }
 
 #[test]

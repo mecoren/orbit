@@ -227,6 +227,11 @@ pub struct Snapshot {
     /// 装载时与 `task_label_index` 同批构建；本地增删改/挂卸标签/`swap_remove`
     /// 搬移按差量维护，保证与 `task_label_index` 逐项等价。
     pub label_task_index: std::collections::HashMap<i64, Vec<usize>>,
+    /// 项目 id → 快照下标（升序；项目视图候选集，O(项目任务数)）。
+    /// 装载时与任务同批构建；本地增删改/更换项目/`swap_remove` 搬移按差量维护。
+    pub project_task_index: std::collections::HashMap<i64, Vec<usize>>,
+    /// 未分组（`project_id` 为空）任务的快照下标（升序；未分组视图候选集）。
+    pub ungrouped_task_index: Vec<usize>,
     /// 任务 → 存活提醒（按 remind_at 升序；行内展示取「最近未来/最早过期」）。
     pub task_reminders:
         std::collections::HashMap<i64, Vec<orbit_core::api::todo_api::ProjectedReminder>>,
@@ -269,6 +274,59 @@ impl Snapshot {
             .get(&label_id)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// 某项目直属任务的快照下标（升序；无命中返回空切片）。
+    /// 项目视图以此作为投影候选集，替代全表逐任务扫 `project_id`。
+    pub fn project_task_indices(&self, project_id: i64) -> &[usize] {
+        self.project_task_index
+            .get(&project_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// 未分组任务的快照下标（升序；未分组视图候选集）。
+    pub fn ungrouped_task_indices(&self) -> &[usize] {
+        &self.ungrouped_task_index
+    }
+
+    /// 维护项目反查索引：按升序插入快照下标（重复插入幂等）。
+    fn project_index_insert(&mut self, project_id: Option<i64>, index: usize) {
+        match project_id {
+            Some(project_id) => {
+                let indices = self.project_task_index.entry(project_id).or_default();
+                if let Err(pos) = indices.binary_search(&index) {
+                    indices.insert(pos, index);
+                }
+            }
+            None => {
+                if let Err(pos) = self.ungrouped_task_index.binary_search(&index) {
+                    self.ungrouped_task_index.insert(pos, index);
+                }
+            }
+        }
+    }
+
+    /// 维护项目反查索引：摘除快照下标；项目列表空时移除键。
+    fn project_index_remove(&mut self, project_id: Option<i64>, index: usize) {
+        match project_id {
+            Some(project_id) => {
+                let Some(indices) = self.project_task_index.get_mut(&project_id) else {
+                    return;
+                };
+                if let Ok(pos) = indices.binary_search(&index) {
+                    indices.remove(pos);
+                }
+                if indices.is_empty() {
+                    self.project_task_index.remove(&project_id);
+                }
+            }
+            None => {
+                if let Ok(pos) = self.ungrouped_task_index.binary_search(&index) {
+                    self.ungrouped_task_index.remove(pos);
+                }
+            }
+        }
     }
 
     /// 维护标签反查索引：按升序插入快照下标（重复插入幂等）。
@@ -421,9 +479,11 @@ impl Snapshot {
             std::sync::Arc::make_mut(index).insert_task(&task);
         }
         let id = task.id;
+        let project_id = task.project_id;
         let index = self.tasks.len();
         self.tasks.push(task);
         std::sync::Arc::make_mut(&mut self.task_by_id).insert(id, index);
+        self.project_index_insert(project_id, index);
         self.advance_overdue_boundary(now_ms);
         let mut labels: Vec<i64> = label_ids.to_vec();
         labels.sort_unstable();
@@ -470,6 +530,13 @@ impl Snapshot {
         self.adjust_counts_for_task(&removed, -1);
         self.track_due(&removed, -1);
         self.push_local_change(Some(removed.clone()), None);
+        self.project_index_remove(removed.project_id, index);
+        if index != last_index
+            && let Some(moved_project) = self.tasks.get(index).map(|task| task.project_id)
+        {
+            self.project_index_remove(moved_project, last_index);
+            self.project_index_insert(moved_project, index);
+        }
         self.task_primary_label.remove(&id);
         if let Some(labels) = self.task_label_index.remove(&id) {
             labels
@@ -591,6 +658,10 @@ impl Snapshot {
         self.push_local_change(Some(old.clone()), Some(task.clone()));
         if let Some(search) = self.search_index.get_mut().as_mut() {
             std::sync::Arc::make_mut(search).replace_task(&old, &task, index);
+        }
+        if old.project_id != task.project_id {
+            self.project_index_remove(old.project_id, index);
+            self.project_index_insert(task.project_id, index);
         }
         self.tasks[index] = task;
         self.advance_overdue_boundary(now_ms);
@@ -960,6 +1031,18 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
             }
         }
     }
+    let mut project_task_index: std::collections::HashMap<i64, Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut ungrouped_task_index: Vec<usize> = Vec::new();
+    for (index, task) in tasks.iter().enumerate() {
+        match task.project_id {
+            Some(project_id) => project_task_index
+                .entry(project_id)
+                .or_default()
+                .push(index),
+            None => ungrouped_task_index.push(index),
+        }
+    }
     let task_reminders: std::collections::HashMap<
         i64,
         Vec<orbit_core::api::todo_api::ProjectedReminder>,
@@ -1030,6 +1113,8 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         saved_filters,
         task_label_index,
         label_task_index,
+        project_task_index,
+        ungrouped_task_index,
         task_reminders,
         reminder_task_ids,
         attachment_task_ids,
@@ -1541,14 +1626,35 @@ pub async fn set_task_due(pool: &SqlitePool, id: i64, due_date: Option<i64>) -> 
 }
 
 /// 本地时区「今天零点」毫秒时间戳（与前端 `todayZero` 同口径）。
+///
+/// 250ms 线程本地缓存：投影重建/行渲染热路径会反复取今天零点，chrono 本地时区
+/// 换算在 Windows 是微秒级热点；缓存到「当日最后 500ms」提前失效，跨午夜精确重算。
 pub fn local_today_zero() -> i64 {
-    let now = Local::now();
-    let midnight = now.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
-    Local
+    use std::cell::Cell;
+    thread_local! {
+        // bounded: 单槽标量缓存（仅当前线程最近一次今天零点），进程生命周期恒定 2×i64。
+        static TODAY_ZERO_CACHE: Cell<Option<(i64, i64)>> = const { Cell::new(None) };
+    }
+    let now = crate::date_utils::now_ms();
+    if let Some((computed_at, zero)) = TODAY_ZERO_CACHE.with(Cell::get)
+        && now >= computed_at
+        && now - computed_at < 250
+        && now < zero + 86_400_000 - 500
+    {
+        return zero;
+    }
+    let now_dt = Local
+        .timestamp_millis_opt(now)
+        .single()
+        .unwrap_or_else(Local::now);
+    let midnight = now_dt.date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
+    let zero = Local
         .from_local_datetime(&midnight)
         .single()
         .map(|dt| dt.timestamp_millis())
-        .unwrap_or_else(|| now.timestamp_millis() - now.timestamp_millis() % 86_400_000)
+        .unwrap_or_else(|| now - now % 86_400_000);
+    TODAY_ZERO_CACHE.with(|slot| slot.set(Some((now, zero))));
+    zero
 }
 
 /// 启动任务（独立函数：需要 `'static` 才能投递到 tokio runtime）。

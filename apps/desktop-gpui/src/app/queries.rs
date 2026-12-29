@@ -216,6 +216,42 @@ impl OrbitApp {
             .cloned()
             .unwrap_or_else(|| std::rc::Rc::new(HashSet::from([root])))
     }
+    /// 项目作用域（自身 + 后代）任务快照下标候选（升序；按 snapshot_rev 按根懒算缓存）。
+    ///
+    /// 项目视图从项目反查索引直接取候选集，投影不再全表扫 `project_id`；
+    /// 作用域口径与 [`Self::project_scope_ids`] 一致（含后代项目）。
+    pub(super) fn project_scope_candidates(&self, root: i64) -> std::rc::Rc<Vec<usize>> {
+        {
+            let cache = self.project_candidates_cache.borrow();
+            if let Some((rev, map)) = cache.as_ref()
+                && *rev == self.snapshot_rev
+                && let Some(indices) = map.get(&root)
+            {
+                return indices.clone();
+            }
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        let scope = self.project_scope_ids(root);
+        let mut indices: Vec<usize> = Vec::new();
+        for project_id in scope.iter() {
+            indices.extend_from_slice(snapshot.project_task_indices(*project_id));
+        }
+        indices.sort_unstable();
+        let indices = std::rc::Rc::new(indices);
+        let mut slot = self.project_candidates_cache.borrow_mut();
+        if slot
+            .as_ref()
+            .is_none_or(|(rev, _)| *rev != self.snapshot_rev)
+        {
+            *slot = Some((self.snapshot_rev, std::rc::Rc::new(HashMap::new())));
+        }
+        if let Some((_, map)) = slot.as_mut() {
+            std::rc::Rc::make_mut(map).insert(root, indices.clone());
+        }
+        indices
+    }
     /// 项目行计数：快照期一次算好「根 → 含全部后代 undone」，行内 O(1)。
     pub(super) fn project_undone_total(&self, root: i64) -> i64 {
         let Some(snapshot) = &self.snapshot else {
@@ -369,6 +405,17 @@ impl OrbitApp {
             Selection::Project(root) => Some(self.project_scope_ids(root)),
             _ => None,
         };
+        // 项目/未分组视图从项目反查索引取候选集（含后代项目合并升序），
+        // 投影只扫本项目任务，不再全表逐任务判 project_id。
+        let project_candidates = match self.selection {
+            Selection::Project(root) => Some(self.project_scope_candidates(root)),
+            _ => None,
+        };
+        let project_candidate_slice: Option<&[usize]> = match self.selection {
+            Selection::Project(_) => project_candidates.as_deref().map(Vec::as_slice),
+            Selection::Ungrouped => Some(snapshot.ungrouped_task_indices()),
+            Selection::QuickView(_) => None,
+        };
         let empty_labels: Vec<i64> = Vec::new();
         let conditions = self
             .active_filter
@@ -438,17 +485,28 @@ impl OrbitApp {
         }
         // 关键词 ≥2 字符才懒构建/使用倒排索引；单字符或空关键词走全量扫描，不付索引构建/内存成本。
         let search = (self.keyword.trim().chars().count() >= 2).then(|| snapshot.search_index());
-        // 标签筛选走快照标签反查索引（升序候选集），不再逐任务扫全表。
+        // 标签筛选与项目/未分组视图候选集（互斥场景各自生效；同时存在时取较短一路，
+        // 另一维由 prefilter/可见性判定收口，语义与原全量扫描逐项等价）。
         let label_candidates = if has_toolbar_filters {
             self.label_filter
                 .map(|label_id| snapshot.label_task_indices(label_id))
         } else {
             None
         };
+        let extra_candidates = match (label_candidates, project_candidate_slice) {
+            (Some(label), Some(project)) => Some(if project.len() < label.len() {
+                project
+            } else {
+                label
+            }),
+            (Some(label), None) => Some(label),
+            (None, Some(project)) => Some(project),
+            (None, None) => None,
+        };
         let projection = logic::build_list_projection_indexed(
             &snapshot.tasks,
             search.as_deref(),
-            label_candidates,
+            extra_candidates,
             rows_selection,
             &effective_prefs,
             &self.keyword,

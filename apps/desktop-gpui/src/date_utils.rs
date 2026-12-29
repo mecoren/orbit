@@ -611,6 +611,12 @@ mod tests {
 }
 
 /// 当前本地墙钟毫秒（UI 侧统一取时入口，便于测试注入）。
+///
+/// 直读 `SystemTime`（unix epoch 毫秒与时区无关）：`chrono::Local::now()` 在
+/// Windows 每次要走本地时区换算，投影/行渲染热路径每帧多次调用会拖慢候选投影。
 pub fn now_ms() -> i64 {
-    chrono::Local::now().timestamp_millis()
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
 }
