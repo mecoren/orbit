@@ -49,7 +49,7 @@
 - **Rune 列表/页面**：普通列表改 GPUI R71 双行留白行（高 44/56/64，标题 15 MEDIUM + 元信息 12 muted 顺序：逾期→标签≤2→描述/重复/关联→项目→提醒→截止→完成度→时长；左 32 勾选槽（优先级色描边）、右 56 槽位我的一天/收藏悬停显现）；普通列表撤嵌套卡片与列头，Logbook 保留列式账本 + 列头（行高 24/32/40）；表格/回收站/日历改用 `row_height`（日历任务行 44）；表格默认列宽对齐 GPUI R71 120/140/120/120/52（窄窗 clip_x 收口）；看板列宽 288；字体回退链对齐 GPUI；主按钮/ghost/空态 CTA 改 Arke 8 圆角实心强调色；页工具行视图分段改 Arke 32 轨道 / 28 选项 / 6 圆角选中片 + 阴影。
 - **Rune 设置页**：去卡内 15px 标题，改 GPUI `section_card`（卡外 13 muted 说明）+ `group_header` / `group_box`；外观页项与文案对齐 GPUI（主题模式 / 字体族 / 字号 / 字重 / 界面密度 / 减弱动态效果 + 设置文件脚注），数据目录 / 开机自启迁入数据分区；搜索目录同步；设置行分组 key 带行数修复筛选后旧行占位。
 - **NSH**：设置分区页标题改 GPUI 24/600/行高 38/下距 8；TaskList 行改 GPUI 双行 56 高（标题 15 + 元信息 12，左 32 勾选槽 / 右 56 我的一天·收藏槽位，悬停显现；撤列表列头；虚拟估高与滚动计算 30→56）；补 `Sun` 图标。
-- **门禁与验证**：`rune-style-audit` 129/129（密度双行/表格双断言）、`nsh-style-audit` 76/76（双行 56 与设置标题 24 断言）、`cross-shell-geometry` / `ui-entry-parity` / `rune-parity` / `nsh-parity` 全绿；Rune fmt/check/clippy 0、`cargo test --lib` **281 passed**；详细记录见 [`docs/72`](docs/72_rune-nsh-gpui-parity-2026-12-29.md) §八。
+- **门禁与验证**：`rune-style-audit` 129/129（密度双行/表格双断言）、`nsh-style-audit` 76/76（双行 56 与设置标题 24 断言）、`cross-shell-geometry` / `ui-entry-parity` / `rune-parity` / `nsh-parity` 全绿；Rune fmt/check/clippy 0、`cargo test --lib` **281 passed**；NSH `nsh check` ok（0/0）、无头用例 **164/164**（视图高度 832→1400 适配 56 高双行列表挂载窗口，拖拽排序落点改行高 70% 下半区）；详细记录见 [`docs/72`](docs/72_rune-nsh-gpui-parity-2026-12-29.md) §八。
 
 ### CMP 第四十七轮：参考项目交互升级 / 常态化自动对标 / 纯 Miuix 纯度（2026-12-29）
 
