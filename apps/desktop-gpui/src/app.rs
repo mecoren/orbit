@@ -989,6 +989,9 @@ pub struct OrbitApp {
     /// 列表主体（虚拟列表 + 滚动条 + 滚轮滑行）独立缓存视图：滚动帧只重渲列表
     /// 子树，不再连带侧栏/工具条/卡片头/筛选条整页重建（与 `TableView` 同模式）。
     list_body_view: std::cell::OnceCell<Entity<chrome::ChromeView>>,
+    /// 看板板面独立缓存视图：滚轮滑行帧只重渲板面，不再连带 OrbitApp 根视图、
+    /// 工具条、今日条与待办页外壳逐帧重建。
+    kanban_board_view: std::cell::OnceCell<Entity<chrome::ChromeView>>,
     /// 上帧同步给表格的右键行（`context_row` 描边）；表格是 `.cached` 子视图，
     /// 变化时由宿主显式失效，不再靠整树重绘顺带刷新。
     table_context_seen: std::cell::Cell<Option<i64>>,
@@ -1650,6 +1653,7 @@ impl OrbitApp {
             sidebar_view: None,
             todo_page_view: None,
             list_body_view: std::cell::OnceCell::new(),
+            kanban_board_view: std::cell::OnceCell::new(),
             table_context_seen: std::cell::Cell::new(None),
             table_indices: None,
             table_synced: std::cell::Cell::new((0, 0)),

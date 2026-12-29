@@ -267,33 +267,60 @@ impl OrbitApp {
         })
         .detach();
     }
+    /// 看板外壳：今日条 + 独立缓存的板面（`ChromeView::KanbanBoard`）。
+    ///
+    /// 板面滚轮/滑行帧只通知板面子视图重建，不再连带 `OrbitApp` 根视图、
+    /// 工具条、今日条与待办页外壳逐帧重建。
     pub(super) fn kanban_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let app_entity = cx.entity();
+        let view = self
+            .kanban_board_view
+            .get_or_init(|| {
+                cx.new(|cx| {
+                    chrome::ChromeView::new(chrome::ChromeKind::KanbanBoard, app_entity.clone(), cx)
+                })
+            })
+            .clone();
+        widgets::sheet()
+            .min_w_0()
+            .child(self.today_strip(p, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(view.cached(gpui::StyleRefinement::default().size_full())),
+            )
+            .into_any_element()
+    }
+    /// 看板板面：空态或「横向板面 + 各列纵向滚动」，由 `ChromeView::KanbanBoard` 渲染。
+    pub(super) fn kanban_board(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *p;
+        let view_id = window.current_view();
         let indices = self.visible_indices_shared();
         // 视图级空态：无任务时不再铺空列（Tauri 看板同口径）。
         if indices.is_empty() {
-            return widgets::sheet()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(self.today_strip(&p, cx))
-                .child(
-                    widgets::empty_state(
-                        &p,
-                        icons::KANBAN,
-                        "还没有任务",
-                        "新建第一条任务后，可按项目、优先级或状态分列查看",
-                    )
-                    // Tauri `kanban-view.tsx:385-400`：空态给「新建任务」入口。
-                    .child(
-                        widgets::button(&p, "kanban-empty-create", "新建任务", ButtonKind::Primary)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_create(window, cx);
-                            })),
-                    ),
-                )
-                .into_any_element();
+            return widgets::empty_state(
+                &p,
+                icons::KANBAN,
+                "还没有任务",
+                "新建第一条任务后，可按项目、优先级或状态分列查看",
+            )
+            // Tauri `kanban-view.tsx:385-400`：空态给「新建任务」入口。
+            .child(
+                widgets::button(&p, "kanban-empty-create", "新建任务", ButtonKind::Primary)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_create(window, cx);
+                    })),
+            )
+            .into_any_element();
         }
         let group_by = self.prefs.kanban_group;
         let today_zero = date_utils::start_of_day(self.now_ms());
@@ -394,6 +421,10 @@ impl OrbitApp {
 
         let now = self.now_ms();
         let card_shadow = crate::ui::motion::card_shadow(p.dark, false);
+        // 卡片共用项提到循环外：滚轮滑行帧会重渲整块板面，避免每张卡重复算阴影/多选/快照查找。
+        let card_hover_shadow = crate::ui::motion::card_shadow(p.dark, true);
+        let multi = !self.selected_ids.is_empty();
+        let snapshot = self.snapshot.as_ref();
         let mut columns: Vec<AnyElement> = Vec::new();
         for (column_index, def) in defs.iter().enumerate() {
             let card_column = def.key.clone();
@@ -416,7 +447,6 @@ impl OrbitApp {
                     let id = task.id;
                     let done = task.done != 0;
                     // A8：多选态（与列表/表格同口径）：卡片换多选框、选中底色、左缘优先级条。
-                    let multi = !self.selected_ids.is_empty();
                     let selected = self.selected_ids.contains(&id);
                     let priority = task.priority;
                     let target_pos = task.position;
@@ -432,14 +462,10 @@ impl OrbitApp {
                     let due = task.due_date;
                     let overdue = !done && due.is_some_and(|due| due < now);
                     let percent = task.percent_done;
-                    let reminder = self
-                        .snapshot
-                        .as_ref()
+                    let reminder = snapshot
                         .and_then(|snapshot| snapshot.task_reminders.get(&id))
                         .and_then(|rows| crate::logic::display_reminder(rows, now, done));
-                    let chips: Vec<(SharedString, Hsla)> = self
-                        .snapshot
-                        .as_ref()
+                    let chips: Vec<(SharedString, Hsla)> = snapshot
                         .and_then(|snapshot| snapshot.task_label_index.get(&id))
                         .map(|ids| {
                             ids.iter()
@@ -449,7 +475,7 @@ impl OrbitApp {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    let card_hover_shadow = crate::ui::motion::card_shadow(p.dark, true);
+                    let hover_shadow = card_hover_shadow.clone();
                     let mut card = div()
                         .id(("kanban-card", id as usize))
                         .relative()
@@ -506,7 +532,7 @@ impl OrbitApp {
                         .hover(move |style| {
                             style
                                 .border_color(if selected { p.accent } else { p.stroke_strong })
-                                .shadow(card_hover_shadow.clone())
+                                .shadow(hover_shadow.clone())
                         })
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             let (shift, control) = match event {
@@ -856,10 +882,9 @@ impl OrbitApp {
                                     );
                                 }
                             }))
-                            .child(crate::ui::scrollbar::wheel_glide(
+                            .child(crate::ui::scrollbar::wheel_glide_vertical(
                                 &column_scroll,
-                                &column_scroll,
-                                cx.entity().entity_id(),
+                                view_id,
                                 column_glide,
                             ))
                             .child(
@@ -872,10 +897,16 @@ impl OrbitApp {
                                     .gap(px(8.))
                                     .track_scroll(&column_scroll)
                                     .overflow_y_scroll()
+                                    // 关闭 GPUI 原生「横向增量兜底映射到纵向」：Shift+滚轮/横向
+                                    // 触控板滑动要滚板面，不得把列带成纵向滚动。
+                                    .restrict_scroll_to_axis()
                                     .child(
                                         div()
                                             .flex()
                                             .flex_col()
+                                            // 卡片容器必须不收缩：默认 flex_shrink=1 会被压回列高，
+                                            // 内容高度塌陷导致 max_offset.y=0，列内根本滚不动。
+                                            .flex_shrink_0()
                                             .gap(px(8.))
                                             .min_h(px(80.))
                                             .children(cards)
@@ -946,36 +977,31 @@ impl OrbitApp {
         }
 
         let board_key = crate::ui::smooth_scroll::glide_key("kanban");
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(self.today_strip(&p, cx))
-            .child(
-                crate::ui::scrollbar::scrolled_horizontal(
-                    &self.kanban_scroll,
-                    board_key,
-                    p.dark,
-                    cx.entity().entity_id(),
-                    "kanban-scrollbar",
-                    div()
-                        .id("kanban-scroll")
-                        .flex()
-                        .gap(px(10.))
-                        .p(px(12.))
-                        .flex_1()
-                        .min_h_0()
-                        .track_scroll(&self.kanban_scroll)
-                        .overflow_x_scroll()
-                        .children(columns),
-                )
+        crate::ui::scrollbar::scrolled_horizontal(
+            &self.kanban_scroll,
+            board_key,
+            p.dark,
+            view_id,
+            "kanban-scrollbar",
+            div()
+                .id("kanban-scroll")
                 .flex()
+                .gap(px(10.))
+                .p(px(12.))
                 .flex_1()
                 .min_h_0()
-                .min_w_0(),
-            )
-            .into_any_element()
+                .track_scroll(&self.kanban_scroll)
+                .overflow_x_scroll()
+                // 关闭 GPUI 原生「纵向增量兜底映射到横向」：普通滚轮/触控板纵向滑动
+                // 只滚列内，Shift+滚轮（横向 delta）才滚板面。
+                .restrict_scroll_to_axis()
+                .children(columns),
+        )
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .into_any_element()
     }
     /// 看板分组下拉：原先挂在卡片头 `extra`，卡头并入页工具行后由 `page_bar` 在
     /// 看板视图下渲染（紧邻视图切换之前）。

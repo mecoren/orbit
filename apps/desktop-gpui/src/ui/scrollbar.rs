@@ -129,7 +129,11 @@ pub fn scrolled(
 }
 
 /// 横向普通滚动容器（看板板面等）的自绘滚动条外壳，其余同 [`scrolled`]。
-pub(crate) fn scrolled_horizontal(
+///
+/// 滚轮层只吃横向增量（横向 delta 或 Shift+纵向 delta），普通纵向滚轮放行给
+/// 内部纵向滚动区域（看板列）；配合 `restrict_scroll_to_axis` 关闭 GPUI 原生
+/// `overflow_x_scroll` 把纵向增量兜底映射到横向的行为。
+pub fn scrolled_horizontal(
     handle: &ScrollHandle,
     key: u64,
     dark: bool,
@@ -139,7 +143,7 @@ pub(crate) fn scrolled_horizontal(
 ) -> Div {
     div()
         .relative()
-        .child(wheel_glide(handle, handle, view, key))
+        .child(wheel_glide_horizontal(handle, view, key))
         .child(scroller)
         .child(
             scrollbar(bar_id, handle, dark)
@@ -741,13 +745,25 @@ fn thumb_color(dark: bool, active: bool) -> Hsla {
 ///
 /// `key` must match the `glide_key` given to the scroller's scrollbar (if any).
 /// `view` paints the scroller and is notified on wheel input.
-pub(crate) fn wheel_glide(
+pub fn wheel_glide(
     vertical: &ScrollHandle,
     horizontal: &ScrollHandle,
     view: EntityId,
     key: u64,
 ) -> impl IntoElement {
-    wheel_scroll(vertical, horizontal, view, Some(key))
+    wheel_scroll(vertical, horizontal, view, Some(key), WheelAxes::Both)
+}
+
+/// 仅纵向的滚轮层：看板列内使用。横向增量（Shift+滚轮 / 横向滚轮）不在这里
+/// 消费，留给外层横向板面或原生 `restrict_scroll_to_axis` 滚动器。
+pub fn wheel_glide_vertical(handle: &ScrollHandle, view: EntityId, key: u64) -> impl IntoElement {
+    wheel_scroll(handle, handle, view, Some(key), WheelAxes::VerticalOnly)
+}
+
+/// 仅横向的滚轮层：看板板面使用。普通纵向滚轮原样放行给列内纵向滚动，
+/// 只有横向 delta 或 Shift+纵向 delta 才滚动板面。
+pub fn wheel_glide_horizontal(handle: &ScrollHandle, view: EntityId, key: u64) -> impl IntoElement {
+    wheel_scroll(handle, handle, view, Some(key), WheelAxes::HorizontalOnly)
 }
 
 /// 无滑行的滚轮滚动：行/整页增量换算与 capture 阶段拦截同 [`wheel_glide`]，
@@ -761,7 +777,15 @@ pub(crate) fn wheel_instant(
     horizontal: &ScrollHandle,
     view: EntityId,
 ) -> impl IntoElement {
-    wheel_scroll(vertical, horizontal, view, None)
+    wheel_scroll(vertical, horizontal, view, None, WheelAxes::Both)
+}
+
+/// 滚轮轴约束：看板板面只吃横向、列内只吃纵向（普通滚轮滚列、Shift+滚轮滚板面）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WheelAxes {
+    Both,
+    VerticalOnly,
+    HorizontalOnly,
 }
 
 fn wheel_scroll(
@@ -769,6 +793,7 @@ fn wheel_scroll(
     horizontal: &ScrollHandle,
     view: EntityId,
     glide: Option<u64>,
+    axes: WheelAxes,
 ) -> impl IntoElement {
     let vertical = vertical.clone();
     let horizontal = horizontal.clone();
@@ -778,8 +803,14 @@ fn wheel_scroll(
     canvas(
         move |bounds, window, _| {
             if let (Some(key), Some(horizontal_slot)) = (glide, horizontal_slot) {
-                let mut active = smooth_scroll::advance(&advance_vertical, key, window);
-                active |= smooth_scroll::advance(&advance_horizontal, horizontal_slot, window);
+                let mut active = false;
+                // 只推进本层负责的滑行槽：看板列不推进横向槽、板面不推进纵向槽。
+                if axes != WheelAxes::HorizontalOnly {
+                    active |= smooth_scroll::advance(&advance_vertical, key, window);
+                }
+                if axes != WheelAxes::VerticalOnly {
+                    active |= smooth_scroll::advance(&advance_horizontal, horizontal_slot, window);
+                }
                 if active {
                     window.request_animation_frame();
                 }
@@ -806,14 +837,36 @@ fn wheel_scroll(
                         return;
                     }
                 }
-                // A wheel set to scroll one screen at a time is delivered as
-                // lines by the platform; precise pixel deltas stay with the
-                // scroller's own handling.
-                let amount = match event.delta {
-                    ScrollDelta::Lines(lines) => lines,
-                    ScrollDelta::Pixels(_) => return,
+                // 行增量按滚轮轴换算；精确像素增量交给原生滚动器（容器配
+                // `restrict_scroll_to_axis` 分轴，避免 GPUI 把纵向 y 兜底映射成横向 x）。
+                // 唯一例外：横向层在 Shift 按住却只收到纵向像素增量（触控板/合成事件），
+                // 这里归一化成横向吃掉，避免落回列内变成纵向滚动。
+                let (axis, lines, pixels) = match event.delta {
+                    ScrollDelta::Lines(lines) => {
+                        let (axis, amount) = wheel_axis(lines, event.modifiers.shift);
+                        (axis, Some(amount), None)
+                    }
+                    ScrollDelta::Pixels(pixels) => {
+                        if axes == WheelAxes::HorizontalOnly
+                            && event.modifiers.shift
+                            && pixels.x == px(0.)
+                            && pixels.y != px(0.)
+                        {
+                            (Axis::Horizontal, None, Some(point(pixels.y, px(0.))))
+                        } else {
+                            return;
+                        }
+                    }
                 };
-                let (axis, amount) = wheel_axis(amount, event.modifiers.shift);
+                // 轴约束：不属于本层的轴原样放行（板面纵向轮交给列、列横向轮交给板面）。
+                let axis_allowed = match axes {
+                    WheelAxes::Both => true,
+                    WheelAxes::VerticalOnly => axis == Axis::Vertical,
+                    WheelAxes::HorizontalOnly => axis == Axis::Horizontal,
+                };
+                if !axis_allowed {
+                    return;
+                }
                 let body = vertical.bounds();
                 let header = horizontal.bounds();
                 let rail = Bounds::new(
@@ -831,21 +884,41 @@ fn wheel_scroll(
                 } else {
                     &vertical
                 };
-                if amount.x == 0. && amount.y == 0. {
-                    return;
-                }
-                let target_key = if axis == Axis::Horizontal {
-                    horizontal_slot
+                let moved = if let Some(pixels) = pixels {
+                    // Shift 归一化后的横向像素增量：直接落位（不进入滑行曲线）。
+                    let before = handle.offset();
+                    let max = handle.max_offset();
+                    let next = point(
+                        (before.x + pixels.x).clamp(-max.x, px(0.)),
+                        (before.y + pixels.y).clamp(-max.y, px(0.)),
+                    );
+                    if next != before {
+                        handle.set_offset(next);
+                        true
+                    } else {
+                        false
+                    }
                 } else {
-                    glide
-                };
-                let moved = if crate::theme::reduced_motion() || target_key.is_none() {
-                    smooth_scroll::scroll_lines_now(handle, amount)
-                } else {
-                    smooth_scroll::wheel_lines(handle, target_key.unwrap_or_default(), amount)
+                    let amount = lines.unwrap_or_default();
+                    if amount.x == 0. && amount.y == 0. {
+                        return;
+                    }
+                    let target_key = if axis == Axis::Horizontal {
+                        horizontal_slot
+                    } else {
+                        glide
+                    };
+                    if crate::theme::reduced_motion() || target_key.is_none() {
+                        smooth_scroll::scroll_lines_now(handle, amount)
+                    } else {
+                        smooth_scroll::wheel_lines(handle, target_key.unwrap_or_default(), amount)
+                    }
                 };
                 if moved {
                     cx.notify(view);
+                    cx.stop_propagation();
+                } else if pixels.is_some() {
+                    // 已到横向边界仍要吃掉：否则 Shift+像素纵向增量会落回列内纵向滚动。
                     cx.stop_propagation();
                 }
             });
