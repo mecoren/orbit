@@ -40,7 +40,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            theme::list_row_height(),
+            theme::row_height(),
             move |s: &State, i| {
                 std::borrow::Cow::Owned(format!("t-{}", s.task_refs[key_indices[i]].id))
             },
@@ -66,8 +66,7 @@ pub fn render(s: &State, p: &Palette) -> El {
 
     let head = table_head(s, p);
 
-    let (offset, max, viewport, thumb) =
-        s.virtual_scroll_metrics(1, count, theme::list_row_height());
+    let (offset, max, viewport, thumb) = s.virtual_scroll_metrics(1, count, theme::row_height());
     let top = if max > 0.0 {
         offset / max * (viewport - thumb)
     } else {
@@ -133,7 +132,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                                 s.virtual_scroll_metrics(
                                                     1,
                                                     count,
-                                                    theme::list_row_height(),
+                                                    theme::row_height(),
                                                 )
                                                 .0,
                                             ),
@@ -144,7 +143,7 @@ pub fn render(s: &State, p: &Palette) -> El {
                                                 tx,
                                                 "table-scroll",
                                                 count,
-                                                theme::list_row_height(),
+                                                theme::row_height(),
                                             ),
                                         }
                                     },
@@ -398,10 +397,12 @@ fn table_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let mut r = row()
         .key(format!("table-row-{id}"))
         .w_full()
-        .h(theme::list_row_height())
+        .h(theme::row_height())
         // 与表头共用 ROW_INSET=4；行内列 px 10 与表头同档逐列共线。
         .px(SPACE_XS)
         .center_y()
+        // 与表头同口径裁切：900 最小窗 + 展开详情时尾部固定列贴右裁切不越出纸面。
+        .clip_x()
         .fill(if selected {
             widgets::selection_fill(p)
         } else {

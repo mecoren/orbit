@@ -13,7 +13,7 @@ use crate::state::{self, State, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::ui::fold::{fold_block, stagger_s};
 use crate::ui::icons;
-use crate::ui::settings::{card_header, label_cell_ex, row_frame};
+use crate::ui::settings::{card_footer, group_box, label_cell_ex, row_frame, section_card};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, NONE, ScrollWithBar};
 
@@ -592,12 +592,15 @@ fn appearance_card(s: &State, p: &Palette) -> El {
             |s: &mut State| s.clear_font_family(),
         ));
     }
-    let mut card = settings_card(
+    let settings_path = crate::settings::path(&s.data_dir).display().to_string();
+    // GPUI `appearance_card` 同序同文案：主题模式 → 字体族 → 字号 → 字重 → 界面密度
+    // → 减弱动态效果 → 卡脚注设置文件路径；数据目录 / 开机自启移入「数据」分区。
+    let card = settings_card(
         p,
-        "外观",
-        "主题与界面密度",
+        "浅色使用飞书配色，深色使用 Linear 配色；字号与字重会立即写入本机设置。",
         vec![
-            setting_row(s, p, "主题", Some(segment)),
+            setting_row(s, p, "主题模式", Some(segment)),
+            text_field_row(s, p, "字体族", font_family_control),
             setting_row(
                 s,
                 p,
@@ -622,104 +625,35 @@ fn appearance_card(s: &State, p: &Palette) -> El {
                     |s: &mut State, index| s.set_font_weight_level(index),
                 )),
             ),
-            text_field_row(s, p, "字体族", font_family_control),
             setting_row(
                 s,
                 p,
-                "侧栏折叠",
-                Some(toggle(
+                "界面密度",
+                Some(widgets::segmented(
                     p,
-                    "pref-sidebar",
-                    s.sidebar_collapsed,
-                    "折叠侧栏",
-                    |s| {
-                        s.toggle_sidebar_collapsed();
-                        state::save_prefs(s);
+                    "density-segment",
+                    &theme::DENSITY_LABELS,
+                    s.density.index(),
+                    |s: &mut State, index| s.set_density(theme::Density::ALL[index]),
+                )),
+            ),
+            setting_row(
+                s,
+                p,
+                "减弱动态效果",
+                Some(widgets::segmented(
+                    p,
+                    "motion-segment",
+                    &state::REDUCE_MOTION_LABELS,
+                    s.reduce_motion_pref.index(),
+                    |s: &mut State, index| {
+                        s.set_reduce_motion_pref(state::ReduceMotionPref::ALL[index]);
                     },
                 )),
             ),
-            action_row(
-                s,
-                p,
-                "数据目录",
-                s.data_dir.display().to_string(),
-                "打开目录",
-                |s: &mut State| s.open_data_dir(),
-            ),
-            setting_row(
-                s,
-                p,
-                "开机自启",
-                Some(toggle(
-                    p,
-                    "pref-autostart",
-                    s.autostart,
-                    "开机自启",
-                    |s| s.set_autostart(!s.autostart),
-                )),
-            ),
-            setting_row(
-                s,
-                p,
-                "本地优先",
-                Some(
-                    text("无账号 · 无遥测 · 端到端加密")
-                        .font(theme::style(theme::TEXT_SMALL))
-                        .color(p.faint),
-                ),
-            ),
         ],
     );
-    card = card.child(density_motion_rows(s, p));
-    card
-}
-
-/// 外观页「界面与动效」区：界面密度三档 + 应用内减少动效三态（放在预设之后，
-/// 保持主题预设卡片既有位置不变）。
-fn density_motion_rows(s: &State, p: &Palette) -> El {
-    col()
-        .key("density-motion-section")
-        .w_full()
-        .gap(0.0)
-        .child(
-            row()
-                .key("density-motion-head")
-                .w_full()
-                .h(36.0)
-                .px(SPACE_XL)
-                .center_y()
-                .child(
-                    text("界面与动效")
-                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
-                        .color(p.ink),
-                ),
-        )
-        .child(setting_row(
-            s,
-            p,
-            "界面密度",
-            Some(widgets::segmented(
-                p,
-                "density-segment",
-                &theme::DENSITY_LABELS,
-                s.density.index(),
-                |s: &mut State, index| s.set_density(theme::Density::ALL[index]),
-            )),
-        ))
-        .child(setting_row(
-            s,
-            p,
-            "减少动效",
-            Some(widgets::segmented(
-                p,
-                "motion-segment",
-                &state::REDUCE_MOTION_LABELS,
-                s.reduce_motion_pref.index(),
-                |s: &mut State, index| {
-                    s.set_reduce_motion_pref(state::ReduceMotionPref::ALL[index]);
-                },
-            )),
-        ))
+    card.child(card_footer(p, format!("设置文件：{settings_path}")))
 }
 
 fn todo_card(s: &State, p: &Palette) -> El {
@@ -757,7 +691,6 @@ fn todo_card(s: &State, p: &Palette) -> El {
         .unwrap_or(1);
     settings_card(
         p,
-        "待办",
         "列表与删除行为",
         vec![
             setting_row(
@@ -970,7 +903,7 @@ fn calendar_card(s: &State, p: &Palette) -> El {
             move |s: &mut State| s.refresh_holiday_year(year),
         ));
     }
-    settings_card(p, "日历", "周起始、周数与节假日", rows)
+    settings_card(p, "周起始、周数与节假日", rows)
 }
 
 // ── 通知 ────────────────────────────────────────────────────────────────────
@@ -1132,7 +1065,6 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
         .gap(SPACE_XL)
         .child(settings_card(
             p,
-            "通知",
             "每日摘要与提醒",
             vec![
                 setting_row(
@@ -1184,7 +1116,7 @@ fn notification_card(s: &State, p: &Palette, dark: bool) -> El {
             ],
         ))
         .child(
-            settings_card(
+            settings_group(
                 p,
                 "通知历史",
                 "提醒到期 / 贪睡 / 完成与启动跳过的轨迹",
@@ -1636,7 +1568,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
             |s: &mut State| s.forget_sync_password(),
         ));
     }
-    let mut card = settings_card(p, "同步", "WebDAV / S3 / OSS", fields);
+    let mut card = settings_card(p, "WebDAV / S3 / OSS", fields);
     let mut status_col = col()
         .key("sync-status")
         .w_full()
@@ -1968,7 +1900,7 @@ fn sync_card(s: &State, p: &Palette, dark: bool) -> El {
     )
     .child(
         // 同步账本（Tauri `SyncLedgerCard` 同口径）：水位线 / epoch / 设备 / 桶指纹。
-        settings_card(p, "同步账本", "桶指纹与水位线（排障用）", {
+        settings_group(p, "同步账本", "桶指纹与水位线（排障用）", {
             let mut rows = Vec::new();
             match (&s.sync_ledger, &s.sync_ledger_error) {
                 (Some(state), _) => {
@@ -2141,7 +2073,6 @@ fn backup_card(s: &State, p: &Palette, dark: bool) -> El {
     }
     let mut card = settings_card(
         p,
-        "备份",
         "全量备份、明文导出与恢复",
         vec![
             setting_row(
@@ -2607,10 +2538,32 @@ fn data_card(s: &State, p: &Palette, dark: bool) -> El {
 
     let mut card = settings_card(
         p,
-        "数据",
         "全量备份包含业务数据与附件清单；自动备份由宿主 60s 调度器执行，恢复会覆盖当前数据。",
         {
-            let mut rows = schedule_rows;
+            // 数据目录 / 开机自启（原外观页，GPUI 归「数据」分区）。
+            let mut rows = vec![
+                action_row(
+                    s,
+                    p,
+                    "数据目录",
+                    s.data_dir.display().to_string(),
+                    "打开目录",
+                    |s: &mut State| s.open_data_dir(),
+                ),
+                setting_row(
+                    s,
+                    p,
+                    "开机自启",
+                    Some(toggle(
+                        p,
+                        "pref-autostart",
+                        s.autostart,
+                        "开机自启",
+                        |s| s.set_autostart(!s.autostart),
+                    )),
+                ),
+            ];
+            rows.extend(schedule_rows);
             rows.extend(vec![
                 setting_row(
                     s,
@@ -3225,7 +3178,6 @@ fn conflicts_card(s: &State, p: &Palette) -> El {
 
     let mut card = settings_card(
         p,
-        "冲突记录",
         "多端同时修改同一条数据时，本机保留被覆盖的那一版；可恢复为败方版本。仅存本机，不随云同步。",
         vec![
             setting_row(
@@ -3435,7 +3387,6 @@ fn template_card(s: &State, p: &Palette, dark: bool) -> El {
     }
     let mut card = settings_card(
         p,
-        "模板",
         "模板是自包含 JSON（标题 / 备注 / 优先级 / 截止偏移 / 子任务），不引用项目与标签 id。",
         vec![list],
     );
@@ -3661,7 +3612,7 @@ fn shortcut_card(s: &State, p: &Palette) -> El {
             children.push(setting_row(s, p, label, Some(widgets::kbd(p, keys))));
         }
     }
-    settings_card(p, "快捷键", "键盘操作一览", children)
+    settings_card(p, "键盘操作一览", children)
 }
 
 // ── 诊断 ────────────────────────────────────────────────────────────────────
@@ -3678,7 +3629,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         Some(info_text(
             p,
             format!(
-                "{} {} · 循迹 v{} · Rune dev 3a1c368d",
+                "{} {} · 循迹 v{} · Rune dev 4cade417",
                 std::env::consts::OS,
                 std::env::consts::ARCH,
                 env!("CARGO_PKG_VERSION")
@@ -4142,7 +4093,7 @@ fn diagnostics_card(s: &State, p: &Palette) -> El {
         "打开日志目录",
         |s: &mut State| s.open_log_dir(),
     ));
-    settings_card(p, "诊断", "本地库读数与维护（只读聚合）", rows)
+    settings_card(p, "本地库读数与维护（只读聚合）", rows)
 }
 
 // ── 测试数据 ────────────────────────────────────────────────────────────────
@@ -4285,7 +4236,6 @@ fn test_data_card(s: &State, p: &Palette) -> El {
     }
     settings_card(
         p,
-        "测试数据",
         "开发构建专用的示例数据播种与清除入口；生产构建不编译该能力。",
         rows,
     )
@@ -4410,12 +4360,12 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
             stagger_s(0),
             settings_row_group(p, plain_rows),
         ));
-    widgets::card(p).w_full().child(
-        col()
-            .key("settings-card")
+    section_card(
+        p,
+        "主密码与数据库加密",
+        widgets::card(p)
             .w_full()
-            .child(card_header(p, "安全", "主密码与数据库加密"))
-            .child(body),
+            .child(col().key("settings-card").w_full().child(body)),
     )
 }
 
@@ -4426,13 +4376,13 @@ fn security_card(s: &State, p: &Palette, dark: bool) -> El {
 const OSS_COMPONENTS: &[(&str, &str, &str, &str)] = &[
     (
         "rune",
-        "dev 3a1c368d",
+        "dev 4cade417",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
     (
         "rune-kit",
-        "dev 3a1c368d",
+        "dev 4cade417",
         "Apache-2.0",
         "github.com/anomalyco/rune",
     ),
@@ -4997,26 +4947,40 @@ fn about_card(s: &State, p: &Palette) -> El {
             }
         }
     }
-    settings_card(p, "关于", "循迹 Orbit", rows)
+    settings_card(p, "循迹 Orbit", rows)
 }
 
 // ── 原语 ────────────────────────────────────────────────────────────────────
 
-fn settings_card(p: &Palette, title: &'static str, desc: &'static str, rows: Vec<El>) -> El {
+/// 主分区卡：GPUI `section_card`（说明行在卡外 13px muted，卡内不再重复标题）。
+fn settings_card(p: &Palette, desc: &'static str, rows: Vec<El>) -> El {
     let body = settings_row_group(p, rows);
-    widgets::card(p).w_full().child(
-        col()
-            .key("settings-card")
+    section_card(
+        p,
+        desc,
+        widgets::card(p)
             .w_full()
-            .child(card_header(p, title, desc))
-            .child(body),
+            .child(col().key("settings-card").w_full().child(body)),
+    )
+}
+
+/// 二级分组卡：GPUI `group_box`（卡外 13px 半粗分组头 + 可选 12px faint 说明 + 卡片）。
+fn settings_group(p: &Palette, title: &'static str, desc: &'static str, rows: Vec<El>) -> El {
+    let body = settings_row_group(p, rows);
+    group_box(
+        p,
+        title,
+        desc,
+        widgets::card(p)
+            .w_full()
+            .child(col().key("settings-card").w_full().child(body)),
     )
 }
 
 /// 把设置行竖排成一组（非末行补 1px 底部分隔线），供条件折叠块复用。
 fn settings_row_group(p: &Palette, rows: Vec<El>) -> El {
     let count = rows.len();
-    let mut body = col().key("settings-card-body").w_full();
+    let mut body = col().key(format!("settings-card-body-{count}")).w_full();
     for (i, row) in rows.into_iter().enumerate() {
         body = body.child(if i + 1 == count {
             row.border_sides([0.0; 4], p.stroke)

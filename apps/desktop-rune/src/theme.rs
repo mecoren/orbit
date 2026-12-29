@@ -85,12 +85,24 @@ pub fn density() -> Density {
     }
 }
 
-/// 列表/表格/回收站/日历议程任务行高（紧凑 24 / 标准 32 / 宽松 40，Arke）。
-pub fn list_row_height() -> f32 {
+/// 表格 / Logbook / 回收站等行高（紧凑 24 / 标准 32 / 宽松 40，GPUI `row_height` 同口径）。
+pub fn row_height() -> f32 {
     match density() {
         Density::Compact => 24.0,
         Density::Standard => crate::ui::tokens::ROW_HEIGHT,
         Density::Spacious => 40.0,
+    }
+}
+
+/// 普通列表双行留白任务行高（紧凑 44 / 标准 56 / 宽松 64，GPUI `list_row_height` 同口径）。
+///
+/// 与 `row_height()` 分离：普通列表行「标题 + 元信息」两行需要呼吸感，表格视图 /
+/// Logbook 账本 / 几何探针仍走 24/32/40。
+pub fn list_row_height() -> f32 {
+    match density() {
+        Density::Compact => 44.0,
+        Density::Standard => crate::ui::tokens::LIST_ROW_HEIGHT,
+        Density::Spacious => 64.0,
     }
 }
 
@@ -405,10 +417,11 @@ pub fn remainder(under: Color, over: Color) -> Color {
 
 // ── 字体 ─────────────────────────────────────────────────────────────────────
 
-/// Windows 正文字体族（含中文回退），与 GPUI 壳同口径。
-pub const FAMILY_UI: &str = "Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI";
-/// 等宽字体族（编号/时间/指标）。
-pub const FAMILY_MONO: &str = "Cascadia Mono, Consolas, Microsoft YaHei UI";
+/// 正文字体族（含中文回退），族序与 GPUI `theme::fonts`（Arke）同口径。
+pub const FAMILY_UI: &str = "Segoe UI Variable Text, SF Pro Text, SF Pro Display, Inter, PingFang SC, HarmonyOS Sans SC, Noto Sans SC, Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Meiryo, Segoe UI Symbol";
+/// 等宽字体族（编号/时间/指标），与 GPUI `MONO_FALLBACK` 同口径。
+pub const FAMILY_MONO: &str =
+    "Cascadia Mono, JetBrains Mono, SF Mono, Cascadia Code, Consolas, Microsoft YaHei UI";
 
 // ── 字号 / 字重档（设置页「外观」；与 Tauri `lib/theme.ts` 同口径）──────────────
 
@@ -608,6 +621,10 @@ pub const TEXT_MD_SEMIBOLD: TextStyle = TextStyle::new(FONT_MD, WEIGHT_SEMIBOLD)
 pub const TEXT_DETAIL_TITLE: TextStyle = TextStyle::new(FONT_LG, WEIGHT_SEMIBOLD).lh(24.0);
 pub const TEXT_METRIC: TextStyle = TextStyle::new(FONT_METRIC, WEIGHT_SEMIBOLD).lh(38.4);
 pub const TEXT_MONO: TextStyle = TextStyle::new(FONT_XS, WEIGHT_NORMAL).lh(19.2);
+/// 设置分组说明/正文 13px（GPUI `theme::font(13.)` 档）。
+pub const TEXT_BODY_13: TextStyle = TextStyle::new(13.0, WEIGHT_NORMAL).lh(20.8);
+/// 设置分组标题 13px 半粗（GPUI `ui::settings::group_header` 同口径）。
+pub const TEXT_GROUP_HEADER: TextStyle = TextStyle::new(13.0, WEIGHT_SEMIBOLD).lh(20.8);
 
 // ── 调色板 ───────────────────────────────────────────────────────────────────
 

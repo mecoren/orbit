@@ -43,6 +43,14 @@
 - **上游追新**：Rune / Rune Kit dev `ea6b329c` → **`3a1c368d`**（2026-12-29 01:57 +1100，Cargo.toml 五处 rev + Cargo.lock + 关于页 OSS 版本）；NSH 维持最新 nightly `0.11.1 (5bed94a 2026-12-28)`。
 - **验证**：Rune `fmt -p orbit-rune` 0 / clippy `-D warnings` 0 / `cargo test --lib` **281 passed ×2**；NSH `nsh check` ok（0/0）/ 无头用例 **164/164**；静态门禁全套两遍全绿；分支 `rune/gpui-visual-parity` rebase 到 main（含 CMP R47 / GPUI R71）无冲突后合入 main 推送。
 
+### Rune / NSH 续：列表双行 56 / 设置分组 / 上游 4cade4172（2026-12-29）
+
+- **上游追新**：Rune / Rune Kit dev `3a1c368d` → **`4cade4172`**（2026-12-29 01:35 UTC 最新 dev；Cargo.toml 五处 rev 同步，关于/诊断 OSS 版本串 `dev 4cade417`）；NSH 为最新 nightly `0.11.1 (5bed94a 2026-12-28)`，`nsh check` ok（0/0）。
+- **Rune 列表/页面**：普通列表改 GPUI R71 双行留白行（高 44/56/64，标题 15 MEDIUM + 元信息 12 muted 顺序：逾期→标签≤2→描述/重复/关联→项目→提醒→截止→完成度→时长；左 32 勾选槽（优先级色描边）、右 56 槽位我的一天/收藏悬停显现）；普通列表撤嵌套卡片与列头，Logbook 保留列式账本 + 列头（行高 24/32/40）；表格/回收站/日历改用 `row_height`（日历任务行 44）；表格默认列宽对齐 GPUI R71 120/140/120/120/52（窄窗 clip_x 收口）；看板列宽 288；字体回退链对齐 GPUI；主按钮/ghost/空态 CTA 改 Arke 8 圆角实心强调色；页工具行视图分段改 Arke 32 轨道 / 28 选项 / 6 圆角选中片 + 阴影。
+- **Rune 设置页**：去卡内 15px 标题，改 GPUI `section_card`（卡外 13 muted 说明）+ `group_header` / `group_box`；外观页项与文案对齐 GPUI（主题模式 / 字体族 / 字号 / 字重 / 界面密度 / 减弱动态效果 + 设置文件脚注），数据目录 / 开机自启迁入数据分区；搜索目录同步；设置行分组 key 带行数修复筛选后旧行占位。
+- **NSH**：设置分区页标题改 GPUI 24/600/行高 38/下距 8；TaskList 行改 GPUI 双行 56 高（标题 15 + 元信息 12，左 32 勾选槽 / 右 56 我的一天·收藏槽位，悬停显现；撤列表列头；虚拟估高与滚动计算 30→56）；补 `Sun` 图标。
+- **门禁与验证**：`rune-style-audit` 129/129（密度双行/表格双断言）、`nsh-style-audit` 76/76（双行 56 与设置标题 24 断言）、`cross-shell-geometry` / `ui-entry-parity` / `rune-parity` / `nsh-parity` 全绿；Rune fmt/check/clippy 0、`cargo test --lib` **281 passed**；详细记录见 [`docs/72`](docs/72_rune-nsh-gpui-parity-2026-12-29.md) §八。
+
 ### CMP 第四十七轮：参考项目交互升级 / 常态化自动对标 / 纯 Miuix 纯度（2026-12-29）
 
 - **参考项目交互升级**：外观页新增「底栏样式」三档偏好（`BottomBarStyle`：OS4 玻璃 `GlassNavigationBar` / 悬浮 `FloatingNavigationBar` / 经典 `NavigationBar`，均 Miuix 原语，未知值回落 OS4、本机偏好导入保留）；新增 Miuix 纵向滚动条原语 `Modifier.orbitVerticalScrollBar`（封装 `verticalScrollBar`）并接入任务列表/侧栏/设置主页/搜索四页；任务列表常驻激活筛选摘要条（`ListFilterSummary` 纯函数 + 单维清除 chip + 清除全部）。

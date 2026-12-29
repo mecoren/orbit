@@ -1050,8 +1050,8 @@ export function BottomNav() {
 /** 主区顶栏：标题 + 搜索 / 新建 / 更多。 */
 export function ViewHeader() {
   const confirmProjectDelete = signal(false);
-  const currentProject = () => projects().find((project) => project.id === activeProjectId()) ?? null;
   const compactHeight = () => shortLayout(windowSize().height);
+  const currentProject = () => projects().find((project) => project.id === activeProjectId()) ?? null;
   return (
     <View class="w-full flex-col shrink-0">
       <View class="h-[44px] w-full flex-row items-center gap-[8px] px-[16px]">
@@ -1310,20 +1310,33 @@ const projectTitleById = computed(() => {
 });
 
 function TaskRow(props: { task: Task }) {
+  const hovered = signal(false);
   const overdue = () => isOverdue(props.task.due_date, todayZero());
-  const project = () =>
-    props.task.project_id == null
-      ? "收件箱"
-      : (projectTitleById().get(props.task.project_id) ?? "收件箱");
+  const project = () => {
+    if (props.task.project_id == null) return null;
+    return projectTitleById().get(props.task.project_id) ?? "收件箱";
+  };
   const selected = () => selectedIds().has(props.task.id);
   const keyboardActive = () => listActiveTaskId() === props.task.id;
+  const labels = () => labelsByTask()[props.task.id] ?? [];
+  const reminder = () => {
+    const rows = taskReminders(props.task.id);
+    if (rows.length === 0) return null;
+    const now = Date.now();
+    const future = rows
+      .filter((row) => row.remind_at >= now)
+      .sort((a, b) => a.remind_at - b.remind_at)[0];
+    return future ?? rows.slice().sort((a, b) => a.remind_at - b.remind_at)[0];
+  };
+  const myDay = () => props.task.my_day_date != null;
+  const favorite = () => props.task.is_favorite !== 0;
   const dropPlacement = () => {
     const hint = taskDropHint();
     return hint != null && hint.taskId === props.task.id ? hint.placement : null;
   };
   const rowStyle = () => {
     const placement = dropPlacement();
-    const ring = keyboardActive() ? `inset 0 0 0 1px ${token("primary")}` : null;
+    const ring = keyboardActive() ? `inset 0 0 0 2px ${token("primary")}` : null;
     if (placement == null) return ring != null ? { boxShadow: ring } : undefined;
     const line =
       placement === "before"
@@ -1335,12 +1348,14 @@ function TaskRow(props: { task: Task }) {
     const payload = parseTaskDrag(value);
     return !batchMode() && payload?.from === "list" && payload.id !== props.task.id;
   };
+  const trailingAlways = () =>
+    myDay() || favorite() || selected() || selectedTaskId() === props.task.id;
   return (
     <View
       testID={`task-row-${props.task.id}`}
       dragValue={batchMode() ? undefined : { kind: "task", id: props.task.id, from: "list" }}
       dragPreview={
-        <View class="h-[28px] flex-row items-center gap-[6px] px-[10px] rounded-full bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.18)]">
+        <View class="h-[28px] flex-row items-center gap-[6px] px-[10px] rounded-[8px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.18)]">
           <Text class="text-[13px] text-foreground">{props.task.title}</Text>
         </View>
       }
@@ -1365,12 +1380,14 @@ function TaskRow(props: { task: Task }) {
       accessibilityLabel={props.task.title}
       class={
         selectedTaskId() === props.task.id
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          ? "h-[56px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
           : selected()
-            ? "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-            : "h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            ? "h-[56px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            : "h-[56px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       style={rowStyle()}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
       onPress={(event) => {
         if (batchMode()) toggleSelectTask(props.task.id, event.modifiers.shift);
         else void selectTask(props.task.id);
@@ -1383,108 +1400,173 @@ function TaskRow(props: { task: Task }) {
         });
       }}
     >
-      <If when={batchMode()} else={<CheckboxHost task={props.task} />}>
-        <Checkbox
-          checked={selected()}
-          onChange={() => toggleSelectTask(props.task.id)}
-          accessibilityLabel={`选择 ${props.task.title}`}
-        />
-      </If>
-      <View class="flex-1 min-w-0 flex-row items-center gap-[6px]">
+      <View class="w-[32px] shrink-0 items-center justify-center">
+        <If when={batchMode()} else={<CheckboxHost task={props.task} />}>
+          <Checkbox
+            checked={selected()}
+            onChange={() => toggleSelectTask(props.task.id)}
+            accessibilityLabel={`选择 ${props.task.title}`}
+          />
+        </If>
+      </View>
+      <View class="flex-1 min-w-0 flex-col justify-center gap-[2px]">
         <Text
           class={
             props.task.done !== 0
-              ? "shrink min-w-0 text-[15px] text-muted-foreground line-through line-clamp-1"
-              : "shrink min-w-0 text-[15px] text-foreground line-clamp-1"
+              ? "text-[15px] font-medium text-muted-foreground line-through line-clamp-1"
+              : "text-[15px] font-medium text-foreground line-clamp-1"
           }
         >
           {props.task.title}
         </Text>
-        <If when={overdue() && props.task.done === 0}>
-          <Text class="shrink-0 rounded bg-destructive/10 px-[4px] py-[1px] text-[11px] leading-none font-medium text-destructive">
-            已逾期
-          </Text>
-        </If>
-        <If when={props.task.my_day_date != null}>
-          <Text class="text-[12px] text-primary shrink-0">我的一天</Text>
-        </If>
-        <If when={taskReminders(props.task.id).length > 0}>
-          <Icon name="Schedule" size="xs" />
-        </If>
-        <If when={props.task.repeat_mode > 0}>
-          <Icon name="Refresh" size="xs" />
-        </If>
-        <If when={taskHasFlag("described", props.task.id)}>
-          <View
-            tooltip={
-              descPreviewEnabled() && (props.task.description ?? "").trim() !== ""
-                ? (
-                    <Tooltip
-                      delay={descPreviewDelayMs()}
-                      class="max-w-[300px] flex-col p-[10px] rounded-[14px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.12)]"
-                    >
-                      <MarkdownView text={props.task.description ?? ""} tone="muted" />
-                    </Tooltip>
-                  )
-                : undefined
-            }
-          >
-            <Icon name="Notes" size="xs" />
-          </View>
-        </If>
-        <If when={taskHasFlag("attachments", props.task.id)}>
-          <Icon name="File" size="xs" />
-        </If>
-        <If when={taskHasFlag("openSubtasks", props.task.id)}>
-          <Icon name="Tasks" size="xs" />
-        </If>
-        <If when={(props.task.percent_done ?? 0) > 0 && (props.task.percent_done ?? 0) < 100}>
-          <Text class="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-            {Math.round(props.task.percent_done ?? 0)}%
-          </Text>
-        </If>
-        <If when={(props.task.duration_minutes ?? 0) > 0}>
-          <Text class="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-            {formatMinutesShort(props.task.duration_minutes!)}
-          </Text>
-        </If>
-        <If when={taskHasFlag("dependencies", props.task.id)}>
-          <Icon name="Link" size="xs" />
-        </If>
-        <TagChips taskId={props.task.id} />
+        <View class="w-full min-w-0 flex-row items-center gap-[6px] overflow-hidden">
+          <If when={overdue() && props.task.done === 0}>
+            <View class="h-[18px] shrink-0 flex-row items-center rounded-[4px] bg-destructive/10 px-[5px]">
+              <Text class="text-[11px] leading-none font-medium text-destructive">已逾期</Text>
+            </View>
+          </If>
+          <Each of={labels().slice(0, 2)} key={(label) => label.id}>
+            {(label) => (
+              <View
+                class="h-[18px] shrink min-w-[36px] max-w-[96px] flex-row items-center rounded-[4px] px-[6px]"
+                style={{ backgroundColor: token("muted") }}
+              >
+                <Text class="text-[11px] line-clamp-1" style={{ color: label().hex_color }}>
+                  {label().title}
+                </Text>
+              </View>
+            )}
+          </Each>
+          <If when={labels().length > 2}>
+            <Text class="shrink-0 text-[11px] text-muted-foreground">
+              +{labels().length - 2}
+            </Text>
+          </If>
+          <If when={taskHasFlag("described", props.task.id)}>
+            <View
+              tooltip={
+                descPreviewEnabled() && (props.task.description ?? "").trim() !== ""
+                  ? (
+                      <Tooltip
+                        delay={descPreviewDelayMs()}
+                        class="max-w-[300px] flex-col p-[10px] rounded-[12px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.12)]"
+                      >
+                        <MarkdownView text={props.task.description ?? ""} tone="muted" />
+                      </Tooltip>
+                    )
+                  : undefined
+              }
+            >
+              <Icon name="Notes" size="xs" />
+            </View>
+          </If>
+          <If when={props.task.repeat_mode > 0}>
+            <Icon name="Refresh" size="xs" />
+          </If>
+          <If when={taskHasFlag("dependencies", props.task.id)}>
+            <Icon name="Link" size="xs" />
+          </If>
+          <If when={project() != null}>
+            <View class="shrink min-w-[48px] max-w-[140px] flex-row items-center gap-[3px]">
+              <Icon name="Folder" size="xs" />
+              <Text class="text-[12px] text-muted-foreground line-clamp-1">{project()}</Text>
+            </View>
+          </If>
+          <If when={reminder() != null}>
+            <View class="shrink-0 flex-row items-center gap-[2px]">
+              <Icon
+                name="Schedule"
+                size="xs"
+                color={
+                  reminder()!.remind_at <= Date.now() && props.task.done === 0
+                    ? token("destructive")
+                    : token("muted-foreground")
+                }
+              />
+              <Text
+                class={
+                  reminder()!.remind_at <= Date.now() && props.task.done === 0
+                    ? "text-[12px] text-destructive"
+                    : "text-[12px] text-muted-foreground"
+                }
+              >
+                {formatDueTime(reminder()!.remind_at)}
+              </Text>
+            </View>
+          </If>
+          <If when={props.task.due_date != null}>
+            <View class="shrink-0 flex-row items-center gap-[3px]">
+              <Icon
+                name="Date"
+                size="xs"
+                color={
+                  overdue() && props.task.done === 0
+                    ? token("destructive")
+                    : token("muted-foreground")
+                }
+              />
+              <Text
+                class={
+                  overdue() && props.task.done === 0
+                    ? "text-[12px] text-destructive line-clamp-1"
+                    : props.task.done !== 0
+                      ? "text-[12px] text-muted-foreground/60 line-clamp-1"
+                      : "text-[12px] text-muted-foreground line-clamp-1"
+                }
+              >
+                {formatDue(props.task.due_date, todayZero())}
+                {formatDueTime(props.task.due_date) === "00:00"
+                  ? ""
+                  : ` ${formatDueTime(props.task.due_date)}`}
+              </Text>
+            </View>
+          </If>
+          <If when={(props.task.percent_done ?? 0) > 0 && (props.task.percent_done ?? 0) < 100}>
+            <View class="shrink-0 flex-row items-center gap-[2px]">
+              <Icon name="Tasks" size="xs" />
+              <Text class="text-[12px] text-muted-foreground tabular-nums">
+                {Math.round(props.task.percent_done ?? 0)}%
+              </Text>
+            </View>
+          </If>
+          <If when={(props.task.duration_minutes ?? 0) > 0}>
+            <View class="shrink-0 flex-row items-center gap-[2px]">
+              <Icon name="Schedule" size="xs" />
+              <Text class="text-[12px] text-muted-foreground tabular-nums">
+                {formatMinutesShort(props.task.duration_minutes!)}
+              </Text>
+            </View>
+          </If>
+        </View>
       </View>
-      <If when={listWide()}>
-        <Text class="w-[110px] shrink-0 text-[12px] text-muted-foreground line-clamp-1">
-          {project()}
-        </Text>
-        <If when={props.task.due_date != null}>
-          <Text
-            class={
-              overdue()
-                ? "w-[104px] shrink-0 text-[12px] text-destructive line-clamp-1"
-                : "w-[104px] shrink-0 text-[12px] text-muted-foreground line-clamp-1"
-            }
-          >
-            {formatDue(props.task.due_date, todayZero())}
-            {formatDueTime(props.task.due_date) === "00:00"
-              ? ""
-              : ` ${formatDueTime(props.task.due_date)}`}
-          </Text>
-        </If>
-        <If when={props.task.due_date == null}>
-          <Text class="w-[104px] shrink-0 text-[12px] text-muted-foreground">—</Text>
-        </If>
-      </If>
-      <View class="w-[52px] shrink-0 flex-row items-center gap-[4px]">
-        <If when={props.task.priority > 0}>
-          <View
-            class="w-[3px] h-[14px] rounded-full"
-            style={{ backgroundColor: priorityColor(props.task.priority) }}
+      <View
+        class="w-[56px] shrink-0 flex-row items-center justify-end gap-[8px]"
+        style={{ opacity: trailingAlways() || hovered() ? 1 : 0 }}
+      >
+        <View
+          class="w-[24px] h-[24px] items-center justify-center rounded-[8px] hover:bg-muted"
+          role="button"
+          accessibilityLabel="我的一天"
+          onPress={() => void setMyDay(props.task)}
+        >
+          <Icon
+            name="Sun"
+            size="xs"
+            color={myDay() ? token("primary") : token("muted-foreground")}
           />
-        </If>
-        <If when={props.task.is_favorite !== 0}>
-          <Icon name="Star" size="xs" />
-        </If>
+        </View>
+        <View
+          class="w-[24px] h-[24px] items-center justify-center rounded-[8px] hover:bg-muted"
+          role="button"
+          accessibilityLabel="收藏"
+          onPress={() => void toggleFavorite(props.task)}
+        >
+          <Icon
+            name="Star"
+            size="xs"
+            color={favorite() ? token("primary") : token("muted-foreground")}
+          />
+        </View>
       </View>
     </View>
   );
@@ -1908,7 +1990,6 @@ export function TaskList() {
   // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
   const taskRows = computed(() => listRows().filter((row) => row.kind === "task"));
   const taskCount = () => taskRows().length;
-  const compactHeight = () => shortLayout(windowSize().height);
   let listNode: ListRef | null = null;
 
   // 性能探针滚动采样：仅在 ORBIT_PERF_PROBE=1 激活后执行（rAF 帧间隔 p50/p95/max）。
@@ -1960,7 +2041,7 @@ export function TaskList() {
           return;
         }
         step += 1;
-        const maxOffset = Math.max(0, taskRows().length * 30 - 480);
+        const maxOffset = Math.max(0, taskRows().length * 56 - 480);
         const workStarted = performance.now();
         node.scrollToOffset({
           offset: Math.round((maxOffset * step) / totalSteps),
@@ -1981,7 +2062,7 @@ export function TaskList() {
   const scrollToActive = (rowIndex: number) => {
     const node = listNode;
     if (node == null) return;
-    const visibleRows = Math.max(1, Math.floor((windowSize().height - 280) / 30));
+    const visibleRows = Math.max(1, Math.floor((windowSize().height - 280) / 56));
     void node
       .measureScrollPosition()
       .then((pos) => {
@@ -2219,17 +2300,6 @@ export function TaskList() {
           </View>
         </If>
         <BatchActionBar />
-        <If when={!compactHeight()}>
-          <View class="h-[34px] w-full shrink-0 flex-row items-center gap-[8px] px-[10px] border-b border-border">
-            <View class="w-[18px] shrink-0" />
-            <Text class="flex-1 text-[12px] font-semibold text-muted-foreground">任务</Text>
-            <If when={listWide()}>
-              <Text class="w-[110px] shrink-0 text-[12px] font-semibold text-muted-foreground">项目</Text>
-              <Text class="w-[104px] shrink-0 text-[12px] font-semibold text-muted-foreground">截止</Text>
-            </If>
-            <Text class="w-[52px] shrink-0 text-[12px] font-semibold text-muted-foreground">优先级</Text>
-          </View>
-        </If>
         <If when={listRows().length === 0}>
           <EmptyState
             title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}
@@ -2245,7 +2315,7 @@ export function TaskList() {
             class="flex-1 min-h-0"
             each={listRows()}
             keyExtractor={(row) => row.key}
-            estimatedItemSize={30}
+            estimatedItemSize={56}
           >
             {(row) => {
               // 回收单元格：按行类型 computed 分支，复用换行时才重建分支。

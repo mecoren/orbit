@@ -629,7 +629,7 @@ fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) 
                 .help("选中该日")
                 .focusable(true)
                 .w_full()
-                .h(theme::list_row_height())
+                .h(CALENDAR_TASK_ROW_HEIGHT)
                 .px(SPACE_SM)
                 .gap(SPACE_SM)
                 .center_y()
@@ -667,7 +667,7 @@ fn range_row(s: &State, p: &Palette, i: usize, today_ms: i64, selected_ms: i64) 
             row()
                 .key(format!("cal-range-task-{id}"))
                 .w_full()
-                .h(theme::list_row_height())
+                .h(CALENDAR_TASK_ROW_HEIGHT)
                 .px(SPACE_SM)
                 .gap(SPACE_MD)
                 .center_y()
@@ -754,7 +754,7 @@ fn range_panel(
             .growth(GrowthSpec::default())
             .virtual_rows(
                 count,
-                theme::list_row_height(),
+                CALENDAR_TASK_ROW_HEIGHT,
                 range_key,
                 move |s: &State, i| range_row(s, &p, i, today_ms, selected),
             )
@@ -1190,7 +1190,7 @@ fn agenda_view(s: &State, p: &Palette) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            theme::list_row_height(),
+            CALENDAR_TASK_ROW_HEIGHT,
             agenda_key,
             move |s: &State, i| agenda_row(s, &p, i, today),
         )
@@ -1291,7 +1291,7 @@ fn agenda_day_header(p: &Palette, day: i64, today: NaiveDate) -> El {
     row()
         .key(format!("agenda-day-{}", date.num_days_from_ce()))
         .w_full()
-        .h(theme::list_row_height())
+        .h(CALENDAR_TASK_ROW_HEIGHT)
         .px(SPACE_MD)
         .gap(SPACE_MD)
         .center_y()
@@ -1317,7 +1317,7 @@ fn agenda_task_row(s: &State, p: &Palette, idx: usize) -> El {
     row()
         .key(format!("agenda-task-{id}"))
         .w_full()
-        .h(theme::list_row_height())
+        .h(CALENDAR_TASK_ROW_HEIGHT)
         .px(SPACE_SM)
         .gap(SPACE_MD)
         .center_y()
@@ -1543,12 +1543,12 @@ fn year_panel(
                     .gap(0.0)
                     .virtual_rows(
                         count,
-                        theme::list_row_height(),
+                        CALENDAR_TASK_ROW_HEIGHT,
                         move |_s: &State, index| std::borrow::Cow::Owned(format!("yp-{index}")),
                         move |s: &State, index| match &key_entries[index] {
                             YearEntry::Month(month, total) => row()
                                 .w_full()
-                                .h(theme::list_row_height())
+                                .h(CALENDAR_TASK_ROW_HEIGHT)
                                 .px(SPACE_MD)
                                 .gap(SPACE_SM)
                                 .center_y()
@@ -1585,7 +1585,7 @@ fn year_panel(
                                     .help(format!("打开任务：{}", task.title))
                                     .focusable(true)
                                     .w_full()
-                                    .h(theme::list_row_height())
+                                    .h(CALENDAR_TASK_ROW_HEIGHT)
                                     .px(SPACE_MD)
                                     .gap(SPACE_SM)
                                     .center_y()

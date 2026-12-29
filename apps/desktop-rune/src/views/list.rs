@@ -1,8 +1,8 @@
 //! 列表视图：分组虚拟行 + 底部悬浮快速添加（标题组已并入页工具行）。
 //!
-//! 几何照 GPUI `app.rs`：行高 30、列宽 `[勾选 26 | 标题 flex | 截止 120 |
-//! 优先级 92 | 项目 118 | 行尾 48]`；分组头 30，逾期底 `danger@8%`、
-//! 其余 `accent@8%`。
+//! 几何照 GPUI `app/task_row.rs`：普通列表为双行留白行（行高走
+//! `theme::list_row_height()` 44/56/64，标题 + 元信息两行，无列头）；Logbook
+//! （已完成视图）保留列式账本行（行高 `theme::row_height()` 24/32/40 + 列头）。
 
 use std::borrow::Cow;
 
@@ -24,7 +24,8 @@ const QUICK_ADD_WIDTH: f32 = 400.0;
 const QUICK_ADD_COLLAPSED: f32 = 32.0;
 
 pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
-    let mut card = widgets::card(p).key("todo-card").h_full();
+    // GPUI 纸面即唯一表面（`widgets::sheet`）：列表本身透明，不再在纸面里再套一层圆角卡。
+    let mut card = col().key("todo-card").w_full().h_full();
     // 命中单次装载上限（`SNAPSHOT_TASK_LIMIT`）：明确告知列表不完整，收窄范围后自动消失。
     if s.snapshot.as_ref().is_some_and(|snap| snap.tasks_truncated) {
         card = card.child(
@@ -52,7 +53,11 @@ pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
     if let Some(bar) = logbook_filter_bar(s, p) {
         card = card.child(bar);
     }
-    card = card.child(column_header(p)).child(if s.rows.is_empty() {
+    // 列头只在 Logbook（已完成账本）显示；普通列表双行行不设列头（GPUI R71）。
+    if s.quick == QuickView::Done {
+        card = card.child(column_header(p));
+    }
+    card = card.child(if s.rows.is_empty() {
         col()
             .key("todo-empty")
             .grow(1.0)
@@ -74,27 +79,14 @@ pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
                     .h(CONTROL_HEIGHT)
                     .px(SPACE_XL)
                     .center()
-                    .radius(RADIUS_PILL)
-                    .fill(if p.dark {
-                        Color {
-                            a: 0.92,
-                            ..p.accent
-                        }
-                    } else {
-                        Color {
-                            a: 0.86,
-                            ..p.accent
-                        }
-                    })
-                    .hover(p.accent)
-                    .press(Color {
-                        a: 0.90,
-                        ..p.accent
-                    })
+                    .radius(RADIUS)
+                    .fill(p.accent)
+                    .hover(theme::mix(p.accent, p.on_accent, 0.08))
+                    .press(theme::mix(p.accent, p.on_accent, 0.14))
                     .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create(tx))
                     .child(
                         text("新建任务")
-                            .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                            .font(theme::style(theme::TEXT_UI_MEDIUM))
                             .color(p.on_accent),
                     ),
             )
@@ -676,7 +668,7 @@ fn column_header(p: &Palette) -> El {
         .w_full()
         .min_w(0.0)
         .h(TABLE_HEADER_HEIGHT)
-        .px(CELL_PADDING)
+        .px(theme::list_inset())
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .fill(p.card_soft())
@@ -844,7 +836,7 @@ fn row_version(
 ) -> impl std::hash::Hash {
     let id = task.id;
     (
-        s.rows_gen,
+        (s.quick == QuickView::Done, s.rows_gen),
         s.snapshot_gen,
         theme::palette_key(p),
         theme::font_scale().to_bits(),
@@ -902,7 +894,11 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
             // 视图切换分段滑块动画期间每帧重建整棵树：行内容未变时直接复用缓存子树
             // （只重排/重绘，不重跑 build_row），交互 update p95 压回 8ms 内。
             rune::memo(format!("list-row-{}", task.id), version, || {
-                task_row(s, *idx, p, now)
+                if s.quick == QuickView::Done {
+                    logbook_task_row(s, *idx, p, now)
+                } else {
+                    task_row(s, *idx, p, now)
+                }
             })
         }
     }
@@ -927,7 +923,7 @@ fn done_day_header(p: &Palette, key: &str, title: &str, count: usize) -> El {
         .label(format!("{title} · {count} 条"))
         .w_full()
         .h(theme::group_header_height())
-        .px(CELL_PADDING)
+        .px(theme::list_inset())
         .gap(SPACE_MD)
         .center_y()
         .child(icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.ok))
@@ -965,7 +961,7 @@ fn header_row(
         .focusable(true)
         .w_full()
         .h(theme::group_header_height())
-        .px(CELL_PADDING)
+        .px(theme::list_inset())
         .gap(SPACE_MD)
         .center_y()
         .fill(bg)
@@ -1030,7 +1026,353 @@ fn header_row(
     head
 }
 
+/// 普通列表双行留白任务行（GPUI `list_task_row` 同版式）：
+/// 左 32 槽位勾选框、中间「标题 + 元信息」两行、右 56 槽位我的一天/收藏
+/// （激活或当前行常显，其余行悬停显现）；行底 1px hairline。
 fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
+    let task = &s.task_refs[idx];
+    let id = task.id;
+    let done = task.done;
+    let overdue = !done && task.due.is_some_and(|due| due < now);
+    let selected = s.selected == Some(id);
+    let marked = s.multi.contains(&id);
+    let keyword = s.search.text.trim();
+    let title_color = if done { p.faint } else { p.ink };
+
+    let mut title = if keyword.is_empty() {
+        text(&*task.title)
+            .font(theme::style(theme::TEXT_14_MEDIUM))
+            .color(title_color)
+    } else {
+        widgets::highlighted_text(
+            &*task.title,
+            keyword,
+            theme::style(theme::TEXT_14_MEDIUM),
+            title_color,
+            p.accent,
+        )
+    }
+    .grow(1.0)
+    .min_w(0.0)
+    .truncate()
+    .help((*task.title).to_string());
+    if done {
+        title = title.strike(0, task.title.len(), None);
+    }
+    let mut content = col()
+        .key("row-main")
+        .justify_center()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(row().key("row-title").w_full().min_w(0.0).child(title));
+
+    // 元信息顺序对齐 GPUI：逾期 → 标签(+N) → 描述/重复/关联 → 项目 → 提醒 →
+    // 截止 → 完成度 → 预计时长。无元信息时不占第二行（行高固定不变）。
+    let mut meta = row()
+        .key("row-meta")
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .center_y()
+        .clip_x();
+    let mut has_meta = false;
+    if overdue {
+        has_meta = true;
+        meta = meta.child(
+            row()
+                .h(18.0)
+                .px(5.0)
+                .center_y()
+                .radius(RADIUS_TAG)
+                .fill(Color {
+                    a: 0.10,
+                    ..p.danger
+                })
+                .child(
+                    text("已逾期")
+                        .font(theme::style(theme::TEXT_TINY))
+                        .color(p.danger),
+                ),
+        );
+    }
+    if let Some(snap) = s.snapshot.as_ref() {
+        let label_ids = snap.task_label_ids(id);
+        for (i, label) in snap.task_labels_for(id).take(2).enumerate() {
+            let color = parse_hex(&label.hex_color, p.accent);
+            let bg = if p.dark {
+                theme::mix(p.card(), color, 0.10)
+            } else {
+                theme::mix(p.card(), color, 0.12)
+            };
+            let fg = if p.dark {
+                theme::mix(color, p.ink, 0.45)
+            } else {
+                theme::mix(color, p.ink, 0.34)
+            };
+            has_meta = true;
+            meta = meta.child(
+                row()
+                    .key(format!("label-{i}"))
+                    .h(18.0)
+                    .px(6.0)
+                    .center_y()
+                    .min_w(36.0)
+                    .max_w(96.0)
+                    .shrink()
+                    .radius(RADIUS_TAG)
+                    .fill(bg)
+                    .child(
+                        text(label.title.clone())
+                            .font(theme::style(theme::TEXT_TINY))
+                            .color(fg)
+                            .min_w(0.0)
+                            .shrink()
+                            .truncate(),
+                    ),
+            );
+        }
+        if label_ids.len() > 2 {
+            has_meta = true;
+            meta = meta.child(
+                text(format!("+{}", label_ids.len() - 2))
+                    .font(theme::style(theme::TEXT_TINY))
+                    .color(p.faint),
+            );
+        }
+    }
+    let meta_icon = |ic: &'static rune::Icon, size: f32, color: Color| icon(ic, size).color(color);
+    if task.has_description {
+        has_meta = true;
+        meta = meta.child(meta_icon(&icons::ALIGN_LEFT, 12.0, p.faint));
+    }
+    if task.repeat_mode != 0 {
+        has_meta = true;
+        meta = meta.child(meta_icon(&icons::REFRESH_CW, 12.0, p.faint));
+    }
+    if let Some(snap) = &s.snapshot
+        && (snap.relation_counts.contains_key(&id) || snap.relation_task_ids.contains(&id))
+    {
+        has_meta = true;
+        meta = meta.child(
+            row()
+                .key(format!("relation-{id}"))
+                .center_y()
+                .child(meta_icon(&icons::LINK, 12.0, p.faint)),
+        );
+    }
+    if let Some(proj) = task.project.and_then(|pid| s.project_of(pid)) {
+        has_meta = true;
+        meta = meta.child(
+            row()
+                .key("meta-project")
+                .gap(3.0)
+                .min_w(48.0)
+                .max_w(140.0)
+                .shrink()
+                .center_y()
+                .child(meta_icon(
+                    &icons::FOLDER,
+                    12.0,
+                    parse_hex(&proj.hex_color, p.accent),
+                ))
+                .child(
+                    text(proj.title.clone())
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.muted)
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
+                ),
+        );
+    }
+    if let Some((remind_at, fired)) = s.display_reminder(id, now, done) {
+        has_meta = true;
+        let color = if fired { p.danger } else { p.faint };
+        meta = meta.child(
+            row()
+                .key(format!("reminder-{id}"))
+                .gap(2.0)
+                .center_y()
+                .help(if fired {
+                    format!("提醒已到期（{}）", logic::format_hm(remind_at))
+                } else {
+                    format!("提醒 {}", logic::format_hm(remind_at))
+                })
+                .child(meta_icon(
+                    if fired {
+                        &icons::BELL_RING
+                    } else {
+                        &icons::BELL
+                    },
+                    12.0,
+                    color,
+                ))
+                .child(
+                    text(logic::format_hm(remind_at))
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(color),
+                ),
+        );
+    }
+    if task.due.is_some() {
+        has_meta = true;
+        let color = if overdue {
+            p.danger
+        } else if done {
+            p.faint
+        } else {
+            p.muted
+        };
+        meta = meta.child(
+            row()
+                .key("meta-due")
+                .gap(3.0)
+                .center_y()
+                .child(meta_icon(&icons::CLOCK, 12.0, color))
+                .child(
+                    text(&*task.due_text)
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(color),
+                ),
+        );
+    }
+    if task.percent_done > 0.0 && task.percent_done < 100.0 {
+        has_meta = true;
+        meta = meta.child(
+            row()
+                .key("meta-percent")
+                .gap(2.0)
+                .center_y()
+                .child(meta_icon(&icons::CIRCLE_CHECK, 11.0, p.faint))
+                .child(
+                    text(format!("{:.0}%", task.percent_done))
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.faint),
+                ),
+        );
+    }
+    if let Some(minutes) = task.duration_minutes {
+        has_meta = true;
+        meta = meta.child(
+            row()
+                .key("meta-duration")
+                .gap(2.0)
+                .center_y()
+                .child(meta_icon(&icons::TIMER, 11.0, p.faint))
+                .child(
+                    text(logic::duration_label(Some(minutes)))
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.faint),
+                ),
+        );
+    }
+    if has_meta {
+        content = content.child(meta);
+    }
+
+    let always = task.my_day_today || task.favorite || selected;
+    let trailing = row()
+        .key("row-actions")
+        .w(56.0)
+        .shrink_by(0.0)
+        .gap(8.0)
+        .center_y()
+        .justify_end()
+        .group_opacity(if always { 1.0 } else { 0.0 }, 1.0)
+        .child(row_action(
+            s,
+            p,
+            format!("myday-{id}"),
+            &icons::SUN_MEDIUM,
+            "我的一天",
+            task.my_day_today,
+            if task.my_day_today { p.warn } else { p.faint },
+            move |s: &mut State| s.toggle_my_day(id),
+        ))
+        .child(row_action(
+            s,
+            p,
+            format!("fav-{id}"),
+            &icons::STAR,
+            "收藏",
+            task.favorite,
+            if task.favorite { p.fav } else { p.faint },
+            move |s: &mut State| s.toggle_favorite(id),
+        ));
+
+    row()
+        .key(format!("task-{id}"))
+        .w_full()
+        .h(theme::list_row_height())
+        .px(theme::list_inset())
+        .gap(SPACE_MD)
+        .center_y()
+        .border_sides(
+            [0.0, 0.0, 1.0, 0.0],
+            Color {
+                a: 0.35,
+                ..p.stroke
+            },
+        )
+        .fill(if marked || selected {
+            widgets::selection_fill(p)
+        } else {
+            NONE
+        })
+        .hover(widgets::row_hover_fill(p))
+        .hover_group()
+        .on_press(move |s: &mut State| {
+            if s.multi_mode {
+                s.toggle_multi(id);
+            } else {
+                s.open_detail(id);
+            }
+        })
+        .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+            s.toggle_multi_shift(id)
+        })
+        .on_secondary_press(move |s: &mut State, press, tx: &mut rune::Tx| {
+            s.open_task_menu(id, press, tx);
+        })
+        .on_drag(
+            move |s: &mut State, drag: &mut rune::Drag, _: &mut rune::Tx| {
+                if drag.phase == rune::Phase::Up {
+                    if drag.cancelled() {
+                        s.drag_task = None;
+                        s.drag_steps = 0;
+                    } else {
+                        s.commit_task_drag(id, s.drag_steps);
+                    }
+                } else {
+                    s.drag_task_by(id, drag.dy);
+                }
+            },
+        )
+        .child(
+            row().key("check-cell").w(32.0).center_y().child(
+                widgets::checkbox(
+                    p,
+                    format!("check-{id}"),
+                    done,
+                    format!("完成 {}", &*task.title),
+                    if done {
+                        None
+                    } else {
+                        Some(p.priority(task.priority))
+                    },
+                    move |s: &mut State| s.toggle_complete(id),
+                )
+                .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
+                    s.toggle_multi_shift(id)
+                }),
+            ),
+        )
+        .child(content)
+        .child(trailing)
+}
+
+fn logbook_task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let task = &s.task_refs[idx];
     let id = task.id;
     let done = task.done;
@@ -1193,8 +1535,8 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let mut r = row()
         .key(format!("task-{id}"))
         .w_full()
-        .h(theme::list_row_height())
-        .px(CELL_PADDING)
+        .h(theme::row_height())
+        .px(theme::list_inset())
         .center_y()
         .fill(if s.multi.contains(&id) || selected {
             widgets::selection_fill(p)
@@ -1397,7 +1739,6 @@ fn row_action(
         .center()
         .hover(p.hover)
         .press(p.press)
-        .hover_group()
         .on_hover_change(widgets::icon_hover_play(key))
         .on_press(on_press)
         .child(glyph)

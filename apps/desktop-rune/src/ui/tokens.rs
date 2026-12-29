@@ -28,8 +28,12 @@ pub const CONTROL_SMALL: f32 = 26.;
 pub const CONTROL_MEDIUM: f32 = 30.;
 /// 细按钮/图标钮 24。
 pub const CONTROL_XS: f32 = 24.;
-/// 列表行高（标准 32）。
+/// 列表行高（表格视图 / Logbook 账本；标准 32）。
 pub const ROW_HEIGHT: f32 = 32.;
+/// 普通列表双行留白行高（标准 56，GPUI `LIST_ROW_HEIGHT` 同值）。
+pub const LIST_ROW_HEIGHT: f32 = 56.;
+/// 日历议程/范围/年视图任务行高（GPUI `CALENDAR_TASK_ROW_HEIGHT` 同值）。
+pub const CALENDAR_TASK_ROW_HEIGHT: f32 = 44.;
 /// 表格表头高 30。
 pub const TABLE_HEADER_HEIGHT: f32 = 30.;
 /// 紧凑表行高。

@@ -1,5 +1,5 @@
 // Orbit 的 NSH 桌面壳入口：标题栏 + 侧栏 + 列表 + 详情，全部由 nsh 原生原语 + nsh/base 组件承载。
-import { effect, keymap, mount, Storage, Text, View, windowSize } from "nsh";
+import { effect, keymap, mount, Storage, Text, token, View, windowSize } from "nsh";
 import { Window } from "nsh/desktop";
 import { ProgressIndicator, Scaffold, ThemeScope } from "./app/kit";
 import {
@@ -91,7 +91,17 @@ function Content() {
   return (
     <View class="flex-1 min-h-0 flex-row">
       <If when={!narrowDetail()}>
-      <View class="flex-1 min-w-0 min-h-0 flex-col mr-[4px] mb-[4px] rounded-[8px] border border-border bg-card overflow-hidden">
+      <View
+        class="flex-1 min-w-0 min-h-0 flex-col mr-[4px] mb-[4px] rounded-[8px] border border-border bg-card overflow-hidden"
+        style={{
+          // GPUI `motion::paper_shadow`（elev 档）：暗色 18% 外阴影 + 6% 内高光；
+          // 亮色 6% 外阴影 + 10% 内描边。
+          boxShadow:
+            token("background").toLowerCase() === "#0e0e10"
+              ? "0 4px 32px rgba(0,0,0,0.18), inset 0 0 0.5px rgba(255,255,255,0.06)"
+              : "0 4px 32px rgba(0,0,0,0.06), inset 0 0 0.5px rgba(0,0,0,0.10)",
+        }}
+      >
         <If
           when={
             view() !== "settings" &&

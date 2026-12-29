@@ -1324,8 +1324,9 @@ mod tests {
         crate::theme::set_density(Density::Standard);
         assert_eq!(
             crate::theme::list_row_height(),
-            crate::ui::tokens::ROW_HEIGHT
+            crate::ui::tokens::LIST_ROW_HEIGHT
         );
+        assert_eq!(crate::theme::row_height(), crate::ui::tokens::ROW_HEIGHT);
         assert_eq!(
             crate::theme::group_header_height(),
             crate::ui::tokens::GROUP_HEADER_HEIGHT
@@ -1372,15 +1373,15 @@ mod tests {
         rt.frame(0.0);
         let standard_h = rt.presented("task-1").expect("标准档任务行").0[3];
         assert!(
-            (standard_h - 32.0).abs() < 0.5,
-            "标准档行高应为 32，实际 {standard_h}"
+            (standard_h - 56.0).abs() < 0.5,
+            "标准档双行列表行高应为 56，实际 {standard_h}"
         );
         rt.update(|s, _| s.set_density(Density::Compact));
         rt.frame(0.0);
         let compact_h = rt.presented("task-1").expect("紧凑档任务行").0[3];
         assert!(
-            (compact_h - 24.0).abs() < 0.5,
-            "紧凑档行高应为 24，实际 {compact_h}"
+            (compact_h - 44.0).abs() < 0.5,
+            "紧凑档双行列表行高应为 44，实际 {compact_h}"
         );
         assert_eq!(
             crate::settings::load(&dir).density.as_deref(),
@@ -1390,8 +1391,8 @@ mod tests {
         rt.frame(0.0);
         let spacious_h = rt.presented("task-1").expect("宽松档任务行").0[3];
         assert!(
-            (spacious_h - 40.0).abs() < 0.5,
-            "宽松档行高应为 40，实际 {spacious_h}"
+            (spacious_h - 64.0).abs() < 0.5,
+            "宽松档双行列表行高应为 64，实际 {spacious_h}"
         );
 
         rt.update(|s, _| s.set_reduce_motion_pref(ReduceMotionPref::On));
@@ -1468,7 +1469,7 @@ mod tests {
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("settings-search-input").is_some(), "导航搜索框常驻");
-        assert!(rt.find("setting-主题").is_some(), "默认分区设置行");
+        assert!(rt.find("setting-主题模式").is_some(), "默认分区设置行");
 
         rt.update(|s, _| s.settings_query = rune::TextEdit::new("同步密码"));
         rt.frame(0.0);

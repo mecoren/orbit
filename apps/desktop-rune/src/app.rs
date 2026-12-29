@@ -3428,15 +3428,20 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
 }
 
 fn page_action_bar(s: &State, p: &Palette) -> El {
+    let track_bg = if p.dark {
+        p.background
+    } else {
+        p.on_card(Color { a: 0.06, ..p.ink })
+    };
     let mut views = row()
         .key("view-segment")
         .h(CONTROL_HEIGHT)
         .padding(2.0)
         .gap(2.0)
-        .radius(RADIUS_PILL)
-        .border(1.0, p.stroke)
-        .fill(p.control);
-    // Apple 胶囊分段：单个绝对滑块在选项间滑移（250ms），不在各按钮上跳底色。
+        .radius(RADIUS)
+        .fill(track_bg);
+    // Arke 分段：32 高轨道 / 28 高纯图标选项（16 图标 + 左右 8）/ 6 圆角选中片 +
+    // 轻阴影（GPUI `ui/segmented.rs` 同口径），250ms 弹簧滑移。
     let active_index = ViewMode::ALL
         .iter()
         .position(|mode| *mode == s.view_mode)
@@ -3446,16 +3451,23 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
     } else {
         rune::Spring::new(0.25, 0.0)
     };
+    let thumb_bg = if p.dark {
+        theme::mix(p.layer, p.ink, 0.08)
+    } else {
+        p.card()
+    };
     let mut pill = el()
         .key("view-segment-pill")
-        .absolute(1.0 + active_index as f32 * 34.0, 1.0)
-        .size(34.0, CONTROL_MEDIUM + 2.0)
-        .radius(RADIUS_PILL)
-        .fill(p.accent)
+        .absolute(2.0 + active_index as f32 * 34.0, 2.0)
+        .size(32.0, 28.0)
+        .radius(6.0)
+        .fill(thumb_bg)
         .motion(segment_spring);
-    if !p.dark {
-        pill = pill.shadow(0.0, 2.0, theme::rgba(0x000000, 0.08));
-    }
+    pill = pill.shadow(
+        0.0,
+        1.0,
+        theme::rgba(0x000000, if p.dark { 0.30 } else { 0.08 }),
+    );
     views = views.child(pill);
     for (key, ic, mode) in [
         ("view-list", &icons::LIST, ViewMode::List),
@@ -3466,7 +3478,7 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
     ] {
         let on = s.view_mode == mode;
         // 图标一次性 hover 动效（Argus `segmented` 选项同口径）：指针进入播一次。
-        let glyph = icon(ic, ICON_MD).color(if on { p.on_accent } else { p.muted });
+        let glyph = icon(ic, ICON_MD).color(if on { p.ink } else { p.muted });
         let glyph = match s.icon_pose(key) {
             Some(pose) => glyph.transform_matrix(pose.matrix()),
             None => glyph,
@@ -3477,8 +3489,8 @@ fn page_action_bar(s: &State, p: &Palette) -> El {
                 .label(mode.label())
                 .help(mode.label())
                 .focusable(true)
-                .size(32.0, CONTROL_MEDIUM - 2.0)
-                .radius(RADIUS_PILL)
+                .size(32.0, 28.0)
+                .radius(6.0)
                 .center()
                 .hover(if on { NONE } else { p.hover })
                 .press(p.press)
@@ -3595,31 +3607,18 @@ fn primary_button<S: 'static>(
         .focusable(true)
         .h(CONTROL_HEIGHT)
         .px(SPACE_XL)
-        .gap(SPACE_SM)
+        .gap(SPACE_MD)
         .center_y()
-        .radius(RADIUS_PILL)
-        // Apple 主操作：墨色玻璃胶囊（与 action_button 同一档材质）。
-        .fill(if p.dark {
-            Color {
-                a: 0.92,
-                ..p.accent
-            }
-        } else {
-            Color {
-                a: 0.86,
-                ..p.accent
-            }
-        })
-        .hover(p.accent)
-        .press(Color {
-            a: 0.90,
-            ..p.accent
-        })
+        .radius(RADIUS)
+        // Arke 主操作：实心强调色、8 圆角、14 MEDIUM。
+        .fill(p.accent)
+        .hover(theme::mix(p.accent, p.on_accent, 0.08))
+        .press(theme::mix(p.accent, p.on_accent, 0.14))
         .on_press(on_press)
-        .child(icon(ic, ICON_MD).color(p.on_accent))
+        .child(icon(ic, ICON_SM).color(p.on_accent))
         .child(
             text(name)
-                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .font(theme::style(theme::TEXT_UI_MEDIUM))
                 .color(p.on_accent),
         )
 }
@@ -3639,16 +3638,16 @@ fn ghost_button<S: 'static>(
         .focusable(true)
         .h(CONTROL_HEIGHT)
         .px(SPACE_LG)
-        .gap(SPACE_SM)
+        .gap(SPACE_MD)
         .center_y()
-        .radius(RADIUS_PILL)
+        .radius(RADIUS)
         .hover(p.hover)
         .press(p.press)
         .on_press(on_press)
-        .child(icon(ic, ICON_MD).color(p.ink))
+        .child(icon(ic, ICON_SM).color(p.ink))
         .child(
             text(name)
-                .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                .font(theme::style(theme::TEXT_UI_MEDIUM))
                 .color(p.ink),
         )
 }

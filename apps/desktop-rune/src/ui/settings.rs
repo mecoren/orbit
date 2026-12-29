@@ -41,20 +41,16 @@ pub const SETTINGS_SECTIONS: [&str; 14] = [
 /// 设置搜索目录：`(分区索引, 标题)`。覆盖全部经行原语渲染的固定设置项；
 /// 动态行（OSS 组件名、日志文件名、版本号）由分区名/其他关键词命中。
 pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
-    // 外观
-    (0, "主题"),
-    (0, "主题预设"),
+    // 外观（GPUI `appearance_card` 同项：主题模式 / 字体族 / 字号 / 字重 / 界面密度 / 减弱动态效果）
+    (0, "主题模式"),
     (0, "字号"),
     (0, "字重"),
     (0, "字体族"),
     (0, "界面密度"),
-    (0, "减少动效"),
-    (0, "侧栏折叠"),
-    (0, "数据目录"),
-    (0, "开机自启"),
-    (0, "本地优先"),
-    (0, "自定义主题"),
+    (0, "减弱动态效果"),
     // 数据
+    (1, "数据目录"),
+    (1, "开机自启"),
     (1, "自动备份"),
     (1, "备份时刻"),
     (1, "保存时刻"),
@@ -207,25 +203,60 @@ pub const SETTINGS_CATALOG: &[(u8, &str)] = &[
     (13, "匹配组件"),
 ];
 
-/// 分区卡标题块：18px 标题 + 12px 说明。
-pub fn card_header(p: &Palette, title: &'static str, description: &'static str) -> El {
-    col()
-        .key("settings-card-head")
+/// GPUI `group_header`：卡外分组标题（13px 半粗 muted + 可选 12px faint 说明，
+/// pt16 / pb8 / px4），卡片本体由调用方接在后面。
+pub fn group_header(p: &Palette, title: &'static str, description: &'static str) -> El {
+    let mut block = col()
         .w_full()
-        .px(SPACE_XL)
+        .gap(SPACE_XXS)
         .pt(SPACE_XL)
-        .pb(SPACE_LG)
-        .gap(SPACE_XS)
+        .pb(SPACE_MD)
+        .px(SPACE_XS)
         .child(
             text(title)
-                .font(theme::style(theme::TEXT_18_SEMIBOLD))
-                .color(p.ink),
-        )
-        .child(
-            text(description)
-                .font(theme::style(theme::TEXT_SMALL))
+                .font(theme::style(theme::TEXT_GROUP_HEADER))
                 .color(p.muted),
-        )
+        );
+    if !description.is_empty() {
+        block = block.child(
+            text(description)
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.faint)
+                .wrap(),
+        );
+    }
+    block
+}
+
+/// GPUI `section_card`：分区说明行（13px muted，px4 / pb8）+ 卡片本体；分区名由
+/// 页面 H1（24/600）给出，卡内不再重复标题。
+pub fn section_card(p: &Palette, description: &'static str, body: El) -> El {
+    let mut root = col().key("settings-section").w_full().min_w(0.0);
+    if !description.is_empty() {
+        root = root.child(
+            col()
+                .key("settings-section-desc")
+                .w_full()
+                .min_w(0.0)
+                .px(SPACE_XS)
+                .pb(SPACE_MD)
+                .child(
+                    text(description)
+                        .font(theme::style(theme::TEXT_BODY_13))
+                        .color(p.muted)
+                        .wrap(),
+                ),
+        );
+    }
+    root.child(body)
+}
+
+/// GPUI `group_box`：卡外分组标题 + 卡片本体（二级设置块用）。
+pub fn group_box(p: &Palette, title: &'static str, description: &'static str, body: El) -> El {
+    col()
+        .w_full()
+        .child(group_header(p, title, description))
+        .child(body)
 }
 
 /// 卡脚注：分隔线 + 11px faint 说明。
@@ -364,28 +395,27 @@ pub fn empty_row(p: &Palette, message: &str) -> El {
 /// 设置项标题 →（图标, 说明）；未登记项退回通用齿轮图标（与 GPUI 同口径）。
 pub fn setting_meta(title: &str) -> (&'static Icon, Option<&'static str>) {
     match title {
-        // 外观
-        "主题" | "主题预设" | "主题名称" | "基底" | "强调色" | "HEX" | "自定义主题" => {
-            (
-                &icons::PALETTE,
-                Some(match title {
-                    "主题" => "跟随系统或固定浅色/深色",
-                    "主题预设" => "默认墨色 + 5 套预设，切换即时生效",
-                    "主题名称" => "用于区分多套自定义主题",
-                    "基底" => "自定义主题的亮暗基底",
-                    "强调色" => "按钮、选中态与图表的主色",
-                    "HEX" => "自定义强调色的十六进制值",
-                    _ => "在预设亮/暗之上叠加自定义强调色",
-                }),
-            )
-        }
+        // 外观（GPUI `appearance_card` 同标签）
+        "主题模式" | "主题" | "主题预设" | "主题名称" | "基底" | "强调色" | "HEX"
+        | "自定义主题" => (
+            &icons::PALETTE,
+            Some(match title {
+                "主题模式" | "主题" => "跟随系统或固定浅色/深色",
+                "主题预设" => "默认墨色 + 5 套预设，切换即时生效",
+                "主题名称" => "用于区分多套自定义主题",
+                "基底" => "自定义主题的亮暗基底",
+                "强调色" => "按钮、选中态与图表的主色",
+                "HEX" => "自定义强调色的十六进制值",
+                _ => "在预设亮/暗之上叠加自定义强调色",
+            }),
+        ),
         "字号" => (&icons::TYPE, Some("全局界面文字大小")),
         "字重" => (&icons::TYPE, Some("全局界面文字粗细")),
         "界面密度" => (
             &icons::LAYOUT_GRID,
             Some("列表、表格与设置行的纵向密度：紧凑/标准/宽松"),
         ),
-        "减少动效" => (
+        "减少动效" | "减弱动态效果" => (
             &icons::REFRESH_CW,
             Some("覆盖系统减少动效偏好：跟随系统/开启/关闭"),
         ),

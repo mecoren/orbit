@@ -129,7 +129,7 @@ import { planOverdueRollover, rolloverTargetDay } from "./app/rollover";
 import { buildCsvPreviewModel } from "./app/import_preview";
 
 test("boots the Orbit shell", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   expect(app.texts()).toContain("循迹");
   expect(app.texts()).toContain("收件箱");
@@ -137,7 +137,7 @@ test("boots the Orbit shell", async () => {
 });
 
 test("snapshot loads through keyset pagination with truncation flag", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const snap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
   expect(Array.isArray(snap.tasks)).toBe(true);
@@ -158,7 +158,7 @@ test("snapshot loads through keyset pagination with truncation flag", async () =
 });
 
 test("snapshot counts match the full library after creating a task", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const before = JSON.parse(await OrbitCore.request("snapshot", "{}")).counts;
   const title = `计数任务 ${Date.now()}`;
@@ -178,7 +178,7 @@ test("snapshot counts match the full library after creating a task", async () =>
 });
 
 test("exposes core trash metadata and csv import limits", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const limits = JSON.parse(await OrbitCore.request("import.limits", "{}"));
   expect(limits.max_bytes).toBe(20 * 1024 * 1024);
@@ -192,7 +192,7 @@ test("exposes core trash metadata and csv import limits", async () => {
 });
 
 test("creates a task through the core bridge", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   await app.press("label:新建任务");
@@ -213,7 +213,7 @@ test("creates a task through the core bridge", async () => {
 });
 
 test("quick-adds in the current view", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   const title = `快捷任务 ${Date.now()}`;
@@ -238,7 +238,7 @@ test("quick-adds in the current view", async () => {
 });
 
 test("switches list layouts", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   await app.press("label:更多操作");
@@ -254,7 +254,7 @@ test("switches list layouts", async () => {
 });
 
 test("creates a project from the sidebar", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   const name = `项目 ${Date.now()}`;
@@ -273,7 +273,7 @@ test("creates a project from the sidebar", async () => {
 });
 
 test("edits a task title in the detail panel", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   const title = `改名任务 ${Date.now()}`;
@@ -332,7 +332,7 @@ async function typeInSettings(
 }
 
 test("switches the appearance theme from the official tab row", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -361,12 +361,12 @@ test("switches the appearance theme from the official tab row", async () => {
 
 test("adapts the shell across the official width tiers", async () => {
   // 1280：≥1200 侧栏展开，项目树与折叠钮可见（GPUI 侧栏不再有「标签」树）。
-  const wide = await open("./App.tsx", { width: 1280, height: 832 });
+  const wide = await open("./App.tsx", { width: 1280, height: 1400 });
   await wide.waitFor("label:折叠侧栏");
   expect(wide.texts()).toContain("项目");
 
   // 960：<1200 自动折叠为图标 rail，项目树收起，导航目标仍可按。
-  const medium = await open("./App.tsx", { width: 960, height: 832 });
+  const medium = await open("./App.tsx", { width: 960, height: 1400 });
   await medium.waitFor("label:更多操作");
   expect(medium.shows("id:sidebar-section-项目")).toBe(false);
   expect(medium.accessibility("label:折叠侧栏")).toBeNull();
@@ -374,7 +374,7 @@ test("adapts the shell across the official width tiers", async () => {
   await medium.waitFor("text:完成热力图", { timeout: 15000 });
 
   // 600：GPUI 已撤底部导航，窄窗仍显示 rail（无底部 tab）。
-  const narrow = await open("./App.tsx", { width: 600, height: 832 });
+  const narrow = await open("./App.tsx", { width: 600, height: 1400 });
   await narrow.waitFor("label:设置");
   expect(narrow.accessibility("label:设置")).not.toBeNull();
   await narrow.press("label:设置");
@@ -382,7 +382,7 @@ test("adapts the shell across the official width tiers", async () => {
 });
 
 test("sets a repeat end condition from the detail panel", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:更多操作");
 
   const title = `重复任务 ${Date.now()}`;
@@ -406,7 +406,7 @@ test("sets a repeat end condition from the detail panel", async () => {
 });
 
 test("snoozes a reminder through the core route", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:更多操作");
 
   const title = `推迟提醒 ${Date.now()}`;
@@ -440,7 +440,7 @@ test("previews an image attachment in a dialog", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -481,7 +481,7 @@ test("previews an image attachment in a dialog", async () => {
 });
 
 test("adds a constant reminder from the detail panel", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   const title = `提醒任务 ${Date.now()}`;
@@ -500,7 +500,7 @@ test("adds a constant reminder from the detail panel", async () => {
 });
 
 test("creates and applies a task template", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -523,7 +523,7 @@ test("creates and applies a task template", async () => {
 });
 
 test("exports ICS to the data directory", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -538,7 +538,7 @@ test("exports ICS to the data directory", async () => {
 });
 
 test("saves a WebDAV sync configuration", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -556,7 +556,7 @@ test("saves a WebDAV sync configuration", async () => {
 });
 
 test("renders the stats dashboard from core aggregate", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   await app.press("label:统计");
@@ -566,7 +566,7 @@ test("renders the stats dashboard from core aggregate", async () => {
 });
 
 test("initializes sync encryption and exports a local backup", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -590,7 +590,7 @@ test("initializes sync encryption and exports a local backup", async () => {
 });
 
 test("links tasks and records activity", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:更多操作");
 
   const first = `关联A ${Date.now()}`;
@@ -823,7 +823,7 @@ test("builds two-step test-data confirmation copy like Tauri", () => {
 });
 
 test("undoes detail field edits and single task completion", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const title = `撤销任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -861,7 +861,7 @@ test("undoes detail field edits and single task completion", async () => {
 });
 
 test("keeps the batch action bar available in board and table views", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const title = `看板批量 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -882,7 +882,7 @@ test("keeps the batch action bar available in board and table views", async () =
 });
 
 test("enters batch selection from table and matrix headers with hidden-selection hint", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const first = `表格批量甲 ${stamp}`;
@@ -941,7 +941,7 @@ test("renders sync conflict records with diff, filters and confirmations", async
   const calls: string[] = [];
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -1042,7 +1042,7 @@ test("shows holiday badges in the calendar", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -1074,7 +1074,7 @@ test("shows holiday badges in the calendar", async () => {
 });
 
 test("opens the plan-today preview", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:更多操作");
   const title = `规划任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1091,7 +1091,7 @@ test("opens the plan-today preview", async () => {
 });
 
 test("shows system integration settings and the shortcut reference", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -1143,7 +1143,7 @@ test("shows system integration settings and the shortcut reference", async () =>
 });
 
 test("renames and promotes a subtask from the detail panel", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `子任务任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1169,7 +1169,7 @@ test("renames and promotes a subtask from the detail panel", async () => {
 });
 
 test("adds and edits a custom reminder with a constant interval", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `自定义提醒任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1202,7 +1202,7 @@ test("exports an attachment to the exports folder", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -1247,7 +1247,7 @@ test("exports an attachment to the exports folder", async () => {
 });
 
 test("renders the centered titlebar search and filters tasks", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const layout = app.layout("id:titlebar-search");
   expect(layout).not.toBeNull();
@@ -1269,7 +1269,7 @@ test("renders the centered titlebar search and filters tasks", async () => {
 });
 
 test("opens the shortcut help dialog with ?", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.keyboard.press("shift+/");
   await app.waitFor("text:快捷键速查", { timeout: 15000 });
@@ -1284,7 +1284,7 @@ test("scans and cleans cloud orphan attachments", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -1342,7 +1342,7 @@ test("scans and cleans cloud orphan attachments", async () => {
 });
 
 test("shows the changelog in settings about", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -1353,7 +1353,7 @@ test("shows the changelog in settings about", async () => {
 });
 
 test("lays out the Argus titlebar with app-drawn window controls", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   // 标题栏 48、居中搜索 32 高（GPUI 30% 视口宽 clamp 280–480：1280 → 384，left = 448）。
@@ -1396,7 +1396,7 @@ test("lays out the Argus titlebar with app-drawn window controls", async () => {
 });
 
 test("toggles the detail sidebar closed from the header button", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
 
   // 首次点击标题栏「任务详情」打开右侧栏（无选中任务时显示空态）。
@@ -1411,7 +1411,7 @@ test("toggles the detail sidebar closed from the header button", async () => {
 });
 
 test("scales text with the font size level without scaling geometry", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -1444,7 +1444,7 @@ test("scales text with the font size level without scaling geometry", async () =
 });
 
 test("updates the appearance tab row selection reactively", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
@@ -1463,7 +1463,7 @@ test("updates the appearance tab row selection reactively", async () => {
 });
 
 test("virtualizes the task list and keeps recycled rows bound to their task", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const prefix = `虚拟列表 ${Date.now()}`;
   for (let i = 0; i < 24; i += 1) {
@@ -1481,7 +1481,7 @@ test("virtualizes the task list and keeps recycled rows bound to their task", as
 });
 
 test("parses natural language quick input into task fields", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:全部任务");
   const prefix = `NLP任务 ${Date.now()}`;
@@ -1499,7 +1499,7 @@ test("parses natural language quick input into task fields", async () => {
 });
 
 test("groups completed tasks in the logbook view", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `完成记录 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1513,7 +1513,7 @@ test("groups completed tasks in the logbook view", async () => {
 });
 
 test("switches the five calendar modes", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:更多操作");
   await app.waitFor("text:日历");
@@ -1531,7 +1531,7 @@ test("switches the five calendar modes", async () => {
 });
 
 test("triages inbox tasks one card at a time", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `分诊任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1552,7 +1552,7 @@ test("triages inbox tasks one card at a time", async () => {
 });
 
 test("triage supports keyboard actions and backspace undo", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   // 共享库里可能已有未分组任务；取分诊队列队首作为键盘操作目标。
   let snapshot = JSON.parse(await OrbitCore.request("snapshot", "{}"));
@@ -1608,7 +1608,7 @@ test("triage supports keyboard actions and backspace undo", async () => {
 });
 
 test("runs the weekly review wizard to completion", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:更多操作");
   await app.waitFor("text:周回顾");
@@ -1626,7 +1626,7 @@ test("runs the weekly review wizard to completion", async () => {
 });
 
 test("searches globally across tasks and opens the hit", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `全局检索词${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1644,7 +1644,7 @@ test("searches globally across tasks and opens the hit", async () => {
 });
 
 test("opens settings from the command palette", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:更多操作");
   await app.waitFor("text:命令面板（Ctrl+P）");
@@ -1657,7 +1657,7 @@ test("opens settings from the command palette", async () => {
 });
 
 test("selects and completes tasks in batch mode", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const project = `批处理项目 ${Date.now()}`;
   await app.press("label:新建项目");
@@ -1711,7 +1711,7 @@ async function createProjectInSidebar(
 }
 
 test("reorders tasks by dragging rows in manual sort", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const project = `拖拽排序项目 ${Date.now()}`;
   await createProjectInSidebar(app, project);
@@ -1727,13 +1727,14 @@ test("reorders tasks by dragging rows in manual sort", async () => {
   const before = app.texts();
   const first = before.indexOf(a) < before.indexOf(b) ? a : b;
   const second = first === a ? b : a;
-  // 拖到目标行下半区（落点判为后置）→ 两行互换顺序。
+  // 拖到目标行下半区（落点判为后置）→ 两行互换顺序。双行列表行高 56，标题文字
+  // 位于行上半部，落点按行高 70%（下半区、仍在行内）计算，不再用文字自身高度。
   const s = app.layout(`text:${first}`);
   const d = app.layout(`text:${second}`);
   if (s == null || d == null) throw new Error("任务行布局未找到");
   await app.drag(`text:${first}`, {
     x: d.x + d.width / 2 - (s.x + s.width / 2),
-    y: d.y + d.height * 0.85 - (s.y + s.height / 2),
+    y: d.y + 56 * 0.7 - (s.y + s.height / 2),
   });
   await app.waitUntil(
     () => {
@@ -1748,7 +1749,7 @@ test("reorders tasks by dragging rows in manual sort", async () => {
 });
 
 test("drags board cards across status and priority columns", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const project = `看板拖拽项目 ${Date.now()}`;
   await createProjectInSidebar(app, project);
@@ -1783,7 +1784,7 @@ test("drags board cards across status and priority columns", async () => {
 });
 
 test("reschedules a task by dragging its calendar chip to another day", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const project = `日历拖拽项目 ${Date.now()}`;
   await createProjectInSidebar(app, project);
@@ -1824,7 +1825,7 @@ test("reschedules a task by dragging its calendar chip to another day", async ()
 });
 
 test("reorders, nests and lifts projects by dragging in the sidebar", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const a = `拖拽项目A ${stamp}`;
@@ -1895,7 +1896,7 @@ test("reorders, nests and lifts projects by dragging in the sidebar", async () =
 });
 
 test("shows today's done count and daily capacity budget in the today strip", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `容量任务 ${Date.now()}`;
   await app.type("label:快速添加", `${title} 今天 1小时`);
@@ -1924,7 +1925,7 @@ test("shows today's done count and daily capacity budget in the today strip", as
 });
 
 test("applies view create defaults from the new task dialog", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `默认截止 ${Date.now()}`;
   await app.press("label:新建任务");
@@ -1942,7 +1943,7 @@ test("applies view create defaults from the new task dialog", async () => {
 });
 
 test("picks an arbitrary due date from the reusable date picker", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `日期选择器 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1972,7 +1973,7 @@ test("picks an arbitrary due date from the reusable date picker", async () => {
 });
 
 test("edits a multiline description and renders markdown blocks", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `描述任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -1994,7 +1995,7 @@ test("edits a multiline description and renders markdown blocks", async () => {
 });
 
 test("nests and lifts subtasks from the detail panel", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `子任务嵌套 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -2016,7 +2017,7 @@ test("nests and lifts subtasks from the detail panel", async () => {
 });
 
 test("searches tasks in the relation picker dialog", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const a = `关联搜索A ${stamp}`;
@@ -2043,7 +2044,7 @@ test("searches tasks in the relation picker dialog", async () => {
 });
 
 test("toggles table sort direction and persists layout preferences", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:更多操作");
   await app.waitFor("text:表格", { timeout: 15000 });
@@ -2064,7 +2065,7 @@ test("toggles table sort direction and persists layout preferences", async () =>
 });
 
 test("opens the task context menu with priority and project panels", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const project = `右键项目 ${Date.now()}`;
   await createProjectInSidebar(app, project);
@@ -2096,7 +2097,7 @@ test("opens the task context menu with priority and project panels", async () =>
 });
 
 test("task context menu toggles labels, adds comment, and sets reminder", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
 
   const labelName = `右键标签 ${Date.now()}`;
@@ -2218,7 +2219,7 @@ test("computes timeline timeslot patches for derived and explicit schedule block
 });
 
 test("reschedules and resizes a task on the timeline", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const project = `时间轴项目 ${Date.now()}`;
   await createProjectInSidebar(app, project);
@@ -2262,7 +2263,7 @@ test("reschedules and resizes a task on the timeline", async () => {
 });
 
 test("navigates lists and the command palette with the keyboard", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   // 共享存储可能保留上一用例的视图档：显式切回列表（j/k/Enter 绑定只在列表档挂载）。
   await app.press("label:更多操作");
@@ -2313,7 +2314,7 @@ test("shows a reminder toast with multi-snooze actions", async () => {
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     platform: "windows",
     modules: {
       "orbit-native": {
@@ -2366,7 +2367,7 @@ test("shows a reminder toast with multi-snooze actions", async () => {
 });
 
 test("manages projects through sidebar menus, collapse and archive", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const parent = `侧栏项目A ${stamp}`;
@@ -2501,7 +2502,7 @@ test("normalizes sync progress frames and schedules delayed deletes", async () =
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -2532,7 +2533,7 @@ test("normalizes sync progress frames and schedules delayed deletes", async () =
 });
 
 test("undoes project deletion inside the five second window and commits after it", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const name = `撤销删除项目 ${Date.now()}`;
   await createProjectInSidebar(app, name);
@@ -2673,7 +2674,7 @@ test("builds saved filter conditions with multi-project and exclusive due modes"
 });
 
 test("creates a multi-project saved filter and applies it", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const p1 = `筛选项目1 ${stamp}`;
@@ -2813,7 +2814,7 @@ test("indexes holidays by local date and reuses lowercased task search text", ()
 test("boots with parallel-loaded layout and preview delay preferences", async () => {
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     platform: "windows",
     storage: { orbit_layout: "table", orbit_desc_preview_delay: "1500" },
   });
@@ -2826,7 +2827,7 @@ test("boots with parallel-loaded layout and preview delay preferences", async ()
 });
 
 test("saves current list filter, edits and deletes from the sidebar with confirmation", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const name = `当前筛选 ${stamp}`;
@@ -2892,7 +2893,7 @@ test("saves current list filter, edits and deletes from the sidebar with confirm
 });
 
 test("configures description preview delay and mirrors the shared preference", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   await app.keyboard.press("mod+p");
   await app.waitFor("label:命令面板搜索", { timeout: 15000 });
@@ -2936,7 +2937,7 @@ test("shows shell, database and runtime diagnostics in about and diagnostics", a
   expect(typeof info.encrypted).toBe("boolean");
   expect(typeof info.platform).toBe("string");
   expect(typeof info.arch).toBe("string");
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   await app.keyboard.press("mod+p");
   await app.waitFor("label:命令面板搜索", { timeout: 15000 });
@@ -3008,7 +3009,7 @@ test("previews cloud backups, selects orphan cloud attachments and shows the syn
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     platform: "windows",
     modules: {
       "orbit-native": {
@@ -3206,7 +3207,7 @@ test("builds theme preset and custom theme tokens", () => {
 test("appearance page keeps legacy theme data but no longer exposes presets (GPUI parity)", async () => {
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     platform: "windows",
     storage: { orbit_theme_preset: "deep-sea" },
   });
@@ -3235,7 +3236,7 @@ test("labels weekly masks and repeat end suffixes", () => {
 });
 
 test("edits weekly weekdays and monthly nth-week repeat rules", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:更多操作");
   // 独立项目隔离：共享库累积大量任务时，新任务在全量虚拟列表底部不一定会渲染。
   const project = `重复项目 ${Date.now()}`;
@@ -3349,7 +3350,7 @@ function layoutEscapes(app: any, width: number, height: number): string[] {
 }
 
 for (const size of [
-  { width: 1280, height: 832 },
+  { width: 1280, height: 1400 },
   { width: 900, height: 600 },
 ]) {
   for (const uiScale of [1, 1.5, 1.75]) {
@@ -3378,7 +3379,7 @@ for (const size of [
 }
 
 for (const size of [
-  { width: 1280, height: 832 },
+  { width: 1280, height: 1400 },
   { width: 900, height: 600 },
 ]) {
   test(`settings sections survive max font scale and 175% zoom ${size.width}x${size.height}`, async () => {
@@ -3418,14 +3419,14 @@ for (const size of [
 }
 
 test("stores and reads sync password via Windows Credential Manager", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("text:今天");
   const result = JSON.parse(await OrbitCore.request("keystore.selftest", "{}"));
   expect(result.ok).toBe(true);
 });
 
 test("merges shared ui_preferences preserving unknown keys", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("text:今天");
   const first = JSON.parse(
     await OrbitCore.request(
@@ -3511,7 +3512,7 @@ async function searchTasks(
 }
 
 test("deepens the new task dialog with status, repeat rules, subtasks and reminder", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:新建任务");
   await app.waitFor("label:任务标题", { timeout: 15000 });
@@ -3593,7 +3594,7 @@ test("deepens the new task dialog with status, repeat rules, subtasks and remind
 });
 
 test("picks due and start dates from the new task dialog pickers", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:新建任务");
   await app.waitFor("label:任务标题", { timeout: 15000 });
@@ -3630,7 +3631,7 @@ test("picks due and start dates from the new task dialog pickers", async () => {
 });
 
 test("supports dev test data seeding, clearing and the idle maintenance routine", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832, platform: "windows" });
+  const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
   const routine = JSON.parse(await OrbitCore.request("maintenance.routine", "{}"));
   expect(typeof routine.wal_bytes_after_checkpoint).toBe("number");
@@ -3665,7 +3666,7 @@ test("supports dev test data seeding, clearing and the idle maintenance routine"
 });
 
 test("confirms before discarding a filled new task draft", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:新建任务");
   await app.waitFor("label:任务标题", { timeout: 15000 });
@@ -3704,7 +3705,7 @@ test("decodes compact snapshot sentinel wire format", () => {
 });
 
 test("boot snapshot uses compact v2 sentinels", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `紧凑线格式 ${Date.now()}`;
   const created = JSON.parse(
@@ -3862,7 +3863,7 @@ test("sorts start/due with nulls always last and per-key default directions", ()
 });
 
 test("filters list by status/priority and sorts by start date through the toolbar", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const plain = `过滤普通 ${stamp}`;
@@ -3934,7 +3935,7 @@ test("buckets board due columns, primary label, and representatives like Tauri",
 });
 
 test("groups board by label/due and completes inline from the card", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const stamp = Date.now();
   const title = `看板内联完成 ${stamp}`;
@@ -4023,7 +4024,7 @@ test("titlebar sync status button derives state and opens sync settings", async 
   const realRequest = OrbitCore.request.bind(OrbitCore);
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -4044,7 +4045,7 @@ test("titlebar sync status button derives state and opens sync settings", async 
 });
 
 test("new task description previews markdown and reminder lists relative presets", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   await app.press("label:新建任务");
   await app.waitFor("label:任务标题", { timeout: 15000 });
@@ -4081,7 +4082,7 @@ test("new task description previews markdown and reminder lists relative presets
 });
 
 test("quick add inline controls set priority, project, due and reminder", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `快捷内联 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -4115,7 +4116,7 @@ test("quick add inline controls set priority, project, due and reminder", async 
 });
 
 test("shows image thumbnails and confirms attachment removal", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `附件任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -4149,7 +4150,7 @@ test("offers immediate sync for uncached attachments", async () => {
   let syncBody = "";
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -4319,7 +4320,7 @@ test("trash, sync history, plan-day and reminder queue helpers match Tauri seman
 });
 
 test("trash UI confirms restore/purge, supports undo and two-stage clear", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `回收站流 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -4361,7 +4362,7 @@ test("cloud restore enforces schema confirmation; sync history and forget cache 
   const now = Date.now();
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -4482,7 +4483,7 @@ test("cloud restore enforces schema confirmation; sync history and forget cache 
 });
 
 test("batch bar confirms delete and exposes status transitions", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `批量新操作 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -4514,7 +4515,7 @@ test("batch bar confirms delete and exposes status transitions", async () => {
 });
 
 test("detail supports inline label creation, delete confirmations and description counter", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `详情新能力 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -4624,7 +4625,7 @@ test("queues multiple due reminder toasts and shows the next after dismissal", a
   const now = Date.now();
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     platform: "windows",
     modules: {
       "orbit-native": {
@@ -4672,7 +4673,7 @@ test("Phase 2 UI helpers: contrast tokens, board batch selection, short board co
 });
 
 test("board cards switch to selection in batch mode and short windows keep columns usable", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   const title = `看板批量 ${Date.now()}`;
   await app.type("label:快速添加", title);
@@ -4715,7 +4716,7 @@ test("board cards switch to selection in batch mode and short windows keep colum
 });
 
 test("month calendar +N opens the full day task list and titlebar cycles theme", async () => {
-  const app = await open("./App.tsx", { width: 1280, height: 832 });
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
   // 目标日取「明天」（NLP 对过去的日期会解析到下一年）；跨月时进入日历时翻下一页。
   const now = new Date();
@@ -4973,7 +4974,7 @@ test("calendar settings show cache summary, per-year refresh and range progress"
   let rangeCall: { start: number; end: number } | null = null;
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     modules: {
       "orbit-native": {
         "OrbitCore.request": async (route: string, body: string) => {
@@ -5061,7 +5062,7 @@ test("shows overdue handling bar, done progress line and supports rollover", asy
   const openTitle = `进度未完成 ${stamp}`;
   const app = await open("./App.tsx", {
     width: 1280,
-    height: 832,
+    height: 1400,
     storage: { orbit_show_done: "1", orbit_layout: "list" },
   });
   await app.waitFor("label:全部任务");

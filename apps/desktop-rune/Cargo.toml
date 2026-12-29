@@ -26,7 +26,7 @@ required-features = ["tooling"]
 # 真实消费的能力，裁掉 web-browser / web-video / media(音频视频) / macos-media /
 # windows-media / pdf-preview / spellcheck / hunspell / devtools / json / jspi /
 # svg-raster / icc（`tooling` 特性会按需带回 devtools+headless+json）。
-rune = { git = "https://github.com/anomalyco/rune", rev = "3a1c368dc7fddbf0cf7d3998d3397309da29fafa", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "4cade4172af66cd95f8d1ce423bacc948552a9ce", default-features = false, features = [
     # 运行时与渲染（桌面壳 / CPU 首帧 / retained paint / 局部损伤 / 虚拟列表 / 弹层特效）
     "full-runtime",
     "desktop-shell",
@@ -62,7 +62,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "3a1c368dc7fddbf0cf7d3
     "animated",
     "svg",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3a1c368dc7fddbf0cf7d3998d3397309da29fafa", default-features = false, features = ["menu"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4cade4172af66cd95f8d1ce423bacc948552a9ce", default-features = false, features = ["menu"] }
 orbit-core = { path = "../../crates/orbit-core" }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
@@ -84,7 +84,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 # Windows 原生 DX12 GPU 后端：最新 Rune dev 将 GPU 后端拆为显式特性；桌面壳
 # 与 HeadlessStepper 探针均需此项，避免回退/报错（与 macOS metal-backend 对称）。
-rune = { git = "https://github.com/anomalyco/rune", rev = "3a1c368dc7fddbf0cf7d3998d3397309da29fafa", default-features = false, features = ["dx12-backend"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "4cade4172af66cd95f8d1ce423bacc948552a9ce", default-features = false, features = ["dx12-backend"] }
 # 同步密码持久会话：Windows Credential Manager（与 Tauri/GPUI 共用同一条目）。
 keyring = { version = "3", features = ["windows-native"] }
 # 通知身份（AUMID 注册表）与 Windows 计划通知（WinRT ScheduledToastNotification）。
@@ -95,14 +95,14 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 # 同步密码持久会话：macOS Keychain（与 GPUI/Tauri 同服务名与账号）。
 keyring = { version = "3", features = ["apple-native"] }
 # macOS 专属渲染/菜单特性（Windows 包不再编译/链接 Metal 与 macOS 菜单代码）。
-rune = { git = "https://github.com/anomalyco/rune", rev = "3a1c368dc7fddbf0cf7d3998d3397309da29fafa", default-features = false, features = ["metal-backend", "metal-wgsl-compiler", "macos-standard-menus"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "4cade4172af66cd95f8d1ce423bacc948552a9ce", default-features = false, features = ["metal-backend", "metal-wgsl-compiler", "macos-standard-menus"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # 同步密码持久会话：Secret Service（GNOME Keyring/KWallet 经 DBus 实现）。
 # crypto-rust 避免为钥匙串额外引入 OpenSSL 依赖。
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # Linux 专属托盘/深色/Wayland/X11 特性。
-rune = { git = "https://github.com/anomalyco/rune", rev = "3a1c368dc7fddbf0cf7d3998d3397309da29fafa", default-features = false, features = ["dbus", "x11", "wayland-csd-frame", "wayland-csd-title"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "4cade4172af66cd95f8d1ce423bacc948552a9ce", default-features = false, features = ["dbus", "x11", "wayland-csd-frame", "wayland-csd-title"] }
 
 # Rune 官方要求：所有 patch 与本仓 rune 依赖同源同 rev。开发期用本地 checkout
 # 的 path 形态（docs/19 §5）；提交前切回 git rev（R3）。

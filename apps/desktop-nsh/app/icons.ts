@@ -59,4 +59,5 @@ export const ICON_PATHS: Record<string, string> = {
   Review: "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
   Columns: "M3 6h18M3 12h18M3 18h18",
   ChevronUp: "m18 15-6-6-6 6",
+  Sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42",
 };

@@ -143,3 +143,27 @@
 - NSH 无窗口置顶（pin）钮（GPUI caption 4 钮，NSH 3 钮）；NSH 标签管理仍在设置「待办」分区而非
   GPUI 独立管理弹层（已补新建入口）；NSH 设置无跨分区搜索框（Rune 已对齐）。
 - 两壳未重打 release 发行产物 / NSIS / 安装包（本轮只到 debug 测试与静态门禁）；截图目检未重采。
+
+## 八、续作（2026-12-29 12:00）：列表双行 56 / 设置分组 / 上游 4cade4172
+
+> 承接 §七残余差距继续按 GPUI 当前源码逐项复刻；本节为最新增量（与 §一–§七同一状态源）。
+
+### Rune（`apps/desktop-rune`）
+
+- **上游追新**：Rune / Rune Kit dev `3a1c368d` → **`4cade4172af66cd95f8d1ce423bacc948552a9ce`**（2026-12-29 01:35 UTC，`git ls-remote` 实证；Cargo.toml 五处 rev 同步，关于/诊断 OSS 版本串 `dev 4cade417`）；本地离线用 `.cargo/local.toml` 指向同 rev checkout，`cargo check --all-targets --features tooling` / `clippy -D warnings` / `test --lib` 281 passed。
+- **普通列表对齐 GPUI R71**：`views/list.rs` 普通列表改双行留白行（`theme::list_row_height()` 44/56/64，标准 56；标题 15 MEDIUM / 进行中 ink、完成 faint+删除线；元信息 12 muted 顺序：逾期徽标 → 标签（≤2 + `+N`，`tag_bg/tag_fg` 同公式）→ 描述/重复/关联 → 项目 → 提醒（Bell/BellRing + HH:mm）→ 截止（Clock + 相对日期）→ 完成度 → 时长）；左 32 勾选槽（未完成描边 = 优先级色）、右 56 槽位「我的一天 / 收藏」（激活或当前行常显，其余行 `hover_group` + `group_opacity` 悬停显现）；行底 hairline、`px list_inset()`、左右与表头/分组头共线；**普通列表不再套 `widgets::card`（纸面即唯一表面）且不渲染列头**；Logbook（已完成）保留 `logbook_task_row` 列式账本 + 列头（行高 `theme::row_height()` 24/32/40 + `list_inset`）。
+- **密度/几何**：`ui/tokens.rs` 新增 `LIST_ROW_HEIGHT 56` / `CALENDAR_TASK_ROW_HEIGHT 44`；`theme.rs` 新增 `row_height()`（24/32/40，原 `list_row_height` 语义），`list_row_height()` 改 44/56/64；表格 / 回收站 / 日历改用 `row_height()` / `CALENDAR_TASK_ROW_HEIGHT`；表格默认列宽对齐 GPUI R71 **120/140/120/120/52**（行加 `clip_x` 收口 900 最小窗溢出）；看板列宽 **288**；字体回退链补齐 GPUI `FALLBACK` / `MONO_FALLBACK`（SF Pro/Inter/PingFang SC/HarmonyOS Sans SC/Noto Sans SC/Yu Gothic UI/Meiryo 等）；新增 TIMER 图标。
+- **按钮/分段**：主按钮 / ghost 按钮 / 空态 CTA 改 Arke 8 圆角、实心强调色（hover/press `mix(accent, on_accent, .08/.14)`）、14 MEDIUM、图标 14；页工具行视图切换改 Arke 分段（32 轨道 / 2 内距 / 2 gap / 8 圆角无边框 / 暗底 `background` 亮底 `ink 6%`、28 高纯图标选项 32 宽、选中片 6 圆角 + `thumb_shadow`、选中 ink / 未选 muted）。
+- **设置页**：去掉卡内 15px `card_header`，改 GPUI `section_card`（卡外 13 muted 说明 + 卡片）与 `group_header` / `group_box`（二级分组「通知历史」「同步账本」）；外观页重排为 GPUI 同序同文案（主题模式 / 字体族 / 字号 / 字重 / 界面密度 / 减弱动态效果 + 卡脚注「设置文件：…」），数据目录 / 开机自启迁入「数据」分区并移除侧栏折叠 / 本地优先旧行；搜索目录与 `setting_meta` 同步；`settings_row_group` key 带行数（避免 Rune 键控复用残留旧行导致筛选后行位置错乱）。
+
+### NSH（`apps/desktop-nsh`）
+
+- **设置页标题**：`SettingsTitle` 改 GPUI `page_title` 口径 **24px / 600 / 行高 38 / 下距 8**（原 15px 卡内标题）。
+- **列表双行对齐**：`app/ui.tsx` TaskRow 改 GPUI 双行 56 高（`h-[56px]` / `px-[16px]` / 8 gap / 发丝分隔线）：左 32 勾选槽、中「标题 15 MEDIUM + 元信息 12 muted」（逾期徽标、标签 ≤2、描述 tooltip、重复、关联、项目、提醒 HH:mm、截止、完成度、时长）、右 56 槽位「我的一天 / 收藏」（悬停/激活显现，`setMyDay` / `toggleFavorite`）；移除宽窗固定列与列表列头（原 34 高表头）；`List estimatedItemSize` 与滚动/可见行计算 30 → **56**；`icons.ts` 补 `Sun` 图标。
+
+### 门禁
+
+- `rune-style-audit.mjs`：密度检查改为「表格行高 24/32/40 + 双行列表行高 44/56/64」双断言（129/129）；
+- `nsh-style-audit.mjs`：列表检查改为双行 56 / 行尾 56 槽位 / 我的一天·收藏 / 设置标题 24 / 行高 38（76/76）；
+- `cross-shell-geometry` / `rune-parity` / `nsh-parity` / `ui-entry-parity` 保持全绿。
+

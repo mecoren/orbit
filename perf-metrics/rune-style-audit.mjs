@@ -143,7 +143,11 @@ ok("TEXT_UI 14px / 行高 22.4", /TEXT_UI: TextStyle = TextStyle::new\(FONT_SM, 
 ok("TEXT_DETAIL_TITLE 15/600", /TEXT_DETAIL_TITLE: TextStyle = TextStyle::new\(FONT_LG, WEIGHT_SEMIBOLD\)\.lh\(24\.0\)/.test(theme));
 
 // ── 3. 密度/纸面/详情解析（GPUI 同口径） ────────────────────────────────────
-ok("密度行高 24/32/40", /fn list_row_height[\s\S]*?Density::Compact => 24\.0[\s\S]*?ROW_HEIGHT[\s\S]*?Density::Spacious => 40\.0/.test(theme));
+ok(
+  "密度表格行高 24/32/40 + 双行列表行高 44/56/64（GPUI 同口径）",
+  /fn row_height[\s\S]*?Density::Compact => 24\.0[\s\S]*?ROW_HEIGHT[\s\S]*?Density::Spacious => 40\.0/.test(theme) &&
+    /fn list_row_height[\s\S]*?Density::Compact => 44\.0[\s\S]*?LIST_ROW_HEIGHT[\s\S]*?Density::Spacious => 64\.0/.test(theme),
+);
 ok("密度分组头 24/30/38", /fn group_header_height[\s\S]*?Density::Compact => 24\.0[\s\S]*?GROUP_HEADER_HEIGHT[\s\S]*?Density::Spacious => 38\.0/.test(theme));
 ok("密度 Logbook 日头 28/34/40", /fn logbook_day_height[\s\S]*?28\.0[\s\S]*?LOGBOOK_DAY_HEIGHT[\s\S]*?40\.0/.test(theme));
 ok("纸面间距 2/4/8", /fn paper_gap[\s\S]*?2\.0[\s\S]*?4\.0[\s\S]*?8\.0/.test(theme));

@@ -487,10 +487,15 @@ export function SmallTitle(props: { text?: string; class?: string; children?: Ch
   );
 }
 
-/** 设置分区卡标题（GPUI Arke 标题档）：15px/600/foreground。 */
+/** 设置分区页标题（GPUI `page_title`：24px/600、行高 1.6、下距 8）。 */
 export function SettingsTitle(props: { text?: string; class?: string; children?: Children }) {
   return (
-    <Text class={cn("px-[4px] text-[15px] font-semibold text-foreground", props.class)}>
+    <Text
+      class={cn(
+        "px-[4px] pb-[8px] text-[24px] leading-[38px] font-semibold text-foreground",
+        props.class,
+      )}
+    >
       {props.text ?? props.children}
     </Text>
   );

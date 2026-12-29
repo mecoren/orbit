@@ -199,7 +199,7 @@ impl BoardGroup {
 pub type TableSort = crate::logic::SortKey;
 
 /// 表格五列默认宽（GPUI `Column::default_width`：项目 96 / 标签 104 / 开始 96 / 截止 96 / 时长 58）。
-pub const TABLE_DEFAULT_WIDTHS: [f32; 5] = [96.0, 104.0, 96.0, 96.0, 58.0];
+pub const TABLE_DEFAULT_WIDTHS: [f32; 5] = [120.0, 140.0, 120.0, 120.0, 52.0];
 /// 表格五列最小宽（GPUI `Column::min_width`：项目/时长 48，其余 60）。
 pub const TABLE_COL_MIN_WIDTHS: [f32; 5] = [48.0, 60.0, 60.0, 60.0, 48.0];
 /// 表格列宽上限（GPUI `Column::max_width` 400）。

@@ -257,8 +257,9 @@ ok(
 // ── 6. R56：几何对齐/时间轴跨零点/启动探针/系统凭据库（可复跑静态守卫） ─────
 const settingsAdvanced = read("app/settings_advanced.tsx");
 ok(
-  "设置分区标题 15px semibold（Arke 卡内标题档）",
-  /export function SettingsTitle\([\s\S]*?text-\[15px\] font-semibold/.test(kit) &&
+  "设置分区页标题 24px semibold 行高 38 下距 8（GPUI page_title）",
+  /export function SettingsTitle\([\s\S]*?text-\[24px\] leading-\[38px\] font-semibold/.test(kit) &&
+    /pb-\[8px\]/.test(kit) &&
     settings.includes("<SettingsTitle") &&
     settingsAdvanced.includes("<SettingsTitle") &&
     !settings.includes("<SmallTitle"),
@@ -634,9 +635,12 @@ ok(
     calendar.includes("h-[28px] items-center justify-center"),
 );
 ok(
-  "第 79 轮 U3/U4 列表信息密度与对比度/键盘焦点（逾期徽标/日期列宽/主题循环/Esc 项目菜单/持久化侧栏）",
+  "列表双行 56 高/元信息/行动作（逾期徽标、行尾 56 槽位、我的一天/收藏、主题循环、Esc 项目菜单、持久化侧栏）",
   ui.includes("已逾期") &&
-    ui.includes("w-[104px]") &&
+    ui.includes("h-[56px]") &&
+    ui.includes("w-[56px]") &&
+    ui.includes("我的一天") &&
+    ui.includes("toggleFavorite") &&
     ui.includes("formatMinutesShort") &&
     ui.includes("切换主题（当前") &&
     ui.includes("closeProjectContextMenu") &&

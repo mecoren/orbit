@@ -13,7 +13,7 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ScrollWithBar};
 
-const COLUMN_WIDTH: f32 = 248.0;
+const COLUMN_WIDTH: f32 = 288.0;
 /// 卡片高度估算（实测按 key 记忆后取代；首帧占位用）。
 const CARD_ESTIMATE: f32 = 88.0;
 
