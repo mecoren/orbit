@@ -1,8 +1,8 @@
 # 功能与流程对标表（Flutter → Compose Multiplatform）
 
-> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-28（第四十六轮三阶段收尾）。
+> 状态源：本文件。对照对象：`apps/mobile-flutter`（Flutter）。最近更新：2026-12-30（第四十八轮）。
 >
-> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc06 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
+> 历史说明：第十三至二十轮曾接入 SaltUI；第二十二轮首次移除（ADR 0018）；第二十六轮曾按当时口径恢复（ADR 0019，历史记录）；**第三十二轮（2026-12-20/21）最终移除 SaltUI 并全面切换 Miuix OS4 纯栈（ADR 0020，现行口径）**：唯一 UI 组件库为 Miuix 0.9.5-rc07 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`），无 SaltUI/Material3/shadcn/平台原生 UI 组件；主题走 `ThemeController`（默认 `#3482FF` 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 玻璃顶栏/底栏（`GlassTopAppBar` / `GlassNavigationBar`）、设置与外观页走 Miuix 偏好组件、模块根页 `HorizontalPager` 弹簧滑动切页、页面栈与转场走 `miuix-nav`（`NavDisplay` / 预测返回 / 侧滑返回 / 卡片展开）。
 > 说明：本文件 §一 中第十三/十四/二十六/二十七轮等历史小节保留当时决策沿革，不代表现行依赖口径。
 > 图例：✅ 已对齐主路径｜🟡 部分/有明确边界｜⛔ 未实现（原因见备注）
 
@@ -34,7 +34,7 @@
 | 节假日 | ✅ | 内置 2025–2026（NateScarlet/holiday-cn 快照）+ 设置页按年联网更新缓存；月历「休/班」标记 |
 | 左滑 / 右滑 | ✅ | 右滑完成/恢复、左滑删除（确认 + 可撤销），两向统一 56dp 阈值；回弹走 folmeSpring |
 | 拖拽排序 | ✅ | 手动排序档行尾手柄长按拖拽，落库 `reorderTasks`；支持撤销 |
-| 版本最新线（第二十七轮） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc06**（ui/blur/glass/preference/material/icons-symbol）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.0** + AndroidX activity 1.13.1 / fragment **1.9.2** / biometric 1.4.0（2026-12-20 最新可用版） |
+| 版本最新线（第四十八轮） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc07**（ui/blur/glass/nav/preference/material/icons-symbol）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.1** + AndroidX activity 1.13.1 / fragment **1.9.2** / biometric 1.4.0（2026-12-30 线上核验当前最新线，`deps-check.mjs` 常态化巡检） |
 | 主题与 OS4 视觉（第三十二轮） | ✅ | Miuix `ThemeController`（默认 #3482FF 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 `GlassTopAppBar` 渐进模糊顶栏、OS4 `GlassNavigationBar` 胶囊底栏、Miuix `Card`/偏好行设置页、外观页亮暗预览卡 + 主题色下拉 + 自定义取色、模块根页 `HorizontalPager` 左右滑动切页 |
 | 模块结构 | ✅ | AGP 9 官方拆分：`composeApp`(KMP 库) + `androidApp` + `desktopApp` |
 | MSI 安装包 | ✅ | `Orbit CMP-0.1.5.msi` **71,220,881 B**（jpackage + WiX 3.11；中文控制台需 `chcp 65001`） |
@@ -552,6 +552,14 @@
 | 常态化自动对标 · 夜间工作流与 13 门禁 | ✅ | 新增 `.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 / 北京时间 02:30 定时 + 手动：全量静态/发版门禁 + 13 项对标报告 + `cmp-scorecard.mjs --run --gate`；始终上传 `orbit-cmp-nightly-report` artifact 并写 Job Summary）；`parity-report.mjs` 扩至 **13 门禁**（新增 `version-monotonic --self-test`、`cmp-mobile --self-test`、`cmp-scorecard --self-test`）；`release-readiness.mjs` 增夜间工作流/第四十七轮计划断言与负向自检（10→**11 项**）；`mobile-cmp.yml` 触发路径纳入夜间工作流。 |
 | 纯 Miuix 纯度门禁 | ✅ | 删除 `OrbitComponents.kt` 未使用的 `BasicTextField` 导入；`style-check.mjs` 新增零基线规则禁止 `BasicTextField` 与平台原生对话框/Toast 回流（`basicText=0` / `nativeUi=0`）；依赖 2026-12-29 线上核验均仍为当前最新稳定线（Miuix 0.9.5-rc06 / CMP 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4 / Ktor 3.6.3 / datetime 0.9.1 / coroutines 1.11.0 / serialization 1.13.0 / cryptography 0.6.0 / activity 1.13.1 / fragment 1.9.2 / biometric 1.4.0）。 |
 | 用例与门禁 | ✅ | 新增/扩展 `Round47FeatureTest` 3 例、`Round47FeatureUiTest` 4 例；定向 24 例全绿；`style-check`（`basicText=0 nativeUi=0`）、`KTLINT_OK`、`PARITY_OK`、`release-readiness --self-test` 11 项、`parity-report` **13/13**；全量 `desktopTest --rerun-tasks` **501/501 ×2**（140 suites，0 fail/0 skip）；构建冒烟 Debug APK **20,509,566 B** / Release unsigned **4,230,301 B** / desktop app **136,580,555 B（247 文件）**；记分板 154 条 gate `SCORECARD_OK` 与自检 23/23。 |
+
+## 一之三十八、第四十八轮：依赖最新线与新鲜度常态化巡检（2026-12-30，阶段一）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖最新线（Miuix 0.9.5-rc07） | ✅ | Maven Central 2026-12-29 发布 0.9.5-rc07（7 模块同版本），由 rc06 升级：`gradle/libs.versions.toml`、`AboutContent` 开源组件 7 条、README/RELEASE 同步；`compileKotlinDesktop` 通过，定向回归（OrbitGlassTest / OrbitUiSmokeTest / SettingsSubpagesParityTest / Round47FeatureUiTest）全绿；其余依赖 2026-12-30 线上核验均为最新稳定线。 |
+| 依赖新鲜度常态化巡检 | ✅ | 新增 `scripts/deps-check.mjs`：解析 `libs.versions.toml` + Gradle wrapper，对照 Maven Central / Google Maven / services.gradle.org 元数据；SemVer 预发布排序、稳定通道忽略预览版、预发布通道允许新 rc/正式版、Miuix 7 模块取版本交集、元数据失败 fail-closed；`--self-test` 18 项正/负向断言、`--check` 实跑 13 项依赖 `DEPS_LATEST_OK`。 |
+| 门禁与夜间接线 | ✅ | `parity-report.mjs` 扩至 **14 项**（新增依赖新鲜度自检）；`mobile-cmp-nightly.yml` 每日实跑 `deps-check.mjs --check`；`release-readiness.mjs` 增脚本/夜间/文档/第 48 轮计划断言与负向自检（11→**12 项**）；`parity-check.mjs` 增第四十八轮阶段一锚点。 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

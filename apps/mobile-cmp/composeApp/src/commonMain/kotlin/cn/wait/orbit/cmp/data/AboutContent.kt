@@ -276,7 +276,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix UI",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "UI 组件主体（miuix-ui/core/squircle/icons-symbol）",
@@ -284,7 +284,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix Blur",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "官方原生背景模糊（页头/底栏/FAB）",
@@ -292,7 +292,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix Glass",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "OS4 玻璃组件（GlassTopAppBar / GlassNavigationBar / GlassDropdownPreference）",
@@ -308,7 +308,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix Preference",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "设置页偏好组件（ArrowPreference / SwitchPreference）",
@@ -316,7 +316,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix Material",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "主题与材质桥（ThemeController / Material 3 色板）",
@@ -324,7 +324,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix Icons Symbol",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "Miuix 符号图标依赖（OS4 顶栏/偏好组件配套）",
@@ -332,7 +332,7 @@ object AboutContent {
             ),
             OssComponent(
                 "Miuix Nav",
-                "0.9.5-rc06",
+                "0.9.5-rc07",
                 "Apache-2.0",
                 "https://github.com/compose-miuix-ui/miuix",
                 "原生页面导航与转场（NavDisplay / 预测返回 / 侧滑返回 / 卡片展开）",

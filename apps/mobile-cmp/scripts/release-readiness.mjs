@@ -52,6 +52,7 @@ function loadSources() {
     parityDoc: readApp('docs/PARITY.md'),
     plan: readApp('docs/PLAN-2026-12-21-round34.md'),
     plan47: readApp('docs/PLAN-2026-12-29-round47.md'),
+    plan48: readApp('docs/PLAN-2026-12-30-round48.md'),
     perfScript: readRepo('perf-metrics/cmp-mobile.mjs'),
     baseline: readRepo('perf-metrics/cmp-mobile-baselines.json'),
     scripts: {
@@ -65,6 +66,7 @@ function loadSources() {
       parityReport: existsApp('scripts/parity-report.mjs'),
       releaseRollback: existsApp('scripts/release-rollback.mjs'),
       betaVersion: existsApp('scripts/beta-version.mjs'),
+      depsCheck: existsApp('scripts/deps-check.mjs'),
     },
     ios: [
       'iosApp/iosApp/iOSApp.swift',
@@ -232,11 +234,12 @@ export function evaluate(s) {
   );
   check('发版文档：预览通道灰度与回滚完整', ['### 4.4', 'latest-cmp-beta.json', 'cmp-beta', 'beta-version.mjs'].every((k) => s.releaseDoc.includes(k)));
   check(
-    '夜间常态化对标工作流：定时 + 手动 + 13 项报告 + 记分板 + 报告归档',
+    '夜间常态化对标工作流：定时 + 手动 + 14 项报告 + 依赖巡检 + 记分板 + 报告归档',
     s.nightlyWorkflow.includes('schedule:') &&
       s.nightlyWorkflow.includes('cron:') &&
       s.nightlyWorkflow.includes('workflow_dispatch:') &&
       s.nightlyWorkflow.includes('parity-report.mjs --out build/parity-report.md') &&
+      s.nightlyWorkflow.includes('deps-check.mjs --check') &&
       s.nightlyWorkflow.includes('cmp-mobile.mjs --self-test') &&
       s.nightlyWorkflow.includes('cmp-scorecard.mjs --self-test') &&
       s.nightlyWorkflow.includes('cmp-scorecard.mjs --run --gate') &&
@@ -244,7 +247,17 @@ export function evaluate(s) {
       s.nightlyWorkflow.includes('GITHUB_STEP_SUMMARY'),
   );
   check('发版文档：夜间常态化对标机制说明', s.releaseDoc.includes('mobile-cmp-nightly.yml'));
+  check('发版文档：依赖新鲜度巡检说明', s.releaseDoc.includes('deps-check.mjs'));
   check('第四十七轮计划存在', Boolean(s.plan47) && s.plan47.includes('第四十七轮'));
+  check('第四十八轮计划存在', Boolean(s.plan48) && s.plan48.includes('第四十八轮') && s.plan48.includes('0.9.5-rc07'));
+  check(
+    '依赖新鲜度巡检脚本存在且可自检',
+    s.scripts.depsCheck &&
+      readApp('scripts/deps-check.mjs').includes('DEPS_SELF_TEST_OK') &&
+      readApp('scripts/deps-check.mjs').includes('DEPS_LATEST_OK') &&
+      readApp('scripts/deps-check.mjs').includes('evaluateDependencies'),
+  );
+  check('夜间工作流：依赖新鲜度巡检', s.nightlyWorkflow.includes('deps-check.mjs --check'));
 
   // 6. 对标治理物与依赖唯一性
   check('对标表与第三十四轮计划存在', s.parityDoc.includes('功能与流程对标表') && s.plan.includes('第三十四轮'));
@@ -363,6 +376,11 @@ function main() {
             .replace('cmp-scorecard.mjs --run --gate', 'cmp-scorecard.mjs --help')
             .replace('schedule:', 'push:'),
         }),
+      },
+      {
+        label: '夜间工作流缺依赖新鲜度巡检',
+        needle: '夜间工作流：依赖新鲜度巡检',
+        mutate: (s) => ({ ...s, nightlyWorkflow: s.nightlyWorkflow.replace('deps-check.mjs --check', 'deps-check.mjs --help') }),
       },
     ];
     let detected = 0;

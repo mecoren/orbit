@@ -52,6 +52,7 @@ const gates = [
     args: ['--self-test'],
     cmd: 'node ../../perf-metrics/cmp-scorecard.mjs --self-test',
   },
+  { name: '依赖新鲜度自检', script: 'deps-check.mjs', args: ['--self-test'] },
 ];
 
 function tailLine(text) {
@@ -61,7 +62,7 @@ function tailLine(text) {
     .filter(Boolean);
   if (!lines.length) return '(无输出)';
   // JVM / npm 警告可能落在 stderr 末尾；优先取带成功标记的那一行。
-  const marker = [...lines].reverse().find((l) => /(?:KTLINT_OK|PARITY_OK|TOKEN_PARITY_OK|VERSION_SYNC_OK|VERSION_MONOTONIC_OK|VERSION_MONOTONIC_SELF_TEST_OK|RELEASE_LOG_OK|RELEASE_READINESS_OK|RELEASE_ROLLBACK_SELF_TEST_OK|BETA_VERSION_SELF_TEST_OK|PERF_SELF_TEST_OK|SELF_TEST_OK)|通过/.test(l));
+  const marker = [...lines].reverse().find((l) => /(?:KTLINT_OK|PARITY_OK|TOKEN_PARITY_OK|VERSION_SYNC_OK|VERSION_MONOTONIC_OK|VERSION_MONOTONIC_SELF_TEST_OK|RELEASE_LOG_OK|RELEASE_READINESS_OK|RELEASE_ROLLBACK_SELF_TEST_OK|BETA_VERSION_SELF_TEST_OK|PERF_SELF_TEST_OK|DEPS_SELF_TEST_OK|DEPS_LATEST_OK|SELF_TEST_OK)|通过/.test(l));
   return (marker ?? lines[lines.length - 1]).slice(0, 180);
 }
 
@@ -128,9 +129,9 @@ const md = [
   '',
   '## 三、常态化机制',
   '',
-  '- 每次改动 / CI：`node scripts/parity-report.mjs`（13 项静态/发版门禁，含单调/回滚/预览/性能/记分板自检）、`token-parity`、`parity-check`、`style-check`、`ktlint-check`、`release-log-check`、`release-readiness`。',
+  '- 每次改动 / CI：`node scripts/parity-report.mjs`（14 项静态/发版门禁，含单调/回滚/预览/性能/记分板/依赖新鲜度自检）、`token-parity`、`parity-check`、`style-check`、`ktlint-check`、`release-log-check`、`release-readiness`。',
   '- 发版前：`mobile-cmp-release.yml` 强校验版本/单调/签名/三端构建/清单；灰度与回滚见 `docs/RELEASE.md` §4。',
-  '- 夜间常态化（每日 UTC 18:30 / 北京时间 02:30）：`.github/workflows/mobile-cmp-nightly.yml` 定时跑全量静态门禁 + 13 项对标报告 + `cmp-scorecard --run --gate`，始终上传 `orbit-cmp-nightly-report` artifact 并写 Job Summary。',
+  '- 夜间常态化（每日 UTC 18:30 / 北京时间 02:30）：`.github/workflows/mobile-cmp-nightly.yml` 定时跑全量静态门禁 + 14 项对标报告 + `deps-check.mjs --check` 依赖新鲜度巡检 + `cmp-scorecard --run --gate`，始终上传 `orbit-cmp-nightly-report` artifact 并写 Job Summary。',
   '- 本报告由 `scripts/parity-report.mjs` 生成；CI 将 `build/parity-report.md` 作为 artifact 上传，每轮计划文档回写验证读数。',
   '',
 ].join('\n');
