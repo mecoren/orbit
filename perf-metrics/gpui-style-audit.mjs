@@ -468,6 +468,19 @@ ok(
     /this\.select_range\(id, cx\)/.test(read("app/matrix_view.rs")) &&
     /search_index_pinyin_full_and_initials_match_list_scan/.test(pureLogic),
 );
+ok(
+  "UI 表现力 3.0（跨视图完成反馈 + 详情/设置切换轻过渡）",
+  /completion_flash_seq/.test(read("app/task_row.rs")) &&
+    /completion_flash_seq/.test(read("app/kanban_view.rs")) &&
+    /completion_flash_seq/.test(read("app/matrix_view.rs")) &&
+    /kanban-completion-flash/.test(read("app/kanban_view.rs")) &&
+    /matrix-completion-flash/.test(read("app/matrix_view.rs")) &&
+    /detail-switch/.test(read("app/detail_pane.rs")) &&
+    /settings-section-switch/.test(read("views/settings.rs")) &&
+    /pub const SWITCH_MS/.test(read("ui/motion.rs")) &&
+    /pub fn switch_reveal/.test(read("ui/motion.rs")) &&
+    /switch_reveal_light_transition_primitive/.test(pureLogic),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

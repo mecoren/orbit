@@ -5286,6 +5286,22 @@ fn search_index_pinyin_full_and_initials_match_list_scan() {
 }
 
 #[test]
+fn switch_reveal_light_transition_primitive() {
+    use orbit_gpui::ui::motion::{SWITCH_MS, switch_reveal};
+    assert_eq!(SWITCH_MS, 160);
+    assert_eq!(switch_reveal(0.), (0.60, 4.));
+    let (opacity, offset) = switch_reveal(1.);
+    assert!((opacity - 1.).abs() < f32::EPSILON);
+    assert_eq!(offset, 0.);
+    let (mid_opacity, mid_offset) = switch_reveal(0.5);
+    assert!(mid_opacity > 0.60 && mid_opacity < 1.);
+    assert!(mid_offset > 0. && mid_offset < 4.);
+    // 越界进度夹紧到端点，避免过冲/负值造成抖动。
+    assert_eq!(switch_reveal(-1.), (0.60, 4.));
+    assert_eq!(switch_reveal(2.), (1., 0.));
+}
+
+#[test]
 fn spring_direction_and_pop_motion_primitives() {
     use orbit_gpui::ui::motion::{
         MotionDirection, flash_opacity, pop_scale, spring_progress, spring_slide_offset,

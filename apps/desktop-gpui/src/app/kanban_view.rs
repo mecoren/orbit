@@ -813,6 +813,27 @@ impl OrbitApp {
                         }
                         card = card.child(meta.child(right));
                     }
+                    // R72 跨视图完成反馈：刚完成的看板卡片与列表行同口径浅底淡出一次。
+                    if let Some(seq) = self.completion_flash_seq(id, done) {
+                        let selected_bg = selected.then(|| p.accent_soft());
+                        let accent = p.accent;
+                        return card
+                            .with_animation(
+                                ("kanban-completion-flash", seq),
+                                Animation::new(motion::duration(std::time::Duration::from_millis(
+                                    motion::POP_MS,
+                                )))
+                                .with_easing(motion::spring_ease()),
+                                move |card, delta| {
+                                    let progress = motion::spring_progress(delta);
+                                    let base = selected_bg.unwrap_or_else(|| {
+                                        accent.opacity(0.20 * motion::flash_opacity(progress))
+                                    });
+                                    card.bg(base).border_color(accent)
+                                },
+                            )
+                            .into_any_element();
+                    }
                     card.into_any_element()
                 })
                 .collect();
