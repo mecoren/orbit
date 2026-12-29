@@ -10,14 +10,14 @@ use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, FocusHandle, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent, ScrollHandle,
-    ScrollSource, TestAppContext, TouchPhase, Window, div, point, px,
+    ScrollSource, Subscription, TestAppContext, TouchPhase, Window, div, point, px,
 };
 use orbit_gpui::theme::Palette;
 use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuHostGlobal, MenuItem};
 use orbit_gpui::ui::splitter::{self, ResizeGuide, SplitPointer, SplitPreview, SplitSide};
 use orbit_gpui::ui::widgets::{self, ButtonKind};
 use orbit_gpui::views::command_palette::CommandPalette;
-use orbit_gpui::views::date_picker::DatePicker;
+use orbit_gpui::views::date_picker::{DatePicker, DatePickerEvent};
 
 struct CounterView {
     clicks: Rc<Cell<usize>>,
@@ -1157,5 +1157,322 @@ fn occluded_floating_layer_blocks_background_click_passthrough(cx: &mut TestAppC
         cx.update(|_, cx| view.read(cx).background_hits.get()),
         1,
         "浮层外背景点击应正常生效"
+    );
+}
+
+// ───────────────────────── 日期弹层滚轮分区与时间行排列 ─────────────────────────
+
+/// 本地日期时间 → 毫秒（日期弹层初始值/期望写回值）。
+fn picker_local_ms(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+    use chrono::TimeZone as _;
+    chrono::Local
+        .with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .single()
+        .expect("测试时间应为合法本地时间")
+        .timestamp_millis()
+}
+
+/// 日期弹层测试宿主：捕获 `Picked` 结果，用最终写回值验证滚轮/点击链路。
+struct PickerWheelDemo {
+    picker: Entity<DatePicker>,
+    picked: Rc<Cell<Option<i64>>>,
+    _sub: Subscription,
+}
+
+impl PickerWheelDemo {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let picker = cx.new(|cx| DatePicker::new(window, cx));
+        let picked = Rc::new(Cell::new(None));
+        let sink = picked.clone();
+        let sub = cx.subscribe(&picker, move |_, _, event: &DatePickerEvent, _| {
+            if let DatePickerEvent::Picked(value) = event {
+                sink.set(*value);
+            }
+        });
+        Self {
+            picker,
+            picked,
+            _sub: sub,
+        }
+    }
+}
+
+impl Render for PickerWheelDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().relative().size_full().child(self.picker.clone())
+    }
+}
+
+fn open_picker_wheel_demo<'a>(
+    cx: &'a mut TestAppContext,
+    initial: i64,
+) -> (Entity<PickerWheelDemo>, &'a mut gpui::VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| PickerWheelDemo::new(window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let picker = view.read(cx).picker.clone();
+        picker.update(cx, |picker, cx| picker.open(Some(initial), "截止日期", cx));
+        window.draw(cx).clear(cx);
+    });
+    (view, cx)
+}
+
+fn picker_center(cx: &mut gpui::VisualTestContext, selector: &'static str) -> (f32, f32) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("selector `{selector}` 未渲染或缺少 debug_selector"));
+    (f32::from(bounds.center().x), f32::from(bounds.center().y))
+}
+
+fn picker_scroll(cx: &mut gpui::VisualTestContext, selector: &'static str, delta_y: f32) {
+    let (x, y) = picker_center(cx, selector);
+    cx.update(|window, cx| {
+        dispatch_scroll_event(
+            window,
+            x,
+            y,
+            ScrollDelta::Pixels(point(px(0.), px(delta_y))),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn picker_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let (x, y) = picker_center(cx, selector);
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, x, y, false, cx);
+        dispatch_pointer_down(window, x, y, 1, cx);
+        dispatch_pointer_up(window, x, y, cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn picker_picked(cx: &mut gpui::VisualTestContext, view: &Entity<PickerWheelDemo>) -> Option<i64> {
+    cx.update(|_, cx| view.read(cx).picked.get())
+}
+
+/// 时/分各自滚轮 ±1 档：扫时不动分、扫分不动时。
+#[gpui::test]
+fn date_picker_hour_and_minute_wheel_are_independent(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-hour-input", 120.);
+    picker_scroll(&mut cx, "picker-minute-input", -120.);
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 3, 15, 11, 29)),
+        "时滚轮 +1、分滚轮 -1 应互不影响"
+    );
+}
+
+/// 组内按钮与单位文字同样命中本组滚轮（整组区域独立响应）。
+#[gpui::test]
+fn date_picker_time_group_wheel_covers_buttons_and_unit_label(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-hour-next", 120.);
+    picker_scroll(&mut cx, "picker-minute-unit", -120.);
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 3, 15, 11, 29)),
+        "悬停加号/分钟单位滚轮也应各调本单位"
+    );
+}
+
+/// 时/分区域滚轮不得冒泡到卡片翻月。
+#[gpui::test]
+fn date_picker_time_wheel_does_not_switch_calendar_month(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-hour-input", 120.);
+    picker_scroll(&mut cx, "picker-minute-input", 120.);
+    // 2026-03 周一开头网格 index 2 = 2 月 25 日；若漏到卡片翻月会变成 4 月 1 日。
+    picker_click(&mut cx, "picker-day-2");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 2, 25, 11, 31)),
+        "时/分滚轮应吞掉事件，不得串扰月历翻月"
+    );
+}
+
+/// 月钮滚轮只步进 1 个月（不能被卡片全局滚轮再翻一次），且不影响时分。
+#[gpui::test]
+fn date_picker_month_trigger_wheel_steps_single_month(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-month-trigger", 120.);
+    // 2026-04 周一开头网格 index 2 = 4 月 1 日；若双倍步进到 5 月则 index 2 = 4 月 29 日。
+    picker_click(&mut cx, "picker-day-2");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 4, 1, 10, 30)),
+        "月钮滚轮应仅 +1 月且保持 10:30"
+    );
+}
+
+/// 月钮向下滚过 1 月应跨年回到上年 12 月。
+#[gpui::test]
+fn date_picker_month_trigger_wheel_rolls_over_year(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 1, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-month-trigger", -120.);
+    // 2025-12 周一开头网格 index 0 = 12 月 1 日。
+    picker_click(&mut cx, "picker-day-0");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2025, 12, 1, 10, 30)),
+        "月钮滚轮应跨年回退到 2025-12"
+    );
+}
+
+/// 年钮滚轮只步进 1 年（月份不变、不串扰翻月）。
+#[gpui::test]
+fn date_picker_year_trigger_wheel_steps_single_year(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-year-trigger", -120.);
+    // 2025-03 网格 index 5 = 3 月 1 日；若串扰翻月到 2 月则 index 5 = 2 月 1 日。
+    picker_click(&mut cx, "picker-day-5");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2025, 3, 1, 10, 30)),
+        "年钮滚轮应仅 -1 年且保持月份/时间"
+    );
+}
+
+/// 年钮向上滚越过 2100 上限时应钳制在 2100，不得出现 2101。
+#[gpui::test]
+fn date_picker_year_trigger_wheel_clamps_at_max_year(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2100, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-year-trigger", 120.);
+    // 2100-03 周一开头网格 index 14 = 3 月 15 日。
+    picker_click(&mut cx, "picker-day-14");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2100, 3, 15, 10, 30)),
+        "年钮滚轮应在 2100 上限钳制"
+    );
+}
+
+/// 月面板展开时悬停月钮滚轮仍只切月（证明月钮自身热点独立生效，不靠卡片兜底）。
+#[gpui::test]
+fn date_picker_month_trigger_wheel_works_with_month_panel_open(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_click(&mut cx, "picker-month-trigger");
+    picker_scroll(&mut cx, "picker-month-trigger", 120.);
+    picker_click(&mut cx, "picker-month-trigger");
+    picker_click(&mut cx, "picker-day-2");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 4, 1, 10, 30)),
+        "月面板展开时月钮滚轮也应切到 4 月"
+    );
+}
+
+/// 月面板展开时滚轮切月，收起面板后可见新月且时分不变。
+#[gpui::test]
+fn date_picker_month_panel_wheel_switches_month(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_click(&mut cx, "picker-month-trigger");
+    picker_scroll(&mut cx, "picker-month-panel", 120.);
+    picker_click(&mut cx, "picker-month-trigger");
+    picker_click(&mut cx, "picker-day-2");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 4, 1, 10, 30)),
+        "月面板滚轮应切到 4 月且不改时分"
+    );
+}
+
+/// 年面板展开时滚轮翻 12 年一页（2021–2032 → 2033–2044）。
+#[gpui::test]
+fn date_picker_year_panel_wheel_pages_years(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_click(&mut cx, "picker-year-trigger");
+    picker_scroll(&mut cx, "picker-year-panel", 120.);
+    // 2035 只有翻页后才会出现在面板里；选择它后点 2035-03-15（index 17）。
+    picker_click(&mut cx, "picker-year-option-2035");
+    picker_click(&mut cx, "picker-day-17");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2035, 3, 15, 10, 30)),
+        "年面板滚轮应翻 12 年页并允许选到 2035"
+    );
+}
+
+/// 滚轮落在月历格上仍沿用原有翻月行为。
+#[gpui::test]
+fn date_picker_calendar_wheel_still_switches_month(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-day-20", 120.);
+    picker_click(&mut cx, "picker-day-2");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 4, 1, 10, 30)),
+        "月历格滚轮应仍翻到 4 月"
+    );
+}
+
+/// 时间行顺序固定为 `− [输入] + 单位` × 2，两组同一行。
+#[gpui::test]
+fn date_picker_time_row_orders_minus_input_plus_unit_groups(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (_view, mut cx) = open_picker_wheel_demo(cx, initial);
+    let order = [
+        "picker-hour-prev",
+        "picker-hour-input",
+        "picker-hour-next",
+        "picker-hour-unit",
+        "picker-minute-prev",
+        "picker-minute-input",
+        "picker-minute-next",
+        "picker-minute-unit",
+    ];
+    let centers: Vec<(f32, f32)> = order.iter().map(|s| picker_center(&mut cx, s)).collect();
+    for (win, selector) in centers.windows(2).zip(&order[1..]) {
+        assert!(
+            win[0].0 < win[1].0,
+            "时间行应为 − 输入 + 单位 − 输入 + 单位，{selector} 位置不对：{centers:?}"
+        );
+    }
+    let baseline_y = centers[0].1;
+    for ((_, y), selector) in centers.iter().zip(order) {
+        assert!(
+            (y - baseline_y).abs() < 2.,
+            "{selector} 应与时间行其它控件同一水平线：{centers:?}"
+        );
+    }
+}
+
+/// 重排后按钮步长口径不变：小时 ±1、分钟 ±15。
+#[gpui::test]
+fn date_picker_time_buttons_keep_unit_step_after_reorder(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_click(&mut cx, "picker-hour-next");
+    picker_click(&mut cx, "picker-minute-prev");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 3, 15, 11, 15)),
+        "小时 + 按钮应 +1、分钟 − 按钮应 -15 分钟"
     );
 }

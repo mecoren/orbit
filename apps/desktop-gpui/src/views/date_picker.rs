@@ -8,8 +8,9 @@
 //! R60 对齐 Tauri 两处能力：
 //! - 纯日期模式（`open_date_only`，开始日期 / 保存筛选器 / 重复结束日）：
 //!   隐藏时分行，确定返回本地零点。
-//! - 头部「‹ 月选择 年选择 ›」+ 滚轮切月（24px/150ms 节流，复用 `ui::wheel::WheelPager`）；
-//!   年面板 1900–2100 按 12 年分页。
+//! - 头部「‹ 月选择 年选择 ›」+ 滚轮分区（24px/150ms 节流，复用 `ui::wheel::WheelPager`）：
+//!   月历/月钮/月面板切月、年钮 ±1 年、年面板翻 12 年页、时/分两组各自 ±1；
+//!   各热点独立累积并吞掉滚轮事件，互不串扰。年面板 1900–2100 按 12 年分页。
 //!
 //! 交互口径：点日期只改日期、保留已有时分；确定才写回；遮罩/取消关闭不写回；
 //! 今日高亮、选中主题色实心。
@@ -76,6 +77,52 @@ enum PickerPanel {
     Year,
 }
 
+/// 滚轮热点：每个区域独立累积与节流，互不串扰（下标即 `#[repr(usize)]` 判别值）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+enum WheelZone {
+    /// 月历/卡片空白：翻显示月。
+    Calendar = 0,
+    /// 头部月钮：±1 月。
+    MonthTrigger,
+    /// 月面板：±1 月（面板保持展开）。
+    MonthPanel,
+    /// 头部年钮：±1 年（1900–2100 钳制）。
+    YearTrigger,
+    /// 年面板：±12 年翻页。
+    YearPanel,
+    /// 小时组：每档 ±1 时。
+    Hour,
+    /// 分钟组：每档 ±1 分（± 按钮仍 15 分一档）。
+    Minute,
+}
+
+impl WheelZone {
+    const COUNT: usize = 7;
+}
+
+/// 单个滚轮热点的累积器与冷却期尾随任务。
+#[derive(Default)]
+struct WheelSlot {
+    pager: crate::ui::wheel::WheelPager,
+    task: Option<Task<()>>,
+}
+
+/// 单个时间单位组（`− [输入框] + 单位`）。
+struct TimeUnitSpec {
+    zone: WheelZone,
+    unit: &'static str,
+    group_id: &'static str,
+    unit_debug: &'static str,
+    input_debug: &'static str,
+    prev_id: &'static str,
+    next_id: &'static str,
+    prev_aria: &'static str,
+    next_aria: &'static str,
+    /// ± 按钮一次步进（时 1 / 分 15）；滚轮恒定每档 1。
+    button_step: i32,
+}
+
 /// 月历格预计算数据（同一显示月只算一次：本地日期、农历副标签、节假日）。
 #[derive(Clone)]
 struct PickerCell {
@@ -109,9 +156,8 @@ pub struct DatePicker {
     minute_prefill: Option<String>,
     /// 标题（「截止日期」/「开始日期」）。
     title: String,
-    /// 滚轮切月累积器与冷却期尾随任务。
-    wheel: crate::ui::wheel::WheelPager,
-    wheel_task: Option<Task<()>>,
+    /// 各滚轮热点独立的累积器与尾随任务（下标对应 `WheelZone`）。
+    wheel_zones: [WheelSlot; WheelZone::COUNT],
     /// 当前显示月的 42 格预计算（键 = 月首毫秒；切月/打开时重建）。
     grid: Option<(i64, Vec<PickerCell>)>,
     /// 焦点陷阱容器与关闭后归还目标。
@@ -171,8 +217,7 @@ impl DatePicker {
             hour_prefill: None,
             minute_prefill: None,
             title: "选择日期".to_string(),
-            wheel: crate::ui::wheel::WheelPager::default(),
-            wheel_task: None,
+            wheel_zones: std::array::from_fn(|_| WheelSlot::default()),
             grid: None,
             focus: cx.focus_handle(),
             previous_focus: None,
@@ -216,17 +261,23 @@ impl DatePicker {
         self.hour_prefill = Some(format!("{hour:02}"));
         self.minute_prefill = Some(format!("{minute:02}"));
         self.title = title.to_string();
-        self.wheel = crate::ui::wheel::WheelPager::default();
-        self.wheel_task = None;
+        self.reset_wheels();
         // 每次打开重新取样节假日/农历（快照可能刚刷新）。
         self.grid = None;
         cx.notify();
     }
 
+    /// 清空所有滚轮累积器并取消冷却期尾随任务（开关/确认/清除时调用）。
+    fn reset_wheels(&mut self) {
+        for slot in &mut self.wheel_zones {
+            *slot = WheelSlot::default();
+        }
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.panel = PickerPanel::Calendar;
-        self.wheel_task = None;
+        self.reset_wheels();
         cx.emit(DatePickerEvent::Closed);
         cx.notify();
     }
@@ -270,7 +321,7 @@ impl DatePicker {
         cx.notify();
     }
 
-    /// 步进分钟（15 分钟一档）：同样回写输入框。
+    /// 步进分钟（± 按钮 15 分钟一档、滚轮 1 分钟一档）：同样回写输入框。
     fn step_minute(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
         let current = self
             .minute_input
@@ -293,7 +344,7 @@ impl DatePicker {
             let value = Some(date_utils::start_of_day(self.day));
             self.open = false;
             self.panel = PickerPanel::Calendar;
-            self.wheel_task = None;
+            self.reset_wheels();
             cx.emit(DatePickerEvent::Picked(value));
             cx.notify();
             return;
@@ -322,7 +373,7 @@ impl DatePicker {
             .map(|dt| dt.timestamp_millis());
         self.open = false;
         self.panel = PickerPanel::Calendar;
-        self.wheel_task = None;
+        self.reset_wheels();
         cx.emit(DatePickerEvent::Picked(value));
         cx.notify();
     }
@@ -337,12 +388,30 @@ impl DatePicker {
         cx.notify();
     }
 
-    /// 卡片滚轮切月：与日历视图同一套 24px/150ms 前后沿节流。
-    fn handle_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.panel != PickerPanel::Calendar {
+    /// 按滚轮步数平移显示年（保留月份，钳制在 1900–2100）。
+    fn shift_view_year(&mut self, steps: i32, cx: &mut Context<Self>) {
+        if steps == 0 {
             return;
         }
-        use crate::ui::wheel::{DeltaUnit, Outcome};
+        let date = local_date(self.month);
+        let year = date
+            .year()
+            .saturating_add(steps)
+            .clamp(date_utils::PICKER_YEAR_MIN, date_utils::PICKER_YEAR_MAX);
+        if year == date.year() {
+            return;
+        }
+        let Some(next) = NaiveDate::from_ymd_opt(year, date.month(), 1).map(at_midnight) else {
+            return;
+        };
+        self.month = next;
+        self.year_page_start = date_utils::picker_year_page_start(year);
+        cx.notify();
+    }
+
+    /// 滚轮事件 → 纵向优先的像素位移（行/页折算同月历滚轮口径）。
+    fn wheel_delta_px(event: &ScrollEvent) -> f32 {
+        use crate::ui::wheel::DeltaUnit;
         let (unit, x, y) = match event.delta {
             ScrollDelta::Pixels(point) => {
                 (DeltaUnit::Pixels, f32::from(point.x), f32::from(point.y))
@@ -359,31 +428,110 @@ impl DatePicker {
                 }
             }
         };
-        let delta = crate::ui::wheel::delta_px(unit, x, y);
+        crate::ui::wheel::delta_px(unit, x, y)
+    }
+
+    /// 各区域滚轮统一入口：24px 累积 + 150ms 前后沿节流（同月历滚轮口径）。
+    ///
+    /// 热点区域命中即吞掉事件，避免冒泡到卡片再触发全局翻月；各区域使用独立
+    /// `WheelSlot`，在时/分/月/年之间快速切换滚动时余量与冷却互不影响。
+    fn handle_zone_wheel(
+        &mut self,
+        zone: WheelZone,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if zone == WheelZone::Calendar && self.panel != PickerPanel::Calendar {
+            return;
+        }
+        let delta = Self::wheel_delta_px(event);
         if delta.abs() < 0.5 {
+            // 热点区域的小幅抖动也要拦截，不能穿透到卡片翻月。
+            if zone != WheelZone::Calendar {
+                cx.stop_propagation();
+            }
             return;
         }
         cx.stop_propagation();
-        match self.wheel.input(delta, std::time::Instant::now()) {
+        use crate::ui::wheel::Outcome;
+        let index = zone as usize;
+        let outcome = self.wheel_zones[index]
+            .pager
+            .input(delta, std::time::Instant::now());
+        match outcome {
             Outcome::Step(0) => {}
-            Outcome::Step(steps) => self.shift_view_month(steps, cx),
+            Outcome::Step(steps) => self.apply_wheel_steps(zone, steps, window, cx),
             Outcome::Deferred(after) => {
-                if self.wheel_task.is_none() {
-                    self.wheel_task = Some(cx.spawn(async move |this, cx| {
+                if self.wheel_zones[index].task.is_none() {
+                    let task = cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(after).await;
-                        this.update(cx, |this, cx| {
-                            this.wheel_task = None;
-                            let steps = this.wheel.flush(std::time::Instant::now());
+                        this.update_in(cx, |this, window, cx| {
+                            let steps = {
+                                let slot = &mut this.wheel_zones[index];
+                                slot.task = None;
+                                slot.pager.flush(std::time::Instant::now())
+                            };
                             if steps != 0 && this.open {
-                                this.shift_view_month(steps, cx);
+                                this.apply_wheel_steps(zone, steps, window, cx);
                             }
                         })
                         .ok();
-                    }));
+                    });
+                    self.wheel_zones[index].task = Some(task);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// 按热点区域应用滚轮步数（每区只改自己的值）。
+    fn apply_wheel_steps(
+        &mut self,
+        zone: WheelZone,
+        steps: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match zone {
+            WheelZone::Calendar | WheelZone::MonthTrigger | WheelZone::MonthPanel => {
+                self.shift_view_month(steps, cx);
+                return;
+            }
+            WheelZone::YearTrigger => {
+                self.shift_view_year(steps, cx);
+                return;
+            }
+            WheelZone::YearPanel => {
+                self.year_page_start = self
+                    .year_page_start
+                    .saturating_add(steps.saturating_mul(12))
+                    .clamp(
+                        date_utils::PICKER_YEAR_MIN,
+                        date_utils::PICKER_YEAR_MAX - 11,
+                    );
+            }
+            WheelZone::Hour | WheelZone::Minute => {
+                self.step_time_unit(zone, steps, window, cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    /// 时间单位步进分派（按钮与滚轮共用；步长由调用方决定）。
+    fn step_time_unit(
+        &mut self,
+        zone: WheelZone,
+        delta: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if zone == WheelZone::Hour {
+            self.step_hour(delta, window, cx);
+        } else {
+            self.step_minute(delta, window, cx);
+        }
     }
 
     /// 单个日期格（月历 6×7）：公历日 + 农历/节气/节日副标签 + 休/班徽标（对齐 Tauri picker-calendar）。
@@ -403,6 +551,7 @@ impl DatePicker {
         let is_off_day = holiday.is_some_and(|(is_holiday, _)| *is_holiday);
         let mut cell_el = div()
             .id(("picker-day", index))
+            .debug_selector(move || format!("picker-day-{index}"))
             .role(Role::Button)
             .aria_label(SharedString::from(format!(
                 "{}年{}月{}日{}",
@@ -513,12 +662,19 @@ impl DatePicker {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.panel == kind;
+        let debug_id = if kind == PickerPanel::Month {
+            "picker-month-trigger"
+        } else {
+            "picker-year-trigger"
+        };
+        let zone = if kind == PickerPanel::Month {
+            WheelZone::MonthTrigger
+        } else {
+            WheelZone::YearTrigger
+        };
         div()
-            .id(if kind == PickerPanel::Month {
-                "picker-month-trigger"
-            } else {
-                "picker-year-trigger"
-            })
+            .id(debug_id)
+            .debug_selector(move || debug_id.to_string())
             .role(Role::Button)
             .aria_label(aria)
             .aria_toggled(active.into())
@@ -558,6 +714,10 @@ impl DatePicker {
                 };
                 cx.notify();
             }))
+            // 悬停月/年钮滚轮仅调自己，吞掉事件不再冒泡到卡片翻月。
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                this.handle_zone_wheel(zone, event, window, cx)
+            }))
             .into_any_element()
     }
 
@@ -565,7 +725,17 @@ impl DatePicker {
     fn month_panel(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let year = local_date(self.month).year();
         let current = local_date(self.month).month();
-        let mut grid = div().flex().flex_col().justify_center().gap(px(SPACE_SM));
+        let mut grid = div()
+            .id("picker-month-panel")
+            .debug_selector(|| "picker-month-panel".to_string())
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(SPACE_SM))
+            // 月面板展开时滚轮切月（面板保持展开），不与时分/年钮串扰。
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                this.handle_zone_wheel(WheelZone::MonthPanel, event, window, cx)
+            }));
         for row in 0..3 {
             let mut line = div().flex().justify_center().gap(px(SPACE_SM));
             for column in 0..4 {
@@ -674,6 +844,7 @@ impl DatePicker {
                 line = line.child(
                     div()
                         .id(("picker-year-option", year as usize))
+                        .debug_selector(move || format!("picker-year-option-{year}"))
                         .role(Role::Button)
                         .aria_label(SharedString::from(format!("{year}年")))
                         .aria_toggled(active.into())
@@ -717,11 +888,91 @@ impl DatePicker {
             grid = grid.child(line);
         }
         div()
+            .id("picker-year-panel")
+            .debug_selector(|| "picker-year-panel".to_string())
             .flex()
             .flex_col()
             .gap(px(SPACE_SM))
+            // 年面板展开时滚轮整页翻 12 年（与翻页按钮同边界）。
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                this.handle_zone_wheel(WheelZone::YearPanel, event, window, cx)
+            }))
             .child(nav)
             .child(grid)
+            .into_any_element()
+    }
+
+    /// 单个时间单位组：`− [输入框] + 单位`。
+    ///
+    /// 整组监听滚轮：悬停在按钮/输入框/单位任意处都按每档 1 步进本单位并吞掉事件，
+    /// 不冒泡到卡片翻月；± 按钮仍按 `button_step`（时 1 / 分 15）步进。
+    fn time_unit_group(
+        p: &Palette,
+        cx: &mut Context<Self>,
+        spec: TimeUnitSpec,
+        input: &Entity<InputState>,
+    ) -> AnyElement {
+        let zone = spec.zone;
+        let button_step = spec.button_step;
+        let group_id = spec.group_id;
+        let unit_debug = spec.unit_debug;
+        let input_debug = spec.input_debug;
+        let prev_id = spec.prev_id;
+        let next_id = spec.next_id;
+        let prev_aria = spec.prev_aria;
+        let next_aria = spec.next_aria;
+        let unit = spec.unit;
+
+        div()
+            .id(group_id)
+            .debug_selector(move || group_id.to_string())
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                this.handle_zone_wheel(zone, event, window, cx)
+            }))
+            .child(
+                widgets::icon_button(p, prev_id, "icons/minus.svg", 24., false)
+                    .debug_selector(move || prev_id.to_string())
+                    .aria_label(prev_aria)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.step_time_unit(zone, -button_step, window, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .debug_selector(move || input_debug.to_string())
+                    .w(px(44.))
+                    .h(px(30.))
+                    .px(px(6.))
+                    .rounded(px(crate::theme::radius_control()))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .child(
+                        div().flex().items_center().h_full().child(
+                            crate::ui::field::input(input)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                    ),
+            )
+            .child(
+                widgets::icon_button(p, next_id, "icons/plus.svg", 24., false)
+                    .debug_selector(move || next_id.to_string())
+                    .aria_label(next_aria)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.step_time_unit(zone, button_step, window, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .debug_selector(move || unit_debug.to_string())
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(unit),
+            )
             .into_any_element()
     }
 
@@ -781,85 +1032,46 @@ impl DatePicker {
             );
         }
 
+        // 时间行两组各自成块：`− [时] + 时` 与 `− [分] + 分`。
         let time_row = div()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(SPACE_XS))
-            .child(
-                widgets::icon_button(p, "picker-hour-prev", "icons/minus.svg", 24., false)
-                    .aria_label("上一小时")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.step_hour(-1, window, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .w(px(44.))
-                    .h(px(30.))
-                    .px(px(6.))
-                    .rounded(px(crate::theme::radius_control()))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.control)
-                    .child(
-                        div().flex().items_center().h_full().child(
-                            crate::ui::field::input(&self.hour_input)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child("时"),
-            )
-            .child(
-                widgets::icon_button(p, "picker-hour-next", "icons/plus.svg", 24., false)
-                    .aria_label("下一小时")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.step_hour(1, window, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .w(px(44.))
-                    .h(px(30.))
-                    .px(px(6.))
-                    .rounded(px(crate::theme::radius_control()))
-                    .border_1()
-                    .border_color(p.stroke)
-                    .bg(p.control)
-                    .child(
-                        div().flex().items_center().h_full().child(
-                            crate::ui::field::input(&self.minute_input)
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::font(FONT_TINY))
-                    .text_color(p.muted)
-                    .child("分"),
-            )
-            .child(
-                widgets::icon_button(p, "picker-minute-prev", "icons/minus.svg", 24., false)
-                    .aria_label("减少 15 分钟")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.step_minute(-15, window, cx)
-                    })),
-            )
-            .child(
-                widgets::icon_button(p, "picker-minute-next", "icons/plus.svg", 24., false)
-                    .aria_label("增加 15 分钟")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.step_minute(15, window, cx)
-                    })),
-            );
+            .gap(px(SPACE_MD))
+            .child(Self::time_unit_group(
+                p,
+                cx,
+                TimeUnitSpec {
+                    zone: WheelZone::Hour,
+                    unit: "时",
+                    group_id: "picker-hour-group",
+                    unit_debug: "picker-hour-unit",
+                    input_debug: "picker-hour-input",
+                    prev_id: "picker-hour-prev",
+                    next_id: "picker-hour-next",
+                    prev_aria: "上一小时",
+                    next_aria: "下一小时",
+                    button_step: 1,
+                },
+                &self.hour_input,
+            ))
+            .child(Self::time_unit_group(
+                p,
+                cx,
+                TimeUnitSpec {
+                    zone: WheelZone::Minute,
+                    unit: "分",
+                    group_id: "picker-minute-group",
+                    unit_debug: "picker-minute-unit",
+                    input_debug: "picker-minute-input",
+                    prev_id: "picker-minute-prev",
+                    next_id: "picker-minute-next",
+                    prev_aria: "减少 15 分钟",
+                    next_aria: "增加 15 分钟",
+                    button_step: 15,
+                },
+                &self.minute_input,
+            ));
 
         let header = div()
             .flex()
@@ -964,7 +1176,7 @@ impl DatePicker {
                             cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.open = false;
                                 this.panel = PickerPanel::Calendar;
-                                this.wheel_task = None;
+                                this.reset_wheels();
                                 cx.emit(DatePickerEvent::Picked(None));
                                 cx.notify();
                             }),
@@ -983,6 +1195,7 @@ impl DatePicker {
                             )
                             .child(
                                 widgets::button(p, "picker-confirm", "确定", ButtonKind::Primary)
+                                    .debug_selector(|| "picker-confirm".to_string())
                                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                         this.confirm(cx)
                                     })),
@@ -1014,8 +1227,8 @@ impl DatePicker {
                     // 卡片内按下/按键不再冒泡到遮罩（此前空 listener 不是吞事件）。
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| cx.stop_propagation()))
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        this.handle_wheel(event, cx)
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                        this.handle_zone_wheel(WheelZone::Calendar, event, window, cx)
                     }))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                         // 月历键盘：方向键按天/周移动（跨月自动翻月），Home/End 到
