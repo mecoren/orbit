@@ -13,6 +13,7 @@ import '../../core/theme/orbit_accents.dart';
 import '../../data/api/dto.dart';
 import '../../data/providers/bridge_provider.dart';
 import '../../shared/utils/sync_status_text.dart';
+import '../../shared/widgets/sync_status_button.dart' show syncCryptoStatusProvider;
 import '../../shared/widgets/shadcn/orbit_actions_sheet.dart'
     show bottomSheetMotion, bottomSheetTopShape;
 import '../../shared/widgets/shadcn/orbit_checkbox.dart';
@@ -116,7 +117,9 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
           _regionController.text = c.region;
           _usernameController.text = c.username;
           _basePathController.text = c.basePath.isEmpty ? 'orbit' : c.basePath;
-          _intervalMin = c.intervalMinutes;
+          // 0 是旧版关闭开关时错误持久化的值：回退到默认 60 分钟，避免重新开启后
+          // 保存 0 导致所有端定时同步静默失效
+          _intervalMin = c.intervalMinutes > 0 ? c.intervalMinutes : 60;
           _autoEnabled = c.autoSyncEnabled;
           _onChange = c.syncOnChange;
           _skipTls = c.skipTlsVerify;
@@ -130,6 +133,7 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
           _regionController.clear();
           _usernameController.clear();
           _passwordController.clear();
+          _sessionTokenController.clear();
           _basePathController.text = 'orbit';
           _intervalMin = 60;
           _autoEnabled = true;
@@ -160,7 +164,8 @@ class _SyncSettingsPageState extends ConsumerState<SyncSettingsPage> {
     'base_path': _basePathController.text.trim().isEmpty
         ? 'orbit'
         : _basePathController.text.trim(),
-    'interval_minutes': _autoEnabled ? _intervalMin : 0,
+    // 关闭开关时不把间隔清成 0（保留用户原选择；重新开启即可用）
+    'interval_minutes': _intervalMin,
     'auto_sync_enabled': _autoEnabled,
     'sync_on_change': _onChange,
     'skip_tls_verify': _skipTls,
@@ -551,6 +556,8 @@ class _SyncCryptoCardState extends ConsumerState<_SyncCryptoCard> {
     try {
       final s = await ref.read(orbitBridgeProvider).syncCryptoStatus();
       if (mounted) setState(() => _status = s);
+      // 同步更新标题栏云图标的加密状态缓存
+      ref.invalidate(syncCryptoStatusProvider);
     } catch (_) {
       // 状态查询失败保持原状（桌面同语义静默）
     }

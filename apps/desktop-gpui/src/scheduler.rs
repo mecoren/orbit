@@ -340,13 +340,24 @@ pub fn start_on_change_watcher(handle: tokio::runtime::Handle, deps: Deps) {
     handle.spawn(async move {
         let mut rx = orbit_core::eventbus::EVENT_BUS.subscribe();
         loop {
-            if rx.recv().await.is_err() {
-                return;
+            match rx.recv().await {
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    log::warn!("[scheduler] 事件总线积压，跳过 {skipped} 条事件后继续监听");
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
-            while matches!(
-                tokio::time::timeout(Duration::from_secs(5), rx.recv()).await,
-                Ok(Ok(_))
-            ) {}
+            loop {
+                match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped))) => {
+                        log::warn!("[scheduler] 防抖期间事件积压，跳过 {skipped} 条后继续");
+                        continue;
+                    }
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => return,
+                    Err(_) => break,
+                }
+            }
             run_on_change_sync(&deps).await;
         }
     });
@@ -366,7 +377,10 @@ async fn run_on_change_sync(deps: &Deps) {
         return;
     }
     if cloud_sync_api::is_running(engine) {
-        return;
+        // 引擎忙时等待空闲后补推，避免丢弃本轮修改
+        if !engine.wait_idle(60_000).await {
+            return;
+        }
     }
     let Some(config) = engine_config_of_record(&record) else {
         return;
@@ -379,7 +393,7 @@ async fn run_on_change_sync(deps: &Deps) {
         .join("attachments")
         .to_string_lossy()
         .into_owned();
-    if let Err(error) = cloud_sync_api::push_only(
+    match cloud_sync_api::push_only(
         engine,
         &config,
         SyncOrigin::Background,
@@ -388,7 +402,14 @@ async fn run_on_change_sync(deps: &Deps) {
     )
     .await
     {
-        log::debug!("[scheduler] on-change push failed: {error}");
+        Ok(result) if !result.errors.is_empty() => {
+            log::warn!(
+                "[scheduler] on-change partial failure: {}",
+                result.errors.join("；")
+            );
+        }
+        Ok(_) => {}
+        Err(error) => log::debug!("[scheduler] on-change push failed: {error}"),
     }
 }
 

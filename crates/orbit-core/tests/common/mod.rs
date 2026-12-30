@@ -636,22 +636,30 @@ fn iso8601(secs: i64) -> String {
 
 /// 最小 percent-decode（S3 query 里的 prefix 会把 `/` 编码成 `%2F`）
 fn percent_decode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    // 按字节收集再 UTF-8 解码（旧实现把每个字节 as char 塞回 String，
+    // 非 ASCII 的 %E4%B8%AD 会被拆成三个 Latin-1 字符导致中文前缀匹配必错）
+    let mut out: Vec<u8> = Vec::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
             let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
             if let Ok(v) = u8::from_str_radix(hex, 16) {
-                out.push(v as char);
+                out.push(v);
                 i += 3;
                 continue;
             }
         }
-        out.push(bytes[i] as char);
+        out.push(bytes[i]);
         i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn xml_escape_text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// 对象键 → 桶内相对键（兼容带/不带前导 `/` 的存储口径）
@@ -675,7 +683,8 @@ fn list(svc: &Svc, path: &str, query: &str) -> Reply {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
     );
     xml.push_str(&format!(
-        "<Name>{FAKE_BUCKET}</Name><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>"
+        "<Name>{FAKE_BUCKET}</Name><Prefix>{}</Prefix><IsTruncated>false</IsTruncated>",
+        xml_escape_text(&prefix)
     ));
     let mut matched: Vec<(&String, &Obj)> = st
         .objects
@@ -692,9 +701,9 @@ fn list(svc: &Svc, path: &str, query: &str) -> Reply {
         let obj_key = strip_bucket(key, &bucket_prefix).unwrap_or(key);
         xml.push_str(&format!(
             "<Contents><Key>{}</Key><LastModified>{}</LastModified><ETag>\"{}\"</ETag><Size>{}</Size></Contents>",
-            obj_key,
+            xml_escape_text(obj_key),
             iso8601(obj.mtime),
-            obj.etag,
+            xml_escape_text(&obj.etag),
             obj.bytes.len()
         ));
     }

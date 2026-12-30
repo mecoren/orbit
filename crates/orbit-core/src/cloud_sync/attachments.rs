@@ -364,6 +364,11 @@ pub async fn sync_attachments_push_with_limits(
         }
     }
 
+    if adapter.is_cancelled() {
+        return Err(CloudSyncError::Cancelled {
+            message: "用户取消同步".to_string(),
+        });
+    }
     Ok(result)
 }
 
@@ -456,12 +461,17 @@ pub async fn sync_attachments_pull_with_limits(
     //   - 账本有行但本地无明文 → 无法自愈，汇总一条 error 让 UI 可见；
     //   - 账本无行（新设备关联行先到、对象后到）→ 本轮差集负责拉取，不处理。
     let cloud_set: HashSet<&str> = cloud_hashes.iter().map(String::as_str).collect();
+    let cached_by_hash: std::collections::HashMap<&str, &crate::models::business::Attachment> =
+        local_cached
+            .iter()
+            .map(|a| (a.hash.as_str(), a))
+            .collect();
     let mut pending_reupload = 0u32;
     for hash in &active_refs {
         if cloud_set.contains(hash.as_str()) {
             continue;
         }
-        if let Some(row) = local_cached.iter().find(|a| &a.hash == hash) {
+        if let Some(row) = cached_by_hash.get(hash.as_str()) {
             // 已是待传（上轮标过）就不重复写库，防每轮同步写放大
             if row.is_uploaded == 0 {
                 continue;
@@ -479,15 +489,9 @@ pub async fn sync_attachments_pull_with_limits(
         .filter(|h| !cloud_set.contains(h.as_str()) && !local_set.contains(h.as_str()))
         .cloned()
         .collect();
-    let mut unrestorable = 0u32;
-    if !missing_without_local.is_empty() {
-        let rows = attachment_repo::get_by_hashes(db_pool, &missing_without_local)
-            .await
-            .map_err(|e| CloudSyncError::Database {
-                message: format!("查询缺失附件账本失败: {}", e),
-            })?;
-        unrestorable = rows.iter().filter(|a| a.is_local_cached == 0).count() as u32;
-    }
+    // 云端与本地都缺失的活跃引用即不可恢复（账本有行 is_local_cached=0 或
+    // 账本无行都算；旧实现只统计有账本行的一项，无账本记录被静默漏报）
+    let unrestorable = missing_without_local.len() as u32;
     if pending_reupload > 0 {
         log::warn!(
             "[attachments_pull] {} 个附件云端缺失但本地有副本，已置待重传（下轮 push 自愈）",
@@ -698,6 +702,11 @@ pub async fn sync_attachments_pull_with_limits(
         }
     }
 
+    if adapter.is_cancelled() {
+        return Err(CloudSyncError::Cancelled {
+            message: "用户取消同步".to_string(),
+        });
+    }
     Ok(result)
 }
 

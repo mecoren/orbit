@@ -47,14 +47,14 @@ async fn tick(app: &AppHandle) {
         return; // DB 未就绪（未初始化/迁移中），静默跳过
     };
     if let Err(e) = trash_api::maybe_purge_expired(&state.pool).await {
-        eprintln!("[trash-scheduler] TTL 清理失败（下轮重试）: {e}");
+        log::error!("[trash-scheduler] TTL 清理失败（下轮重试）: {e}");
     }
     // 日志表 TTL（30 天；notification/activity 两模块的 prune_old 已带测试）
     const LOG_TTL_DAYS: i64 = 30;
     if let Err(e) = notification_log_api::prune_old(&state.pool, LOG_TTL_DAYS).await {
-        eprintln!("[trash-scheduler] 通知日志 TTL 清理失败（下轮重试）: {e}");
+        log::error!("[trash-scheduler] 通知日志 TTL 清理失败（下轮重试）: {e}");
     }
     if let Err(e) = activity_log_api::prune_old(&state.pool, LOG_TTL_DAYS).await {
-        eprintln!("[trash-scheduler] 活动日志 TTL 清理失败（下轮重试）: {e}");
+        log::error!("[trash-scheduler] 活动日志 TTL 清理失败（下轮重试）: {e}");
     }
 }

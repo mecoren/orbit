@@ -107,11 +107,30 @@ pub async fn export_v2_to_file(
 
     match result {
         Ok(size) => {
-            // 原子落位：先删旧目标再 rename（Windows rename 不覆盖已存在文件）
+            // P2-9：先备份旧目标再替换，替换失败可恢复——避免「先删旧目标、
+            // rename 前崩溃」丢失已有同名备份的窗口（Windows rename 不覆盖）。
+            let mut backup: Option<std::path::PathBuf> = None;
             if target.exists() {
-                std::fs::remove_file(target)?;
+                let bak = target.with_extension(format!(
+                    "orsync.bak-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                ));
+                std::fs::rename(target, &bak)?;
+                backup = Some(bak);
             }
-            std::fs::rename(&tmp, target)?;
+            if let Err(e) = std::fs::rename(&tmp, target) {
+                if let Some(bak) = backup {
+                    let _ = std::fs::rename(&bak, target);
+                }
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.into());
+            }
+            if let Some(bak) = backup {
+                let _ = std::fs::remove_file(bak);
+            }
             Ok((size, table_counts))
         }
         Err(e) => {

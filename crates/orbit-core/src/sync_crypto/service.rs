@@ -516,13 +516,62 @@ impl SyncCryptoService {
         })?;
         let data_key = aes_gcm_decrypt(&master_key, &encrypted, &nonce)?;
 
+        // P1-5：v2 元数据的 encrypted_data_key 是验证子，导入路径必须做与
+        // unlock_v2 相同的「重派生一致性」校验，否则伪造 key_derivation=v2
+        // 的 bundle 可落盘，下次启动 unlock_v2 永久校验失败。
+        let data_key = if bundle.key_derivation.as_deref() == Some(KEY_DERIVATION_V2) {
+            let (_, derived) = derive_data_key_v2(sync_password)?;
+            if data_key != derived {
+                return Err(SyncCryptoError::Meta {
+                    message: "v2 元数据校验失败：导入的包装 Data Key 与密码派生结果不一致"
+                        .to_string(),
+                });
+            }
+            derived
+        } else {
+            data_key
+        };
+
         // 覆盖本地元数据
         save_sync_crypto_meta(&self.app_data_dir, bundle).map_err(|e| SyncCryptoError::Meta {
             message: e.to_string(),
         })?;
 
         self.set_data_key(data_key.clone());
+        // 导入成功即解锁：与 init/unlock/change_sync_password 一致地缓存密码，
+        // 否则 core 契约出现 is_unlocked=true 但备份等密码级 API 报未解锁。
+        self.cache_password(sync_password);
         Ok(data_key)
+    }
+
+    /// 判断某份云端 bundle 在给定密码下解出的 Data Key 是否与本机当前 Data Key 相同
+    ///
+    /// 用于 bundle_io 迁移判定：本地仅做了 KDF 迭代升级/重新包装导致 meta 与云端
+    /// 不一致时，Data Key 实际未变，应上传本地 meta 修复云端而不是走覆盖导入
+    /// （后者会被 F33 单调不降级守卫拒绝，导致同步永久阻塞）。
+    pub fn bundle_matches_local_data_key(
+        &self,
+        bundle: &SyncCryptoMeta,
+        sync_password: &str,
+    ) -> Result<bool, SyncCryptoError> {
+        let Some(local_key) = self.get_data_key() else {
+            return Ok(false);
+        };
+        let key = if bundle.key_derivation.as_deref() == Some(KEY_DERIVATION_V2) {
+            let (_, derived) = derive_data_key_v2(sync_password)?;
+            derived
+        } else {
+            match self.decrypt_data_key_internal(sync_password, bundle) {
+                Ok(k) => k,
+                // 密码不同 / bundle 损坏 → 不是同一把 Key，交由正常导入/守卫流程
+                Err(_) => return Ok(false),
+            }
+        };
+        Ok(key.len() == local_key.len()
+            && key
+                .iter()
+                .zip(local_key.iter())
+                .all(|(a, b)| a == b))
     }
 
     // ==================== 内部辅助方法 ====================

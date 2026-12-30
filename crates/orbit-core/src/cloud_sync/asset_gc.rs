@@ -185,6 +185,12 @@ pub async fn delete_cloud_assets(
         objects.iter().map(|o| (o.hash.as_str(), o)).collect();
 
     for hash in hashes {
+        if !crate::crypto::sha256::is_sha256_hex(hash) {
+            result
+                .errors
+                .push(format!("拒绝非法附件 hash（需 64 位小写 sha256 hex）: {hash}"));
+            continue;
+        }
         if referenced.contains(hash) {
             result.skipped_referenced += 1;
             continue;

@@ -2857,12 +2857,18 @@ pub fn sync_engine(
     if let Some(engine) = SYNC_ENGINE.get() {
         return Ok(engine.clone());
     }
+    let crypto = sync_crypto(data_dir);
     let engine = orbit_core::api::cloud_sync_api::create_engine(
         pool.clone(),
-        sync_crypto(data_dir),
+        crypto.clone(),
         data_dir,
         std::sync::Arc::new(RuneProgressSender),
     );
+    if crypto.is_unlocked()
+        && let Some(password) = crate::keystore::read_cached_sync_password()
+    {
+        engine.set_sync_password(password);
+    }
     Ok(SYNC_ENGINE.get_or_init(|| engine).clone())
 }
 
@@ -2959,6 +2965,16 @@ pub fn sync_crypto_status(data_dir: &Path) -> (bool, bool) {
     (svc.has_sync_password(), svc.is_unlocked())
 }
 
+/// 把同步密码挂载到已创建的引擎（解锁/初始化/导入/恢复后统一调用）
+///
+/// P1-3：此前只有改密路径设置，普通解锁后 `engine.sync_password` 恒为 None，
+/// 导致同步前自动备份被跳过、v1 跨设备 Data Key 导入被跳过。
+fn attach_engine_password(password: &str) {
+    if let Some(engine) = SYNC_ENGINE.get() {
+        engine.set_sync_password(password.to_string());
+    }
+}
+
 /// 首次设置同步密码（生成 Data Key 并持久化 meta）。
 pub fn sync_crypto_init(data_dir: &Path, password: &str) -> Result<(), String> {
     sync_crypto(data_dir)
@@ -2966,6 +2982,7 @@ pub fn sync_crypto_init(data_dir: &Path, password: &str) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| format!("[sync_crypto] {error}"))?;
     crate::keystore::cache_sync_password(password);
+    attach_engine_password(password);
     Ok(())
 }
 
@@ -2976,6 +2993,7 @@ pub fn sync_crypto_unlock(data_dir: &Path, password: &str) -> Result<(), String>
         .map(|_| ())
         .map_err(|error| format!("[sync_crypto] {error}"))?;
     crate::keystore::cache_sync_password(password);
+    attach_engine_password(password);
     Ok(())
 }
 
@@ -3004,9 +3022,12 @@ pub fn restore_sync_session(data_dir: &Path) {
     let Some(password) = crate::keystore::read_cached_sync_password() else {
         return;
     };
-    if let Err(error) = svc.unlock(&password) {
-        log::warn!("[sync_crypto] 缓存密码恢复失败，清除缓存: {error}");
-        crate::keystore::clear_cached_sync_password();
+    match svc.unlock(&password) {
+        Ok(_) => attach_engine_password(&password),
+        Err(error) => {
+            log::warn!("[sync_crypto] 缓存密码恢复失败，清除缓存: {error}");
+            crate::keystore::clear_cached_sync_password();
+        }
     }
 }
 
@@ -3038,6 +3059,7 @@ pub fn sync_import_bundle_json(
         .import_crypto_bundle(&meta, password, force)
         .map(|_| {
             crate::keystore::cache_sync_password(password);
+            attach_engine_password(password);
         })
         .map_err(|error| match error {
             orbit_core::sync_crypto::SyncCryptoError::LocalMetaExists => {
@@ -3056,6 +3078,7 @@ pub fn sync_upgrade_v2(data_dir: &Path, password: &str) -> Result<(), String> {
         .upgrade_to_v2(password)
         .map(|_| {
             crate::keystore::cache_sync_password(password);
+            attach_engine_password(password);
         })
         .map_err(|error| format!("[sync_crypto] {error}"))
 }
@@ -3115,8 +3138,21 @@ pub async fn sync_change_password(
         svc.change_sync_password(old_password, new_password)
             .map_err(|error| format!("[sync_crypto] {error}"))?;
         engine.set_sync_password(new_password.to_string());
+        if let Some(record) = sync_config_record(pool).await?
+            && let Some(config) =
+                orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+            && let Err(e) = cloud_sync_api::upload_crypto_bundle(engine, &config).await
+        {
+            if svc.change_sync_password(new_password, old_password).is_ok() {
+                engine.set_sync_password(old_password.to_string());
+            }
+            return Err(format!(
+                "[{}] v1 改密后更新云端配置失败，已回滚本机密码：{e}",
+                e.category_tag()
+            ));
+        }
         crate::keystore::cache_sync_password(new_password);
-        return Ok("同步密码已修改（v1：仅重新包装 Data Key，无需重传）".to_string());
+        return Ok("同步密码已修改（v1：重新包装 Data Key 并更新云端配置）".to_string());
     }
 
     let record = sync_config_record(pool)
@@ -3250,7 +3286,26 @@ pub async fn sync_disconnect(pool: &SqlitePool, data_dir: &Path) -> Result<(), S
     orbit_core::cloud_sync::state::SyncStateStore::new(data_dir)
         .clear()
         .map_err(|error| format!("[other] 清空同步状态失败：{error}"))?;
+    // P2-19：断开后清除钥匙串缓存与引擎密码
+    crate::keystore::clear_cached_sync_password();
+    if let Some(engine) = SYNC_ENGINE.get() {
+        engine.clear_sync_password();
+    }
     Ok(())
+}
+
+/// 部分模块失败（Ok(errors 非空)）必须上抛为失败，供调度器退避与 UI 如实展示
+fn reject_partial_errors(
+    result: &orbit_core::cloud_sync::engine::SyncResult,
+) -> Result<(), String> {
+    if result.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "[sync] 部分模块同步失败：{}",
+            result.errors.join("；")
+        ))
+    }
 }
 
 /// 立即执行一次完整同步；返回可读摘要。
@@ -3281,6 +3336,7 @@ pub async fn run_sync(
     if result.skipped {
         return Ok("已有同步在进行，已跳过".to_string());
     }
+    reject_partial_errors(&result)?;
     Ok(format!(
         "同步完成：推送 {} 个模块 / 拉取 {} 个，附件 +{} / -{}，冲突 {}，耗时 {}ms",
         result.pushed_modules,
@@ -3333,6 +3389,7 @@ async fn run_push_only_origin(
     if result.skipped {
         return Ok("已有同步在进行，已跳过".to_string());
     }
+    reject_partial_errors(&result)?;
     Ok(format!(
         "已推送 {} 个模块，附件 +{}，耗时 {}ms",
         result.pushed_modules, result.uploaded_attachments, result.duration_ms
@@ -3366,6 +3423,7 @@ pub async fn run_pull_then_push(
     if result.skipped {
         return Ok("已有同步在进行，已跳过".to_string());
     }
+    reject_partial_errors(&result)?;
     Ok(format!(
         "已拉取 {} 个模块并推送 {} 个，附件 +{} / -{}，冲突 {}，耗时 {}ms",
         result.pulled_modules,
@@ -3407,7 +3465,7 @@ pub async fn auto_sync_once(pool: &SqlitePool, data_dir: &Path) -> Result<(), St
     }
     let device_id = orbit_core::context::require_device_id()?;
     let attachments = data_dir.join("attachments").to_string_lossy().into_owned();
-    cloud_sync_api::sync_now(
+    let result = cloud_sync_api::sync_now(
         &engine,
         &config,
         SyncOrigin::Background,
@@ -3415,8 +3473,8 @@ pub async fn auto_sync_once(pool: &SqlitePool, data_dir: &Path) -> Result<(), St
         &attachments,
     )
     .await
-    .map(|_| ())
-    .map_err(|error| format!("[{}] {error}", error.category_tag()))
+    .map_err(|error| format!("[{}] {error}", error.category_tag()))?;
+    reject_partial_errors(&result)
 }
 
 /// 启动同步（与 GPUI `startup_sync` 同语义）：配置存在且已解锁时延迟约 1.5s
@@ -3440,7 +3498,8 @@ async fn auto_sync_once_force(pool: &SqlitePool, data_dir: &Path) -> Result<(), 
         return Ok(());
     }
     let engine = sync_engine(pool, data_dir)?;
-    run_sync(&engine, &record, data_dir).await.map(|_| ())
+    run_sync(&engine, &record, data_dir).await?;
+    Ok(())
 }
 
 pub async fn sync_history(

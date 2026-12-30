@@ -125,11 +125,18 @@ class _SyncConflictsPageState extends ConsumerState<SyncConflictsPage> {
   }
 
   Future<void> _clear() async {
+    var total = _rows.length;
+    try {
+      total = await ref.read(orbitBridgeProvider).syncConflictCount(null);
+    } catch (_) {
+      // 查总数失败时退化为当前列表条数，不阻塞确认流程
+    }
+    if (!mounted) return;
     final confirmed = await showConfirmBottomSheet(
       context,
       title: '清空冲突记录？',
       message:
-          '将删除全部 ${_rows.length} 条本地冲突记录，此操作不可撤销。'
+          '将删除全部 $total 条本地冲突记录（含已处置），此操作不可撤销。'
           '记录仅存于本机，不影响任务数据与云同步。',
       confirmLabel: '清空',
       destructive: true,
@@ -189,7 +196,7 @@ class _SyncConflictsPageState extends ConsumerState<SyncConflictsPage> {
                           _filterChip('全部', null),
                           const Spacer(),
                           OrbitButton.text(
-                            onPressed: (_busy || _rows.isEmpty) ? null : _clear,
+                            onPressed: _busy ? null : _clear,
                             child: Text(
                               '清空',
                               style: TextStyle(color: colors.destructive),

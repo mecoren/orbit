@@ -87,6 +87,14 @@ impl V2Header {
         nonce_base.copy_from_slice(&data[16..28]);
         let iterations = u32::from_be_bytes([data[28], data[29], data[30], data[31]]);
         let frame_plain_max = u32::from_be_bytes([data[32], data[33], data[34], data[35]]);
+        // 读侧硬上限：头部未加密，不得信任其声明的帧大小（否则 u32::MAX 可诱导
+        // 约 4GiB 预分配）。写入方当前声明 4MiB，留 4 倍余量兼容未来升级。
+        const MAX_FRAME_PLAIN_ON_READ: u32 = 16 * 1024 * 1024;
+        if frame_plain_max == 0 || frame_plain_max > MAX_FRAME_PLAIN_ON_READ {
+            return Err(FullSyncBackupError::InvalidFormat(format!(
+                "v2 header 帧明文上限非法：{frame_plain_max}（允许 1..={MAX_FRAME_PLAIN_ON_READ}）"
+            )));
+        }
         Ok(Self {
             salt,
             nonce_base,
@@ -265,10 +273,20 @@ impl<R: Read> FrameReader<R> {
     /// 读下一帧明文；到文件尾返回 `Ok(None)`
     pub fn next_frame(&mut self) -> FullSyncBackupResult<Option<Vec<u8>>> {
         let mut seq_bytes = [0u8; 8];
-        match self.inner.read_exact(&mut seq_bytes) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e.into()),
+        let mut filled = 0usize;
+        while filled < seq_bytes.len() {
+            match self.inner.read(&mut seq_bytes[filled..]) {
+                // 只有「一字节都没读到」才是正常 EOF；读到 1..7 字节后 EOF 是截断帧
+                Ok(0) if filled == 0 => return Ok(None),
+                Ok(0) => {
+                    return Err(FullSyncBackupError::InvalidFormat(
+                        "v2 帧序号被截断（文件尾部不完整）".into(),
+                    ));
+                }
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
         let seq = u64::from_be_bytes(seq_bytes);
         // 帧序号必须严格递增：防重排/重放
@@ -341,6 +359,16 @@ pub fn write_records<W: Write>(
     let mut n = 0usize;
     for rec in records {
         let line = serde_json::to_vec(&rec)?;
+        // 单条记录必须装进一帧：FrameWriter::write 在缓冲满时会自动落帧，
+        // 超大记录会被拆成多帧，而导入侧按帧独立解析 JSON 必然失败。
+        // 宁可在导出时明确报错，也不产出「导出成功但无法恢复」的备份。
+        if line.len() + 1 > writer.frame_plain_max {
+            return Err(FullSyncBackupError::InvalidFormat(format!(
+                "单条记录超过帧上限（{} + 1 > {}），无法写入 v2 备份",
+                line.len(),
+                writer.frame_plain_max
+            )));
+        }
         writer.write(&line)?;
         writer.write(b"\n")?;
         writer.flush_frame()?; // 记录边界落帧：一条记录不跨帧
@@ -543,6 +571,31 @@ mod tests {
         let mut reader = FrameReader::new(Cursor::new(out), "pw").unwrap();
         let err = reader.next_frame().unwrap_err();
         assert!(err.to_string().contains("超上限"), "{err}");
+    }
+
+    #[test]
+    fn header_rejects_absurd_frame_plain_max() {
+        // P1-14：明文头声明的帧上限必须有硬上限，否则可诱导约 4GiB 预分配
+        let header = V2Header {
+            salt: [1u8; 16],
+            nonce_base: [2u8; 12],
+            iterations: TEST_ITER,
+            frame_plain_max: u32::MAX,
+        };
+        let err = V2Header::from_bytes(&header.to_bytes()).unwrap_err();
+        assert!(err.to_string().contains("帧明文上限非法"), "{err}");
+    }
+
+    #[test]
+    fn truncated_frame_sequence_is_rejected_not_eof() {
+        // P2-12：文件尾只剩 1..7 字节帧序号必须报截断错误，而非静默 Ok(None)
+        let sink = Cursor::new(Vec::new());
+        let writer = FrameWriter::new(sink, "pw", TEST_ITER, FRAME_PLAIN_MAX).unwrap();
+        let mut out = writer.finish().unwrap().into_inner();
+        out.extend_from_slice(&[0u8; 3]);
+        let mut reader = FrameReader::new(Cursor::new(out), "pw").unwrap();
+        let err = reader.next_frame().unwrap_err();
+        assert!(err.to_string().contains("截断"), "{err}");
     }
 
     #[test]

@@ -142,6 +142,13 @@ pub struct Manifest {
     pub tombstones: BTreeMap<String, TombstoneIndex>,
     /// 设备 → 同步检查点
     pub devices: BTreeMap<String, DeviceCheckpoint>,
+    /// 本轮清单写入的唯一令牌（写后回读校验防「他端并发覆盖后同 epoch/设备」误判）
+    ///
+    /// P1-8：部分服务端（阿里云 OSS 等）不支持原子 If-Match，push 只能在 HEAD 后
+    /// 普通 PUT；写后回读若只看 epoch+device_id，另一端同 epoch 写入后本端仍可能
+    /// 读到自己的旧值。随机写令牌让「是否为自己这一笔写入」的判定更严格。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_token: Option<String>,
 }
 
 impl Manifest {
@@ -155,6 +162,7 @@ impl Manifest {
             tables: BTreeMap::new(),
             tombstones: BTreeMap::new(),
             devices: BTreeMap::new(),
+            write_token: None,
         }
     }
 

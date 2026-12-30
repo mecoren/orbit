@@ -727,6 +727,10 @@ impl SyncEngine {
         result.uploaded_attachments = att_push.uploaded;
         result.errors.extend(att_push.errors);
 
+        // N33：附件推送是最后阶段，收尾前再查一次取消，避免取消被附件项级错误
+        // 收集吞掉后仍发 Done 并返回 Ok。
+        self.check_cancel()?;
+
         result.duration_ms = start.elapsed().as_millis() as u64;
 
         // 4. 发送完成事件
@@ -836,6 +840,8 @@ impl SyncEngine {
             .await?;
         result.uploaded_attachments = att_push.uploaded;
         result.errors.extend(att_push.errors);
+
+        self.check_cancel()?;
 
         result.duration_ms = start.elapsed().as_millis() as u64;
 
@@ -996,6 +1002,8 @@ impl SyncEngine {
             .await?;
         result.uploaded_attachments = att_push.uploaded;
         result.errors.extend(att_push.errors);
+
+        self.check_cancel()?;
 
         result.duration_ms = start.elapsed().as_millis() as u64;
 
@@ -1575,7 +1583,7 @@ impl SyncEngine {
     /// 调用时机：`sync_now`/`pull_then_push` 的 `acquire_lock` 成功后、
     /// 首个 push/pull 之前。`push_only`（修改后立即同步）不调用本方法
     /// （频率高，备份开销大）。
-    async fn backup_before_sync(&self, result: &mut SyncResult) {
+    async fn backup_before_sync(&self, _result: &mut SyncResult) {
         // 同步密码未缓存时跳过前置备份（未解锁场景；解锁态校验由
         // export_full_sync_backup 内部 ensure_unlocked 兜底）
         if self.get_sync_password().is_none() {
@@ -1613,8 +1621,10 @@ impl SyncEngine {
         match backup_result {
             Ok(_) => log::info!("[backup_before_sync] 同步前备份成功"),
             Err(e) => {
-                log::info!("[backup_before_sync] 同步前备份失败，继续同步: {}", e);
-                result.errors.push(format!("同步前备份失败: {}", e));
+                // P1-10：前置备份是宽松的旁路步骤，失败不能塞进 result.errors
+                // （那会让整轮同步被判 failed、阻塞 last_synced_at 守卫线并弹错误态）。
+                // 保留日志可观测，不转化为同步失败。
+                log::warn!("[backup_before_sync] 同步前备份失败，继续同步: {e}");
             }
         }
     }

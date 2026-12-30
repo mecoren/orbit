@@ -96,7 +96,11 @@ class SyncOnChangeScheduler {
       if (!config.syncOnChange || !config.autoSyncEnabled) return; // 开关未开
       final crypto = await _bridge.syncCryptoStatus();
       if (!crypto.hasPassword || !crypto.isUnlocked) return; // 未解锁
-      if (await _bridge.cloudSyncIsRunning()) return; // 引擎忙：本轮让位
+      if (await _bridge.cloudSyncIsRunning()) {
+        // P1-13：引擎忙时不能直接丢弃本轮编辑——标记脏，finally 会补排一轮
+        _dirtyDuringPush = true;
+        return;
+      }
       final result = await _bridge.cloudSyncPushOnly(origin: pushOrigin);
       pushed = true;
       debugPrint('[SyncOnChange] push_only 推送 ${result.pushedModules} 模块 / '

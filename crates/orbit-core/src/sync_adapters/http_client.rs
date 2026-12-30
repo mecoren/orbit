@@ -165,6 +165,28 @@ impl HttpClient {
         }))
     }
 
+    /// 发起 GET 并把「等待响应头」纳入总超时（响应体读取由 client 的
+    /// read_timeout 按 chunk 约束）。P0-5：此前 GET 三处全裸 `.send()`，
+    /// 服务端接受连接不回响应头会永久挂住同步锁。
+    async fn get_send(
+        &self,
+        url: &str,
+        headers: reqwest::header::HeaderMap,
+    ) -> Result<reqwest::Response, SyncError> {
+        let budget = self.control_timeout();
+        match tokio::time::timeout(budget, self.client.get(url).headers(headers).send()).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(e)) => Err(SyncError::Network {
+                message: transport_message("GET 请求", &e),
+                retryable: true,
+            }),
+            Err(_) => Err(SyncError::Network {
+                message: format!("GET 请求等待响应头超时（{}s）", self.timeout_secs),
+                retryable: true,
+            }),
+        }
+    }
+
     /// 带重试的 GET 请求
     ///
     /// 限流场景（429 / 坚果云 503 BlockedTemporarily）不进行 HTTP 级重试，
@@ -180,29 +202,32 @@ impl HttpClient {
         let mut last_error = None;
 
         for attempt in 0..=self.max_retries {
-            match self.client.get(url).headers(headers.clone()).send().await {
+            match self.get_send(url, headers.clone()).await {
                 Ok(response) => {
                     if response.status().is_success() {
-                        return response.bytes().await.map_err(|e| SyncError::Network {
-                            message: format!("读取响应体失败: {e}"),
-                            retryable: false,
-                        });
+                        match response.bytes().await {
+                            Ok(bytes) => return Ok(bytes),
+                            // 响应体读取中途失败属瞬态网络错误：标可重试并走 HTTP 重试
+                            Err(e) => {
+                                last_error = Some(SyncError::Network {
+                                    message: format!("读取响应体失败: {e}"),
+                                    retryable: true,
+                                });
+                            }
+                        }
+                    } else {
+                        let status = response.status();
+                        let body = response.text().await.unwrap_or_default();
+                        let error = SyncError::from_http_status(status.as_u16(), &body);
+                        // 限流错误不进行 HTTP 级重试，交由业务级 with_retry 处理
+                        if !error.is_retryable() || error.is_rate_limited() {
+                            return Err(error);
+                        }
+                        last_error = Some(error);
                     }
-                    let status = response.status();
-                    let body = response.text().await.unwrap_or_default();
-                    let error = SyncError::from_http_status(status.as_u16(), &body);
-                    // 限流错误不进行 HTTP 级重试，交由业务级 with_retry 处理
-                    if !error.is_retryable() || error.is_rate_limited() {
-                        return Err(error);
-                    }
-                    last_error = Some(error);
                 }
                 Err(e) => {
-                    let error = SyncError::Network {
-                        message: transport_message("GET 请求", &e),
-                        retryable: true,
-                    };
-                    last_error = Some(error);
+                    last_error = Some(e);
                 }
             }
 
@@ -249,13 +274,10 @@ impl HttpClient {
                 0
             };
 
-            let response = match self.client.get(url).headers(headers.clone()).send().await {
+            let response = match self.get_send(url, headers.clone()).await {
                 Ok(response) => response,
                 Err(e) => {
-                    last_error = Some(SyncError::Network {
-                        message: transport_message("GET 请求", &e),
-                        retryable: true,
-                    });
+                    last_error = Some(e);
                     if attempt < self.max_retries {
                         tokio::time::sleep(Duration::from_millis(100 * 2u64.pow(attempt))).await;
                     }
@@ -578,7 +600,7 @@ impl HttpClient {
         let mut last_error = None;
 
         for attempt in 0..=self.max_retries {
-            match self.client.get(url).headers(headers.clone()).send().await {
+            match self.get_send(url, headers.clone()).await {
                 Ok(response) => {
                     if response.status().is_success() {
                         let token = response
@@ -586,25 +608,27 @@ impl HttpClient {
                             .get(reqwest::header::ETAG)
                             .and_then(|v| v.to_str().ok())
                             .and_then(crate::sync_adapters::traits::normalize_etag);
-                        let bytes = response.bytes().await.map_err(|e| SyncError::Network {
-                            message: format!("读取响应体失败: {e}"),
-                            retryable: false,
-                        })?;
-                        return Ok((bytes, token));
+                        match response.bytes().await {
+                            Ok(bytes) => return Ok((bytes, token)),
+                            Err(e) => {
+                                last_error = Some(SyncError::Network {
+                                    message: format!("读取响应体失败: {e}"),
+                                    retryable: true,
+                                });
+                            }
+                        }
+                    } else {
+                        let status = response.status();
+                        let body = response.text().await.unwrap_or_default();
+                        let error = SyncError::from_http_status(status.as_u16(), &body);
+                        if !error.is_retryable() || error.is_rate_limited() {
+                            return Err(error);
+                        }
+                        last_error = Some(error);
                     }
-                    let status = response.status();
-                    let body = response.text().await.unwrap_or_default();
-                    let error = SyncError::from_http_status(status.as_u16(), &body);
-                    if !error.is_retryable() || error.is_rate_limited() {
-                        return Err(error);
-                    }
-                    last_error = Some(error);
                 }
                 Err(e) => {
-                    last_error = Some(SyncError::Network {
-                        message: transport_message("GET 请求", &e),
-                        retryable: true,
-                    });
+                    last_error = Some(e);
                 }
             }
 

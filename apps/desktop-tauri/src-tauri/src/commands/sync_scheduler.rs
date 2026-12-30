@@ -75,19 +75,35 @@ pub fn sync_on_change_watcher_start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut rx = orbit_core::eventbus::EVENT_BUS.subscribe();
         loop {
-            // 等待首个业务变更事件；总线关闭则退出
-            if rx.recv().await.is_err() {
-                return;
+            // 等待首个业务变更事件；Lagged 只丢历史不终止监听（P1-6），仅 Closed 退出
+            match rx.recv().await {
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    log::warn!(
+                        "[sync-scheduler] 事件总线积压，跳过 {skipped} 条事件后继续监听"
+                    );
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
             // 防抖窗口：持续到来的事件不断重置等待
-            while matches!(
-                tokio::time::timeout(
+            loop {
+                match tokio::time::timeout(
                     std::time::Duration::from_secs(ON_CHANGE_DEBOUNCE_SECS),
                     rx.recv(),
                 )
-                .await,
-                Ok(Ok(_))
-            ) {}
+                .await
+                {
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped))) => {
+                        log::warn!(
+                            "[sync-scheduler] 防抖期间事件积压，跳过 {skipped} 条后继续"
+                        );
+                        continue;
+                    }
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => return,
+                    Err(_) => break,
+                }
+            }
             run_on_change_sync(&app).await;
         }
     });
@@ -114,7 +130,10 @@ async fn run_on_change_sync(app: &AppHandle) {
         return;
     };
     if cloud_sync_api::is_running(&engine) {
-        return; // 全量同步进行中，无需重复推
+        // P1-13：引擎忙时等待其空闲后再补推，而不是直接丢弃本轮修改
+        if !engine.wait_idle(60_000).await {
+            return;
+        }
     }
     let config = match sync_runtime::engine_config_of_record(&record) {
         Ok(Some(c)) => c,
@@ -134,7 +153,7 @@ async fn run_on_change_sync(app: &AppHandle) {
         Ok(dir) => sync_runtime::attachments_dir(&dir),
         Err(_) => return,
     };
-    if let Err(e) = cloud_sync_api::push_only(
+    match cloud_sync_api::push_only(
         &engine,
         &config,
         SyncOrigin::Background,
@@ -143,11 +162,20 @@ async fn run_on_change_sync(app: &AppHandle) {
     )
     .await
     {
-        // F35：走 log 而非 stderr——打包 GUI 丢弃 stderr，后台同步失败
-        // 在 app_log.log 必须留痕（tauri-plugin-log 已注册 LogDir target）
-        log::warn!("[sync-on-change] push 失败: {e}");
-        if e.is_key_mismatch_error() {
-            let _ = app.emit("sync-key-mismatch", ());
+        Ok(result) if !result.errors.is_empty() => {
+            log::warn!(
+                "[sync-on-change] 部分模块推送失败: {}",
+                result.errors.join("；")
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            // F35：走 log 而非 stderr——打包 GUI 丢弃 stderr，后台同步失败
+            // 在 app_log.log 必须留痕（tauri-plugin-log 已注册 LogDir target）
+            log::warn!("[sync-on-change] push 失败: {e}");
+            if e.is_key_mismatch_error() {
+                let _ = app.emit("sync-key-mismatch", ());
+            }
         }
     }
 }
@@ -233,13 +261,24 @@ async fn tick(app: &AppHandle) {
     // F24：last_synced_at 回写已收口到 core 引擎漏斗（record_incremental_history），
     // 壳层不再各自推进账本——未来的壳也不可能再忘记这个判据
     match result {
-        Ok(_) => {
+        Ok(r) if r.errors.is_empty() => {
             CONSECUTIVE_FAILURES.store(0, Ordering::Relaxed);
             NEXT_ATTEMPT_MS.store(0, Ordering::Relaxed);
         }
-        Err(e) => {
+        other => {
+            // P1-9：Ok 但 errors 非空属部分失败，同样计入退避，避免 60s 死循环
+            let (message, key_mismatch) = match other {
+                Ok(r) => (
+                    format!("部分模块同步失败: {}", r.errors.join("；")),
+                    false,
+                ),
+                Err(e) => {
+                    let km = e.is_key_mismatch_error();
+                    (e.to_string(), km)
+                }
+            };
             // F35：同 sync-on-change，日志落 app_log.log
-            log::warn!("[sync-scheduler] 自动同步失败: {e}");
+            log::warn!("[sync-scheduler] 自动同步失败: {message}");
             let failures = CONSECUTIVE_FAILURES
                 .load(Ordering::Relaxed)
                 .saturating_add(1);
@@ -252,7 +291,7 @@ async fn tick(app: &AppHandle) {
                 "[sync-scheduler] 连续失败 {failures} 次，下轮自动同步退避 {}s",
                 backoff_ms / 1000
             );
-            if e.is_key_mismatch_error() {
+            if key_mismatch {
                 let _ = app.emit("sync-key-mismatch", ());
             }
         }

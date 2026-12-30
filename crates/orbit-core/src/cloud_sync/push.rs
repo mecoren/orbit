@@ -245,6 +245,9 @@ async fn push_all_impl(
 
     let mut result = PushResult::default();
     let mut cas_attempt = 0u32;
+    // P0-2：force（rekey）轮原地覆盖分桶前的旧对象备份，任一表失败/取消/清单
+    // 未落定时按逆序恢复，避免留下「新 Key 分桶 + 旧 Key 清单」的混合态。
+    let mut force_rollbacks: Vec<(String, Option<Bytes>)> = Vec::new();
 
     loop {
         // 1. 读远端清单（顺带拿并发令牌与原始密文，后者用于保留回滚点）
@@ -279,6 +282,7 @@ async fn push_all_impl(
                     force,
                     scan,
                     &state.undeletable_chunks,
+                    &mut force_rollbacks,
                 )
                 .await,
             );
@@ -320,8 +324,21 @@ async fn push_all_impl(
             }
         }
 
+        // N33：取消优先于表级错误隔离——取消属于用户主动操作，不能被包成普通失败
+        if adapter.is_cancelled() {
+            if force && !force_rollbacks.is_empty() {
+                restore_force_rollbacks(adapter, &force_rollbacks).await;
+            }
+            return Err(CloudSyncError::Cancelled {
+                message: "用户取消同步".to_string(),
+            });
+        }
+
         // 全部表失败：不上传清单（避免"说谎的清单"）
         if !tables.is_empty() && attempt.failed_modules as usize == tables.len() {
+            if force && !force_rollbacks.is_empty() {
+                restore_force_rollbacks(adapter, &force_rollbacks).await;
+            }
             return Err(CloudSyncError::Other {
                 message: format!(
                     "全部 {} 张表 push 失败，未更新清单: {:?}",
@@ -338,6 +355,11 @@ async fn push_all_impl(
         // 失败被引到恢复页。故此检查必须在**写清单之前**：此前它放在
         // `engine::rekey_cloud_reencrypt_inner` 里，位于本函数返回之后，防线落空。
         if require_all_tables_ok && attempt.failed_modules > 0 {
+            // P0-2：把本轮已被新 Key 覆盖的桶恢复成旧密文，云端保持「旧 Key 清单 +
+            // 旧 Key 分桶」的一致性（否则壳层回滚密码后仍解不开被覆盖的桶）。
+            if !force_rollbacks.is_empty() {
+                restore_force_rollbacks(adapter, &force_rollbacks).await;
+            }
             return Err(CloudSyncError::Other {
                 message: format!(
                     "rekey 全量重传有 {} 个模块失败，已在写入清单前中断（云端清单与 config \
@@ -352,7 +374,10 @@ async fn push_all_impl(
         // 水位线——否则这些桶下轮被 `bucket_is_unchanged`（行数相等 + 无晚于
         // 水位线的行）判为「逐字节一致」而永久跳过，本地编辑静默漏传。
         // 与 F24 对 `last_synced_at` 建立的「不干净轮次不推进」纪律同源。
-        let round_clean = attempt.failed_modules == 0;
+        // P0-1：被 Pull 失败跳过（skip_tables）的表同样没有上传，其本地编辑若
+        // 落在本轮 clock_mark 之前，推进水位线后会被永久判干净而漏传——故
+        // 跳过表同样视为本轮不干净（与 failed_modules 同口径）。
+        let round_clean = attempt.failed_modules == 0 && skip_tables.is_empty();
 
         // N39：核对备忘合并（两条保存路径都要带上，否则「不可剔除」的结论每轮重算）
         let merged_undeletable =
@@ -399,6 +424,10 @@ async fn push_all_impl(
         new_manifest.epoch = remote_manifest.epoch + 1;
         new_manifest.device_id = device_id.to_string();
         new_manifest.updated_at = now_ms();
+        // 本次写入的唯一令牌：写入后回读必须同时匹配 epoch / device_id / token
+        let write_token =
+            crate::crypto::sha256::sha256_hex(&crate::crypto::random_bytes(16));
+        new_manifest.write_token = Some(write_token.clone());
         // F52：`last_synced_at` 仅作诊断（本次 push 时刻）；水位线依据是本机账本里
         // 记录的「最后一次成功 pull 时刻」——push_only/rekey 不 pull，故不会抬高它
         new_manifest.touch_device(device_id, now_ms(), state.last_pulled_at);
@@ -432,7 +461,15 @@ async fn push_all_impl(
         let mut conflict_reason: Option<String> = None;
         if outcome == UploadOutcome::PreconditionFailed {
             conflict_reason = Some("清单前置条件失败".to_string());
-        } else if !verify_manifest_write(adapter, &data_key, new_manifest.epoch, device_id).await? {
+        } else if !verify_manifest_write(
+            adapter,
+            &data_key,
+            new_manifest.epoch,
+            device_id,
+            &write_token,
+        )
+        .await?
+        {
             // 服务端忽略条件头时的兜底：回读发现不是自己的版本
             conflict_reason = Some("清单写后校验发现他端写入".to_string());
         }
@@ -446,6 +483,10 @@ async fn push_all_impl(
                     "{reason}：并发冲突重试 {cas_attempt} 次仍未成功，本轮保留本地待下轮同步"
                 );
                 log::warn!("[push] {msg}");
+                // 清单未落定：force 轮已覆盖的桶必须回滚，否则留下新旧 Key 混合态
+                if force && !force_rollbacks.is_empty() {
+                    restore_force_rollbacks(adapter, &force_rollbacks).await;
+                }
                 result.pushed_chunks += attempt.pushed_chunks;
                 result.pushed_tombstones += attempt.pushed_tombstones;
                 // 分桶已上传但清单未落定：模块计数与分桶计数保持一致，
@@ -655,6 +696,7 @@ async fn build_table_outcome(
     force: bool,
     scan: Option<&LocalBucketScan>,
     undeletable_known: &BTreeMap<String, BTreeMap<u32, String>>,
+    force_rollbacks: &mut Vec<(String, Option<Bytes>)>,
 ) -> Result<TableOutcome, TableError> {
     // F64（2026-10-01 第六轮）：force（rekey）轮索引**不以远端清单为底**。
     // 「远端有、本机无」的桶条目对应的云端对象仍是旧 Key 密文（本机没拉到过、
@@ -787,6 +829,14 @@ async fn build_table_outcome(
                 table: table.to_string(),
                 message: e.to_string(),
             })?;
+        if force {
+            force_backup_existing(adapter, &bucket_path, force_rollbacks)
+                .await
+                .map_err(|msg| TableError {
+                    table: table.to_string(),
+                    message: msg,
+                })?;
+        }
         adapter
             .upload(&bucket_path, &encrypted)
             .await
@@ -866,6 +916,14 @@ async fn build_table_outcome(
                     table: table.to_string(),
                     message: e.to_string(),
                 })?;
+            if force {
+                force_backup_existing(adapter, &bucket_path, force_rollbacks)
+                    .await
+                    .map_err(|msg| TableError {
+                        table: table.to_string(),
+                        message: msg,
+                    })?;
+            }
             adapter
                 .upload(&bucket_path, &encrypted)
                 .await
@@ -990,6 +1048,14 @@ async fn build_table_outcome(
                     table: table.to_string(),
                     message: e.to_string(),
                 })?;
+            if force {
+                force_backup_existing(adapter, &bucket_path, force_rollbacks)
+                    .await
+                    .map_err(|msg| TableError {
+                        table: table.to_string(),
+                        message: msg,
+                    })?;
+            }
             adapter
                 .upload(&bucket_path, &encrypted)
                 .await
@@ -1110,6 +1176,58 @@ async fn bucket_fully_deleted_locally(
     Ok(true)
 }
 
+/// force（rekey）覆盖前备份旧对象密文（首次覆盖该路径时记录）
+///
+/// 备份失败（非 404）必须中止该表，宁可不覆盖也不能失去回滚能力。
+async fn force_backup_existing(
+    adapter: &dyn SyncAdapter,
+    path: &str,
+    rollbacks: &mut Vec<(String, Option<Bytes>)>,
+) -> Result<(), String> {
+    if rollbacks.iter().any(|(p, _)| p == path) {
+        return Ok(());
+    }
+    match adapter.download(path).await {
+        Ok(bytes) => {
+            rollbacks.push((path.to_string(), Some(bytes)));
+            Ok(())
+        }
+        Err(e) if sync_error_is_not_found(&e) => {
+            rollbacks.push((path.to_string(), None));
+            Ok(())
+        }
+        Err(e) => Err(format!("备份旧对象 {path} 失败，拒绝覆盖: {e}")),
+    }
+}
+
+/// 兼容历史/mock 适配器用 Network 文案表达 404 的口径（真实适配器已是 NotFound 变体）
+fn sync_error_is_not_found(e: &crate::sync::error::SyncError) -> bool {
+    e.is_not_found() || {
+        let msg = e.to_string();
+        msg.contains("404") || msg.contains("资源不存在")
+    }
+}
+
+/// 逆序恢复 force 轮被覆盖/新建的桶对象（尽力而为，逐条记日志）
+async fn restore_force_rollbacks(adapter: &dyn SyncAdapter, rollbacks: &[(String, Option<Bytes>)]) {
+    for (path, old) in rollbacks.iter().rev() {
+        match old {
+            Some(bytes) => {
+                if let Err(e) = adapter.upload(path, bytes).await {
+                    log::error!("[rekey] 回滚旧对象 {path} 失败: {e}");
+                }
+            }
+            None => {
+                if let Err(e) = adapter.delete(path).await
+                    && !e.is_not_found()
+                {
+                    log::error!("[rekey] 回滚删除新建对象 {path} 失败: {e}");
+                }
+            }
+        }
+    }
+}
+
 /// 表级错误（错误隔离单元）
 #[derive(Debug)]
 struct TableError {
@@ -1174,9 +1292,12 @@ async fn verify_manifest_write(
     data_key: &[u8],
     expected_epoch: u64,
     device_id: &str,
+    write_token: &str,
 ) -> Result<bool, CloudSyncError> {
     let (manifest, _, _) = read_remote_manifest(adapter, data_key).await?;
-    Ok(manifest.epoch == expected_epoch && manifest.device_id == device_id)
+    Ok(manifest.epoch == expected_epoch
+        && manifest.device_id == device_id
+        && manifest.write_token.as_deref() == Some(write_token))
 }
 
 /// 空数据覆盖守卫：本地全空 + 远端有数据 + 本机曾同步过 → 阻断
@@ -2592,6 +2713,62 @@ mod tests {
         assert!(
             uploads.iter().any(|p| p.starts_with("tables/")),
             "分桶必须实际上传: {uploads:?}"
+        );
+    }
+
+    /// P0-1：被 Pull 失败跳过（skip_tables）的表同样不得推进 push 水位线
+    ///
+    /// 场景：编辑已有行（行数不变）→ 本轮 Pull 该表失败 → Push 跳过该表。
+    /// 若仍推进水位线，下轮该桶会因「行数相等 + 无晚于水位线的行」被永久跳过。
+    #[tokio::test]
+    async fn skipped_table_does_not_advance_push_watermark() {
+        let (pool, crypto, store, _tmp) = env().await;
+        sqlx::query(
+            "INSERT INTO todo_projects (uuid, title, created_at, updated_at) VALUES ('u1','P',1,1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let adapter = MemAdapter::new();
+        push_all(
+            &pool, &crypto, &store, &adapter, &NoopProgressSender,
+            SyncOrigin::Manual, "dev-1", &[],
+        )
+        .await
+        .unwrap();
+        let watermark = store.load().unwrap().last_pushed_clock_ms;
+        assert!(watermark > 0);
+
+        // 行数不变的编辑
+        sqlx::query("UPDATE todo_projects SET title='P-EDITED', updated_at=? WHERE uuid='u1'")
+            .bind(crate::db::clock::next_ms())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let skipped = push_all(
+            &pool, &crypto, &store, &adapter, &NoopProgressSender,
+            SyncOrigin::Manual, "dev-1", &["todo_projects".to_string()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(skipped.errors, Vec::<String>::new());
+        assert_eq!(
+            store.load().unwrap().last_pushed_clock_ms,
+            watermark,
+            "跳过表参与的轮次不得推进 push 水位线"
+        );
+
+        // 下轮不再跳过时必须重传该桶
+        adapter.uploads.lock().unwrap().clear();
+        push_all(
+            &pool, &crypto, &store, &adapter, &NoopProgressSender,
+            SyncOrigin::Manual, "dev-1", &[],
+        )
+        .await
+        .unwrap();
+        assert!(
+            adapter.uploads.lock().unwrap().iter().any(|p| p.starts_with("tables/todo_projects/")),
+            "恢复后必须重新上传该桶"
         );
     }
 

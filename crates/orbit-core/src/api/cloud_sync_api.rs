@@ -166,6 +166,27 @@ impl SyncAdapter for BasePathAdapter {
         self.inner.download(&self.join(&path)).await
     }
 
+    async fn upload_file(
+        &self,
+        path: &str,
+        local_path: &std::path::Path,
+        total_len: u64,
+    ) -> Result<(), SyncError> {
+        self.check_cancel()?;
+        self.inner
+            .upload_file(&self.join(path), local_path, total_len)
+            .await
+    }
+
+    async fn download_to_file(
+        &self,
+        path: &str,
+        target: &std::path::Path,
+    ) -> Result<u64, SyncError> {
+        self.check_cancel()?;
+        self.inner.download_to_file(&self.join(path), target).await
+    }
+
     async fn upload_asset_file(
         &self,
         hash: &str,
@@ -668,6 +689,28 @@ pub fn is_running(engine: &SyncEngine) -> bool {
 // ============================================================================
 // rekey 全量重传（v2 改密 / v1→v2 迁移 / KeyMismatch 恢复共用）
 // ============================================================================
+
+/// 上传当前本机 `crypto/config` 到云端同步配置目录
+///
+/// P0-3：v1 改密只重写本地 meta（换密码重新包装同一 Data Key），必须把新的
+/// bundle 覆盖到云端，否则其他设备/本机下次同步仍读到旧密码包装的 config。
+pub async fn upload_crypto_bundle(
+    engine: &SyncEngine,
+    config: &SyncConfig,
+) -> Result<(), CloudSyncError> {
+    let (raw_adapter, _adapter) = create_adapters_with_cancel(config, None)?;
+    let bundle = engine
+        .crypto_service()
+        .export_crypto_bundle()
+        .map_err(CloudSyncError::from)?;
+    crate::sync_crypto::bundle_io::upload_crypto_bundle_with_base_path(
+        &*raw_adapter,
+        &config.base_path,
+        &bundle,
+    )
+    .await
+    .map_err(CloudSyncError::from)
+}
 
 /// 用引擎当前内存中的 Data Key 重加密覆盖云端全部数据
 ///

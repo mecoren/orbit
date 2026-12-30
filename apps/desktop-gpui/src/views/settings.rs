@@ -3285,6 +3285,7 @@ impl SettingsPage {
         }
         self.recovery_busy = true;
         let handle = self.service.clone();
+        let engine = self.engine.clone();
         cx.spawn(async move |this, cx| {
             let password_for_cache = password.clone();
             let result = handle
@@ -3293,6 +3294,9 @@ impl SettingsPage {
                 .unwrap_or_else(|error| Err(error.to_string()));
             if result.is_ok() {
                 crate::keystore::cache_sync_password(&password_for_cache);
+                if let Some(engine) = engine {
+                    engine.set_sync_password(password_for_cache.clone());
+                }
             }
             this.update(cx, |this, cx| {
                 this.recovery_busy = false;
@@ -3399,6 +3403,7 @@ impl SettingsPage {
         }
         self.recovery_busy = true;
         let handle = self.service.clone();
+        let engine = self.engine.clone();
         let password_for_cache = password.clone();
         cx.spawn(async move |this, cx| {
             let result =
@@ -3408,6 +3413,11 @@ impl SettingsPage {
                     })
                     .await
                     .unwrap_or_else(|error| Err(error.to_string()));
+            if result.is_ok()
+                && let Some(engine) = engine
+            {
+                engine.set_sync_password(password_for_cache.clone());
+            }
             this.update(cx, move |this, cx| {
                 this.recovery_busy = false;
                 match result {
@@ -3511,6 +3521,9 @@ impl SettingsPage {
             if upgraded.is_ok() {
                 // 升级解锁也走同一套持久会话缓存，避免下次启动钥匙串缓存缺失/过期。
                 crate::keystore::cache_sync_password(&password_for_cache);
+                if let Some(engine) = engine.as_ref() {
+                    engine.set_sync_password(password_for_cache.clone());
+                }
             }
             this.update(cx, |this, cx| {
                 if let Err(error) = &upgraded {

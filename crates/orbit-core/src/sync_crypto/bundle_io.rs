@@ -338,6 +338,36 @@ async fn download_and_import_inner_from_bytes(
             local_meta.iterations,
             cloud_meta.iterations
         );
+
+        // P0-4：本地仅完成了 KDF 迭代升级/重新包装（Data Key 未变）时，云端
+        // bundle 仍能被同步密码解出与本地相同的 Data Key —— 这不是覆盖冲突，
+        // 而是云端配置陈旧。直接把本地升级后的 meta 上传修复云端，避免
+        // import_crypto_bundle 的 F33 单调不降级守卫把同步永久卡死。
+        if service
+            .bundle_matches_local_data_key(&cloud_meta, sync_password)
+            .unwrap_or(false)
+        {
+            log::info!(
+                "[bundle_io] 云端 bundle 解出的 Data Key 与本机一致（仅元数据陈旧），\
+                 用本地 meta 修复云端配置 (path={})",
+                current_path
+            );
+            if let Ok(local_bundle) = service.export_crypto_bundle()
+                && let Ok(json) = serde_json::to_vec(&local_bundle)
+                && let Err(e) = adapter.upload(current_path, &json).await
+            {
+                log::warn!("[bundle_io] 修复云端 bundle 失败（不阻塞本轮同步，下次重试）: {e}");
+            }
+            // 旧路径迁移场景：上面已把修复后的本地 meta 写到新路径，这里只删除
+            // 旧路径即可——若再调 migrate_legacy_to_new_path 会把旧路径的陈旧
+            // meta 重新下载并覆盖掉刚写好的新配置。
+            if migrate_to_new && let Some(legacy) = legacy_path {
+                if let Err(e) = adapter.delete(legacy).await {
+                    log::info!("[bundle_io] 修复后删除旧路径失败（不阻塞）: {e}");
+                }
+            }
+            return Ok(None);
+        }
     }
 
     // 3. meta 不一致：用同步密码派生云端 master_key 解密 Data Key

@@ -1079,10 +1079,30 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
                 .map(|v| v.as_deref() == Some(orbit_core::sync_crypto::KEY_DERIVATION_V2))
                 .unwrap_or(false);
             if !is_v2 {
-                // v1：只换包装不换 Data Key（云端数据不受影响，无需重传）
+                // v1：换包装（Data Key 不变），同时更新云端 crypto/config；
+                // 更新失败回滚本机密码，避免本机与云端配置分叉。
                 svc.change_sync_password(&old_password, &new_password)
                     .map_err(|e| format!("[sync_crypto] {e}"))?;
                 attach_engine_password(&new_password);
+                if let Ok(pool) = take_pool()
+                    && let Ok(Some(record)) = sync_config_record(&pool).await
+                    && let Some(config) =
+                        full_sync_backup_api::engine_config_from_record(&record)
+                {
+                    let engine = sync_engine(&pool, &dir)?;
+                    if let Err(e) = cloud_sync_api::upload_crypto_bundle(&engine, &config).await {
+                        if svc
+                            .change_sync_password(&new_password, &old_password)
+                            .is_ok()
+                        {
+                            attach_engine_password(&old_password);
+                        }
+                        return Err(format!(
+                            "[{}] v1 改密后更新云端配置失败，已回滚本机密码：{e}",
+                            e.category_tag()
+                        ));
+                    }
+                }
                 crate::keystore::cache_sync_password(&new_password);
                 return Ok(json!({"ok": true}));
             }
@@ -1166,8 +1186,8 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             .await
             {
                 return Err(format!(
-                    "[{}] 本机已升级 v2，但云端全量重传失败：下次「立即同步」将自动重试重传；\
-                     其他设备在此期间请勿同步",
+                    "[{}] 本机已升级 v2，但云端全量重传失败：下次同步会进入 KeyMismatch 恢复页，\
+                     请选择「以本机为准」完成重传；其他设备在此期间请勿同步",
                     e.category_tag(),
                 ));
             }
@@ -1297,6 +1317,11 @@ async fn dispatch_async(route: &str, body: Value) -> Result<Value, String> {
             orbit_core::cloud_sync::state::SyncStateStore::new(&dir)
                 .clear()
                 .map_err(|e| format!("[other] 清空同步状态失败：{e}"))?;
+            // P2-19：清除本机缓存凭据与引擎密码
+            crate::keystore::clear_cached_sync_password();
+            if let Some(engine) = SYNC_ENGINE.get() {
+                engine.clear_sync_password();
+            }
             Ok(json!({"ok": true}))
         }
 
@@ -2976,8 +3001,8 @@ async fn sync_test_connection(pool: &SqlitePool, body: &Value) -> Result<usize, 
     let saved = sync_config_record(pool).await?;
     let mut username = str_field(body, "username").trim().to_string();
     let mut password = str_field(body, "password").trim().to_string();
-    if (username.is_empty() || password.is_empty())
-        && let Some(record) = saved.as_ref()
+    let mut session_token = str_field(body, "session_token");
+    if let Some(record) = saved.as_ref()
         && record.protocol.eq_ignore_ascii_case(&engine)
     {
         if username.is_empty() {
@@ -2985,6 +3010,10 @@ async fn sync_test_connection(pool: &SqlitePool, body: &Value) -> Result<usize, 
         }
         if password.is_empty() {
             password = record.credential.clone();
+        }
+        // P2-17：会话令牌同样留空沿用已存值（前端不回显令牌）
+        if session_token.is_empty() {
+            session_token = record.session_token.clone();
         }
     }
     if username.is_empty() || password.is_empty() {
@@ -3006,7 +3035,7 @@ async fn sync_test_connection(pool: &SqlitePool, body: &Value) -> Result<usize, 
             .unwrap_or(30)
             .max(0) as u64,
         skip_tls_verify: bool_field(body, "skip_tls_verify"),
-        session_token: str_field(body, "session_token"),
+        session_token,
     };
     orbit_core::sync::engine::validate_config(&config)
         .map_err(|error| format!("[config] {error}"))?;

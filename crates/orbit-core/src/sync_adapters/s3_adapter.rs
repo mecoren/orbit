@@ -44,6 +44,34 @@ pub struct S3Adapter {
     cancel: std::sync::OnceLock<Arc<SyncCancelToken>>,
 }
 
+/// HEAD 响应分类：HEAD 无 body，时钟偏差/限流只能读服务商错误头
+/// （`x-amz-error-code` / `x-oss-ec`）再回退到状态码分类。
+fn classify_head_response(response: &reqwest::Response) -> Result<bool, SyncError> {
+    let status = response.status().as_u16();
+    let err_code = response
+        .headers()
+        .get("x-oss-ec")
+        .or_else(|| response.headers().get("x-amz-error-code"))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let lower = err_code.to_ascii_lowercase();
+    if matches!(status, 401 | 403)
+        && (lower.contains("requesttimetooskewed") || lower.contains("requestexpired"))
+    {
+        return Err(SyncError::ClockSkew {
+            message: format!("服务器时间校验未通过({status})：本机时钟与服务器相差过大，请校准系统时间后重试"),
+        });
+    }
+    if (status == 503 || status == 429)
+        && (lower.contains("blockedtemporarily") || lower.contains("slowdown"))
+    {
+        return Err(SyncError::RateLimited {
+            message: format!("HEAD 探测被限流（HTTP {status}）"),
+        });
+    }
+    SyncError::classify_head_status(status)
+}
+
 impl S3Adapter {
     /// 当前是否已被请求取消（未绑定令牌 = 永不取消）
     fn cancel_check(&self) -> Result<(), SyncError> {
@@ -455,6 +483,8 @@ x-amz-date:{}
     ) -> Result<(), SyncError> {
         use tokio::io::AsyncReadExt;
 
+        // P2：预取消检查放在 Create 之前，避免凭空多出一个 multipart 会话
+        self.cancel_check()?;
         let mut file = tokio::fs::File::open(local_path)
             .await
             .map_err(|e| SyncError::Network {
@@ -470,13 +500,17 @@ x-amz-date:{}
             // 顺序填满一片（除末片外必须正好 5MiB，S3 的最小片长约束）
             let mut filled = 0usize;
             while filled < buf.len() {
-                let n = file
-                    .read(&mut buf[filled..])
-                    .await
-                    .map_err(|e| SyncError::Network {
-                        message: format!("读取待上传文件失败（第 {part_number} 片）: {e}"),
-                        retryable: false,
-                    })?;
+                let n = match file.read(&mut buf[filled..]).await {
+                    Ok(n) => n,
+                    Err(e) => {
+                        // 读文件失败同样必须 Abort，否则已上传分片成为永久孤儿
+                        self.abort_multipart(path, &upload_id).await;
+                        return Err(SyncError::Network {
+                            message: format!("读取待上传文件失败（第 {part_number} 片）: {e}"),
+                            retryable: false,
+                        });
+                    }
+                };
                 if n == 0 {
                     break;
                 }
@@ -589,6 +623,14 @@ x-amz-date:{}
             self.abort_multipart(path, upload_id).await;
             return Err(SyncError::from_http_status(status, &resp_body));
         }
+        // P1-7：S3 协议允许 Complete 在 HTTP 200 响应体内返回 <Error>（头已发出
+        // 后内部失败，如 InternalError/SlowDown）。只判状态码会把「未拼装完成」
+        // 当上传成功，调用方随后标记已上传导致云端对象缺失/半截。
+        let resp_body = response.text().await.unwrap_or_default();
+        if resp_body.contains("<Error") || resp_body.contains(":Error>") {
+            self.abort_multipart(path, upload_id).await;
+            return Err(SyncError::from_http_status(500, &resp_body));
+        }
         Ok(())
     }
 
@@ -684,8 +726,7 @@ x-amz-date:{}
             .http
             .send_idempotent(reqwest::Method::HEAD, url, headers, None)
             .await?;
-        let status = response.status().as_u16();
-        if !SyncError::classify_head_status(status)? {
+        if !classify_head_response(&response)? {
             return Ok(None);
         }
         Ok(response
@@ -990,16 +1031,24 @@ impl SyncAdapter for S3Adapter {
                 continue;
             }
             let hash = hash.to_string();
+            // P2-2：同一分片附件有多个 key（head.json + N 个 .bin），不能每条
+            // 都把 kind 改成 Both——只有当整包对象已存在时才合并为 Both；
+            // head.json 是明文清单，不计入密文体积。
+            let is_head = file == "head.json";
             merged
                 .entry(hash.clone())
                 .and_modify(|o| {
-                    o.kind = RemoteAssetKind::Both;
+                    if o.kind == RemoteAssetKind::Whole {
+                        o.kind = RemoteAssetKind::Both;
+                    }
                     o.last_modified = o.last_modified.max(e.last_modified);
-                    o.cipher_bytes += e.size;
+                    if !is_head {
+                        o.cipher_bytes = o.cipher_bytes.saturating_add(e.size);
+                    }
                 })
                 .or_insert(RemoteAssetObject {
                     hash,
-                    cipher_bytes: e.size,
+                    cipher_bytes: if is_head { 0 } else { e.size },
                     last_modified: e.last_modified,
                     kind: RemoteAssetKind::Chunked,
                 });
@@ -1016,14 +1065,11 @@ impl SyncAdapter for S3Adapter {
     async fn exists(&self, path: &str) -> Result<bool, SyncError> {
         let url = self.build_object_url(path);
         let headers = self.sign_request("HEAD", &url, &sha256_hex(b""))?;
-        // F81：HEAD 幂等纯读，走 `send_idempotent` 拿到总超时 + 瞬断重试。
-        // 顺带修好一处分类退化：403 + `RequestTimeTooSkewed` 现在能拿到响应体，
-        // 由 `from_http_status` 判成 ClockSkew（校时），而不再因空体落 Auth。
         let response = self
             .http
             .send_idempotent(reqwest::Method::HEAD, &url, headers, None)
             .await?;
-        SyncError::classify_head_status(response.status().as_u16())
+        classify_head_response(&response)
     }
 
     /// 读取对象与并发令牌（S3 回 ETag）

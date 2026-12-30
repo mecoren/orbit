@@ -151,6 +151,17 @@ impl From<crate::sync::error::SyncError> for CloudSyncError {
             crate::sync::error::SyncError::Cancelled { message } => {
                 CloudSyncError::Cancelled { message }
             }
+            // P2-5：配置/数据库/加密错误不得塌进 Adapter——否则会被判成可重试
+            // 网络错误白等退避且 UI tag 误报 network。
+            crate::sync::error::SyncError::Config { field, message } => {
+                CloudSyncError::Config {
+                    message: format!("{field}: {message}"),
+                }
+            }
+            crate::sync::error::SyncError::Database { message } => {
+                CloudSyncError::Database { message }
+            }
+            crate::sync::error::SyncError::Crypto { message } => CloudSyncError::Crypto { message },
             other => CloudSyncError::Adapter {
                 message: other.to_string(),
             },

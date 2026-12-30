@@ -247,11 +247,29 @@ fn decrypt_payload_at(
         return Ok(Vec::new());
     }
 
-    // zstd 解压
-    let plaintext =
-        zstd::decode_all(compressed.as_slice()).map_err(|e| CloudSyncError::Crypto {
-            message: format!("zstd 解压失败: {}", e),
+    // zstd 解压（P2-14：有界解压，防压缩炸弹把内存打爆）
+    const MAX_DECOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+    use std::io::Read;
+    let decoder = zstd::stream::read::Decoder::new(compressed.as_slice()).map_err(|e| {
+        CloudSyncError::Crypto {
+            message: format!("zstd 解压初始化失败: {e}"),
+        }
+    })?;
+    let mut plaintext = Vec::new();
+    let mut limited = decoder.take(MAX_DECOMPRESSED_BYTES + 1);
+    limited
+        .read_to_end(&mut plaintext)
+        .map_err(|e| CloudSyncError::Crypto {
+            message: format!("zstd 解压失败: {e}"),
         })?;
+    if plaintext.len() as u64 > MAX_DECOMPRESSED_BYTES {
+        return Err(CloudSyncError::Crypto {
+            message: format!(
+                "zstd 解压结果超过上限 {}MB（疑似压缩炸弹或数据损坏）",
+                MAX_DECOMPRESSED_BYTES / 1024 / 1024
+            ),
+        });
+    }
     Ok(plaintext)
 }
 

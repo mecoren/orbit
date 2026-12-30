@@ -121,11 +121,32 @@ pub async fn sync_crypto_change_password(
         .map(|v| v.as_deref() == Some(orbit_core::sync_crypto::KEY_DERIVATION_V2))
         .unwrap_or(false);
 
-    // v1：本机改包装即可（Key 不变）
+    // v1：本机改包装（Key 不变），但云端 crypto/config 仍用旧密码包装，
+    // 必须上传新 bundle 覆盖；上传失败回滚本机密码保持两侧一致。
     if !is_v2 {
         svc.change_sync_password(&old_password, &new_password)
             .map_err(err_tagged)?;
         attach_password_to_engine(&app, &new_password);
+        if let Ok(Some(record)) = sync_runtime::get_active_config(&app).await
+            && let Ok(Some(config)) = sync_runtime::engine_config_of_record(&record)
+        {
+            let engine = sync_runtime::sync_engine(&app)?;
+            if let Err(e) =
+                orbit_core::api::cloud_sync_api::upload_crypto_bundle(&engine, &config).await
+            {
+                if svc
+                    .change_sync_password(&new_password, &old_password)
+                    .is_ok()
+                {
+                    attach_password_to_engine(&app, &old_password);
+                }
+                return Err(format!(
+                    "[{}] v1 改密后更新云端配置失败，已回滚本机密码：{}",
+                    e.category_tag(),
+                    e
+                ));
+            }
+        }
         sync_runtime::cache_sync_password(&new_password);
         return Ok(());
     }
@@ -235,8 +256,8 @@ pub async fn sync_crypto_upgrade_v2(app: AppHandle, sync_password: String) -> Re
     {
         Ok(_) => Ok(()),
         Err(e) => Err(format!(
-            "[{}] 本机已升级 v2，但云端全量重传失败：下次「立即同步」将自动重试重传；\
-             其他设备在此期间请勿同步",
+            "[{}] 本机已升级 v2，但云端全量重传失败：下次同步会进入 KeyMismatch 恢复页，\
+             请选择「以本机为准」完成重传；其他设备在此期间请勿同步",
             e.category_tag(),
         )),
     }

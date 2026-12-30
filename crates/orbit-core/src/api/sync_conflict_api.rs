@@ -208,12 +208,15 @@ pub async fn count_conflicts(pool: &SqlitePool, resolution: Option<String>) -> C
 pub async fn restore_conflict(pool: &SqlitePool, id: i64) -> CoreResult<i64> {
     let mut tx = pool.begin().await?;
 
-    let conflict: Option<SyncConflict> =
-        sqlx::query_as("SELECT * FROM sync_conflicts WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let conflict = conflict.ok_or_else(|| CoreError::NotFound(format!("sync_conflict id={id}")))?;
+    let conflict: Option<SyncConflict> = sqlx::query_as(
+        "SELECT * FROM sync_conflicts WHERE id = ? AND resolution = 'unresolved'",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let conflict = conflict.ok_or_else(|| {
+        CoreError::NotFound(format!("sync_conflict id={id} 不存在或已处置"))
+    })?;
 
     let table = conflict.table_name.clone();
     if !SYNCABLE_TABLES.contains(&table.as_str()) {

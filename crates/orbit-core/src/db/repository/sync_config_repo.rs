@@ -43,6 +43,9 @@ impl SyncConfigRepo {
     /// id 为 None 时新建，有值时更新现有记录。
     pub async fn save_config(&self, input: &SyncConfigSaveInput) -> CoreResult<SyncConfigRecord> {
         let now = chrono::Utc::now().timestamp_millis();
+        // P3-4：激活互斥清零与本次 INSERT/UPDATE 必须在同一事务内，
+        // 否则写入失败会留下无激活配置，并发保存可能出现两条 is_active=1。
+        let mut tx = self.pool.begin().await?;
 
         // 激活互斥：若新配置为激活状态，先取消其他配置的激活
         if input.is_active == 1 {
@@ -50,7 +53,7 @@ impl SyncConfigRepo {
                 "UPDATE sync_configs SET is_active = 0, updated_at = ? WHERE is_active = 1 AND deleted_at IS NULL",
             )
             .bind(now)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
 
@@ -66,7 +69,7 @@ impl SyncConfigRepo {
                     created_at, updated_at, version, targets, local_path,
                     schedule_type, schedule_time, schedule_weekday, sync_scope,
                     full_sync_interval, history_keep_count, notify_progress
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING *",
             )
             .bind(&input.protocol)
@@ -100,7 +103,7 @@ impl SyncConfigRepo {
             .bind(input.full_sync_interval)
             .bind(input.history_keep_count)
             .bind(input.notify_progress)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await?
             }
             Some(id) => {
@@ -150,11 +153,12 @@ impl SyncConfigRepo {
                 .bind(input.notify_progress)
                 .bind(now)
                 .bind(id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| CoreError::NotFound(format!("sync_config id={}", id)))?
             }
         };
+        tx.commit().await?;
 
         Ok(record)
     }
@@ -224,6 +228,7 @@ impl SyncConfigRepo {
     /// 更新激活状态
     pub async fn update_active_status(&self, id: i64, is_active: bool) -> CoreResult<()> {
         let now = chrono::Utc::now().timestamp_millis();
+        let mut tx = self.pool.begin().await?;
         // 激活互斥：若激活此配置，先取消其他配置的激活
         if is_active {
             sqlx::query(
@@ -231,15 +236,16 @@ impl SyncConfigRepo {
             )
             .bind(now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
         sqlx::query("UPDATE sync_configs SET is_active = ?, updated_at = ? WHERE id = ?")
             .bind(if is_active { 1 } else { 0 })
             .bind(now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -247,7 +253,8 @@ impl SyncConfigRepo {
     pub async fn soft_delete_config(&self, id: i64) -> CoreResult<bool> {
         let now = chrono::Utc::now().timestamp_millis();
         let result = sqlx::query(
-            "UPDATE sync_configs SET deleted_at = ?, updated_at = ?, is_active = 0 WHERE id = ? AND deleted_at IS NULL",
+            "UPDATE sync_configs SET deleted_at = ?, updated_at = ?, is_active = 0, \
+             credential = '', session_token = '' WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(now)
         .bind(now)

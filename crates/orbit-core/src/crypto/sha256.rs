@@ -31,11 +31,12 @@ pub fn sha256_hex(data: &[u8]) -> String {
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let max = a.len().max(b.len());
-    let mut diff: u8 = (a.len() ^ b.len()) as u8;
+    // P2-13：长度比较必须保留完整位宽，按 u8 截断会在长度差为 256 的倍数时误判相等
+    let mut diff: usize = a.len() ^ b.len();
     for i in 0..max {
         let x = a.get(i).copied().unwrap_or(0);
         let y = b.get(i).copied().unwrap_or(0);
-        diff |= x ^ y;
+        diff |= (x ^ y) as usize;
     }
     diff == 0
 }

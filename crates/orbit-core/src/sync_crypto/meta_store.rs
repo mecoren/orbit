@@ -78,9 +78,9 @@ pub fn has_sync_crypto(app_data_dir: &Path) -> bool {
 /// 从文件加载同步加密元数据
 ///
 /// 文件不存在返回 `Ok(None)`（表示未设置同步密码）。
-/// 文件存在但损坏：先改名留证（`*.corrupt-{ts}`，Fix-04），再返回明确错误——
-/// **绝不**返回 `Ok(None)`，否则上层会误判"未设置密码"并允许重新 init，
-/// 生成全新 Data Key 导致云端旧数据全部不可解密。
+/// 文件存在但损坏：复制留证（`*.corrupt-{ts}`）并保留原文件，再返回明确错误——
+/// **绝不**返回 `Ok(None)` 或挪走原文件（否则上层会误判"未设置密码"并允许重新 init，
+/// 生成全新 Data Key 导致云端旧数据全部不可解密）。
 pub fn load_sync_crypto_meta(app_data_dir: &Path) -> CoreResult<Option<SyncCryptoMeta>> {
     let path = sync_crypto_meta_path(app_data_dir);
     if !path.exists() {
@@ -90,18 +90,26 @@ pub fn load_sync_crypto_meta(app_data_dir: &Path) -> CoreResult<Option<SyncCrypt
     match serde_json::from_str::<SyncCryptoMeta>(&content) {
         Ok(meta) => Ok(Some(meta)),
         Err(e) => {
-            // 损坏留证后再报错，避免后续写入覆盖最后的可诊断证据
-            let quarantined =
-                crate::fs_util::quarantine_corrupt_file(&path).unwrap_or_else(|_| path.clone());
+            // P1-4：损坏留证用**复制**而非改名——原文件存在性是
+            // `has_sync_password()` 的状态输入，改名会让「损坏」被读成
+            // 「未设置密码」从而允许 init 生成新 Key 覆盖，旧云端数据永久不可解。
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let evidence = PathBuf::from(format!("{}.corrupt-{}", path.display(), ts));
+            if let Err(copy_err) = std::fs::copy(&path, &evidence) {
+                log::error!("[meta_store] 损坏证据复制失败: {copy_err}");
+            }
             log::error!(
-                "[meta_store] sync_crypto_meta.json 损坏已隔离至 {:?}，\
+                "[meta_store] sync_crypto_meta.json 损坏（证据副本 {:?}，原文件保留以防误初始化），\
                  请勿重新初始化同步密码（会导致云端数据无法解密）：{}",
-                quarantined,
+                evidence,
                 e
             );
             Err(crate::error::CoreError::Other(format!(
                 "sync_crypto_meta.json 损坏（已留证 {:?}）：{}",
-                quarantined, e
+                evidence, e
             )))
         }
     }
@@ -215,6 +223,24 @@ mod tests {
         let meta = load_sync_crypto_meta(tmp.path()).unwrap().unwrap();
         assert_eq!(meta.key_derivation, None, "v1 存量 meta 必须解析为 None");
         assert_eq!(meta.iterations, 200_000);
+    }
+
+    #[test]
+    fn corrupt_meta_is_copied_not_moved_so_reinit_stays_blocked() {
+        // P1-4：损坏不得改名挪走原文件——否则 has_sync_crypto 变 false 允许重新 init
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(sync_crypto_meta_path(tmp.path()), "{ not valid json").unwrap();
+        let err = load_sync_crypto_meta(tmp.path()).unwrap_err();
+        assert!(err.to_string().contains("损坏"));
+        assert!(
+            has_sync_crypto(tmp.path()),
+            "原文件必须保留，has_sync_password 仍为 true 以阻止误初始化"
+        );
+        let has_evidence = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".corrupt-"));
+        assert!(has_evidence, "仍需生成损坏证据副本");
     }
 
     #[test]

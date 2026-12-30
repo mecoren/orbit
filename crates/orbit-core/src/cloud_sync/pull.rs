@@ -220,6 +220,11 @@ pub async fn pull_all(
                 );
             }
             Err(e) => {
+                // N33：用户取消不可被表级隔离吞成普通失败——立即向上传播，
+                // 由引擎记为 cancelled 并保留账本不推进。
+                if e.is_cancelled() {
+                    return Err(e);
+                }
                 log::info!("[pull] 表 {table} 拉取失败（隔离不中断）: {e}");
                 result.errors.push(format!("表 {table} 拉取失败: {e}"));
                 result.failed_modules.push(table.to_string());
@@ -248,16 +253,28 @@ pub async fn pull_all(
     //    整轮早退，失败表要等他端改写清单才有机会重试。
     let mut next = state.clone();
     next.last_synced_at = now_ms();
-    // F52：本轮成功 pull（含失败表回滚）→ 登记 pull 位置；水位线只认这个字段，
-    // `push_only` 不推进它，故「只推不拉」的设备不会让未见的墓碑被回收
-    next.last_pulled_at = next.last_synced_at;
+    // P1-1：存在失败表时该表并未真正看到/应用远端墓碑，不得推进 pull 位置
+    // （否则下一次 push 上报的 last_pulled_at 会抬高墓碑水位线，让其他设备
+    // 提前 GC 掉本机未消费的墓碑，旧行随后复活）。
+    let clean_pull = result.failed_modules.is_empty();
+    if clean_pull {
+        // F52：本轮成功 pull（含失败表回滚）→ 登记 pull 位置；水位线只认这个字段，
+        // `push_only` 不推进它，故「只推不拉」的设备不会让未见的墓碑被回收
+        next.last_pulled_at = next.last_synced_at;
+    } else {
+        next.last_pulled_at = state.last_pulled_at;
+    }
     next.update_from_manifest(&manifest);
-    if !result.failed_modules.is_empty() {
+    if !clean_pull {
         next.manifest_epoch = state.manifest_epoch;
     }
     // 逻辑时钟基线推进到「本轮同步结束时刻」，下一轮据此判定记录是否被本地改过；
-    // 同时把时钟（可能已被远端时间戳抬升）落盘 —— 慢表重启后不得回落到墙上时钟
-    next.last_synced_clock_ms = crate::db::clock::next_ms();
+    // 失败轮次不推进基线（否则失败表的并发编辑会被误判成非并发，冲突副本丢失）。
+    next.last_synced_clock_ms = if clean_pull {
+        crate::db::clock::next_ms()
+    } else {
+        state.last_synced_clock_ms
+    };
     crate::db::clock::persist(db_pool)
         .await
         .map_err(|e| CloudSyncError::Database {
@@ -668,6 +685,14 @@ mod tests {
             state.manifest_epoch, 0,
             "有失败表时 epoch 不得推进（清单实际为 {}）",
             manifest.epoch
+        );
+        assert_eq!(
+            state.last_pulled_at, 0,
+            "有失败表时 last_pulled_at 不得推进（否则抬高墓碑水位线）"
+        );
+        assert_eq!(
+            state.last_synced_clock_ms, 0,
+            "有失败表时冲突基线时钟不得推进"
         );
 
         // 恢复云端内容后，下一轮不得被快速跳过，必须真正重试该表

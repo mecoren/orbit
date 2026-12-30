@@ -3493,13 +3493,16 @@ let onChangeTimer: ReturnType<typeof setTimeout> | null = null;
 /** 修改后立即同步：5s 防抖（与 Tauri sync_scheduler 同口径），同步动作不回流触发。 */
 function scheduleOnChangeSync() {
   const config = syncConfig();
-  if (!config?.sync_on_change || !syncCrypto().unlocked) return;
-  if (Date.now() - lastSyncAt < 8000) return;
+  // P1-13：补齐 auto_sync_enabled 门控（与其它端一致）；去掉 8s 节流直接丢弃
+  // 编辑的行为（5s 防抖窗口已合并连续编辑），并统一走 push_only 轻通道。
+  if (!config?.sync_on_change || !config?.auto_sync_enabled || !syncCrypto().unlocked) return;
   if (onChangeTimer != null) clearTimeout(onChangeTimer);
   onChangeTimer = setTimeout(() => {
     onChangeTimer = null;
-    if (Date.now() - lastSyncAt < 8000) return;
-    void runSyncNow(true, "now", "background");
+    void runSyncNow(true, "push_only", "background").then((outcome) => {
+      // 引擎忙被跳过时补排一轮，避免本轮编辑丢失
+      if (outcome.skipped) scheduleOnChangeSync();
+    });
   }, 5000);
 }
 
@@ -3582,7 +3585,7 @@ export async function runSyncNow(
       pulled?: number;
       pushed?: number;
       errors?: unknown[];
-    }>("sync.now", { mode, origin, wait_for_idle_ms: 3000 });
+    }>("sync.now", { mode, origin, wait_for_idle_ms: origin === "exit" ? 10_000 : 3000 });
     if (!silent) {
       showToast(
         result.cancelled
@@ -3592,8 +3595,19 @@ export async function runSyncNow(
             : `${syncResultSummary(result)}，冲突 ${result.conflicts ?? 0}，${result.duration_ms ?? 0}ms`,
       );
     }
+    const errors = Array.isArray(result.errors) ? result.errors.map((e) => String(e)) : [];
     if (result.skipped || result.cancelled) {
       if (syncRunPhase() === "syncing") syncRunPhase.set("idle");
+    } else if (errors.length > 0) {
+      // P1-9：Ok 但 errors 非空是部分失败——不进成功态、不清退避
+      const text = `部分模块同步失败：${errors.join("；")}`;
+      syncError.set(text);
+      syncRunPhase.set("error");
+      if (!silent) showToast(text);
+      if (origin === "background") {
+        syncBackoffMs = syncBackoffMs === 0 ? 60_000 : Math.min(900_000, syncBackoffMs * 2);
+        syncBackoffUntil = Date.now() + syncBackoffMs;
+      }
     } else {
       syncRunPhase.set("success");
       keyMismatch.set(false);
@@ -3607,9 +3621,19 @@ export async function runSyncNow(
     if (result.skipped || result.cancelled) {
       return { ok: false, skipped: result.skipped, cancelled: result.cancelled };
     }
+    if (errors.length > 0) {
+      return { ok: false, error: errors.join("；") };
+    }
     return { ok: true };
   } catch (err) {
     const text = errText(err);
+    // P1-11：取消是用户主动操作，显示中性提示而非红色失败/退避
+    if (text.includes("[cancelled]")) {
+      if (!silent) showToast("同步已取消");
+      if (syncRunPhase() === "syncing") syncRunPhase.set("idle");
+      await loadSyncState();
+      return { ok: false, cancelled: true };
+    }
     const action = syncErrorAction(text);
     syncError.set(text);
     syncRunPhase.set("error");
@@ -3677,7 +3701,7 @@ export async function quitWithSync() {
     try {
       await Promise.race([
         runSyncNow(true, "force", "exit"),
-        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+        new Promise<void>((resolve) => setTimeout(resolve, 12000)),
       ]);
     } catch {
       // 退出同步尽力而为

@@ -484,6 +484,7 @@ function ConnectionCard() {
 /* ============================ 2. 同步密码卡 ============================ */
 
 function SyncPasswordCard() {
+  const qc = useQueryClient();
   const [status, setStatus] = useState<SyncCryptoStatus | null>(null);
 
   // 设置密码
@@ -505,6 +506,8 @@ function SyncPasswordCard() {
 
   const refresh = () => {
     syncCryptoStatus().then(setStatus).catch((err) => toast.error(`读取同步/备份设置失败：${errMsg(err)}`));
+    // P2-22：同步标题栏云图标的解锁/锁定状态缓存
+    void qc.invalidateQueries({ queryKey: ["sync-crypto-status"] });
   };
   useEffect(refresh, []);
 
@@ -1007,12 +1010,13 @@ function SyncHistoryCard() {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const unlisten = listen("sync-finished", () => {
-      if (open) load();
+      // 以当前选中档重拉（闭包随 scope 重建，避免用旧 scope 覆盖筛选结果）
+      if (open) load(scope);
     });
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [open]);
+  }, [open, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 切档重新拉取。

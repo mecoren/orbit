@@ -171,11 +171,18 @@ pub fn run_exit_sync(app: &AppHandle, timeout: std::time::Duration) {
     let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
     let app_for_task = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = cloud_sync_force(app_for_task, "exit".to_string(), 5_000).await;
+        let result = cloud_sync_force(app_for_task, "exit".to_string(), 12_000).await;
         let _ = tx.send(result);
     });
     match rx.recv_timeout(timeout) {
-        Ok(Ok(_)) => log::info!("[exit-sync] 退出前同步完成"),
+        Ok(Ok(out)) => {
+            // P1-13：force_sync 等待超时后会以 skipped 返回，不能记成「完成」
+            if out.contains("\"skipped\":true") {
+                log::warn!("[exit-sync] 等待在途同步超时，本轮退出同步被跳过（在途同步可能被进程退出中断）");
+            } else {
+                log::info!("[exit-sync] 退出前同步完成");
+            }
+        }
         Ok(Err(e)) => log::warn!("[exit-sync] 退出前同步失败（继续退出）: {e}"),
         Err(_) => log::warn!(
             "[exit-sync] 退出前同步超时（{}s），放行退出",
@@ -279,6 +286,16 @@ pub async fn sync_disconnect(app: AppHandle) -> Result<(), String> {
     orbit_core::cloud_sync::state::SyncStateStore::new(&dir)
         .clear()
         .map_err(|e| format!("[other] 清空同步状态失败: {e}"))?;
+
+    // P2-19：断开即清除本机保存的连接配置与凭据（与确认文案一致）
+    if let Some(storage) = orbit_core::config_enc::get_global_storage() {
+        let _ = storage.remove("sync_config");
+    }
+    let _ = std::fs::remove_file(dir.join("sync_config.json"));
+    sync_runtime::clear_cached_sync_password();
+    if let Ok(engine) = sync_runtime::sync_engine(&app) {
+        engine.clear_sync_password();
+    }
 
     app.emit("sync-config-changed", ())
         .map_err(|e| format!("[other] 事件发送失败: {e}"))?;

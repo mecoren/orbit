@@ -53,7 +53,7 @@ const double _badge = 14;
 ///
 /// 独立 provider：设置页解锁后与本图标缓存各自持有，故点击时再权威刷新一次
 /// （见 [_SyncStatusButtonState._onTap]），避免缓存滞后误跳配置页。
-final _syncCryptoStatusProvider = FutureProvider<SyncCryptoStatus>(
+final syncCryptoStatusProvider = FutureProvider<SyncCryptoStatus>(
   (ref) => ref.watch(orbitBridgeProvider).syncCryptoStatus(),
 );
 
@@ -103,7 +103,7 @@ class _SyncStatusButtonState extends ConsumerState<SyncStatusButton> {
     // 已配置：权威复核一次解锁状态（设置页刚解锁时本图标缓存可能滞后）
     final SyncCryptoStatus crypto;
     try {
-      crypto = await ref.refresh(_syncCryptoStatusProvider.future);
+      crypto = await ref.refresh(syncCryptoStatusProvider.future);
     } catch (_) {
       if (mounted) context.push(_syncSettingsRoute);
       return;
@@ -135,7 +135,7 @@ class _SyncStatusButtonState extends ConsumerState<SyncStatusButton> {
   Widget build(BuildContext context) {
     final colors = AppColors.ofContext(context);
     final configAsync = ref.watch(syncConfigProvider);
-    final cryptoAsync = ref.watch(_syncCryptoStatusProvider);
+    final cryptoAsync = ref.watch(syncCryptoStatusProvider);
     final config = configAsync.value;
     final crypto = cryptoAsync.value;
     // 查询未落定前按待命态渲染，避免首帧闪一次「未配置 / 已锁定」

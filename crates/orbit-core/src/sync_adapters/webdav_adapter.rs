@@ -98,10 +98,10 @@ fn is_self_entry(idx: usize, is_collection: bool, href: &str, self_href: &str) -
     if idx != 0 || !is_collection {
         return false;
     }
-    let decoded = urlencoding::decode(href)
-        .map(|c| c.into_owned())
-        .unwrap_or_else(|_| href.to_string());
-    decoded.trim_end_matches('/').ends_with(self_href)
+    // P2-3：`propfind::parse_propfind_response` 已按 RFC 4918 对 href 做过一次
+    // 百分号解码（decode_href），这里不得再解一次——二次解码会把目录名里的
+    // 字面量 `%20` 破坏成空格。
+    href.trim_end_matches('/').ends_with(self_href)
 }
 
 /// 取 PROPFIND 条目的**单段**名（basename）
@@ -571,7 +571,9 @@ impl WebDavAdapter {
             .await?;
 
         let status = response.status().as_u16();
-        if status == 404 {
+        // P1-12：与 propfind_depth1/list_all_files 同口径——坚果云等对不存在
+        // 路径的 PROPFIND 回 409，也属「不存在」。
+        if status == 404 || status == 409 {
             return Ok(false);
         }
         if !response.status().is_success() && status != 207 {
@@ -1173,7 +1175,7 @@ impl WebDavAdapter {
             )
             .await?;
         let status = response.status().as_u16();
-        if status == 404 {
+        if status == 404 || status == 409 {
             return Ok(Vec::new());
         }
         if !response.status().is_success() && status != 207 {
@@ -1193,16 +1195,7 @@ impl WebDavAdapter {
         Ok(entries
             .into_iter()
             .filter(|e| e.is_collection && !e.href.is_empty())
-            .map(|e| {
-                e.display_name.unwrap_or_else(|| {
-                    e.href
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or("")
-                        .to_string()
-                })
-            })
+            .map(|e| entry_basename(&e.display_name, &e.href))
             .filter(|name| !name.is_empty() && name != "assets_parts")
             .collect())
     }
@@ -1367,13 +1360,9 @@ impl SyncAdapter for WebDavAdapter {
                 if e.href.is_empty() {
                     continue;
                 }
-                // href 是服务端回传的**百分号编码**形式（`self_href` 与我们自己拼的
-                // 相对路径则是未编码的），凡是要拿去和本地字符串比对、或要
-                // 拼回请求 URL 的，都得先解码。解码各做一次、互不串联：
-                // 串联会把目录名字面量 `%20` 解成空格（href 原形是 `%2520`）。
-                let href_decoded = urlencoding::decode(&e.href)
-                    .map(|c| c.into_owned())
-                    .unwrap_or_else(|_| e.href.clone());
+                // P2-3：parse_propfind_response 已统一解码一次 href，这里直接复用，
+                // 不再二次解码（字面 `%20` 目录会被二次解码破坏）。
+                let href_decoded = e.href.clone();
                 // 目录自身条目既不是文件也不该再下探（判定含解码，收敛在函数内）
                 if is_self_entry(idx, e.is_collection, &e.href, &self_href) {
                     continue;
@@ -1587,16 +1576,7 @@ impl SyncAdapter for WebDavAdapter {
         let mut hashes: Vec<String> = entries
             .into_iter()
             .filter(|e| !e.is_collection)
-            .map(|e| {
-                e.display_name.unwrap_or_else(|| {
-                    e.href
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or("")
-                        .to_string()
-                })
-            })
+            .map(|e| entry_basename(&e.display_name, &e.href))
             .filter(|s| !s.is_empty())
             .map(|name| crate::cloud_sync::paths::strip_sync_extension(&name).to_string())
             .collect();
@@ -1647,10 +1627,8 @@ impl SyncAdapter for WebDavAdapter {
         }
 
         fn decoded_name(e: &WebDavFileEntry) -> String {
-            let decoded = urlencoding::decode(&e.href)
-                .map(|c| c.into_owned())
-                .unwrap_or_else(|_| e.href.clone());
-            entry_basename(&e.display_name, &decoded)
+            // parse_propfind_response 已解码 href，直接取 basename（不再二次解码）
+            entry_basename(&e.display_name, &e.href)
         }
 
         let mut merged: std::collections::BTreeMap<String, RemoteAssetObject> =
@@ -2225,17 +2203,17 @@ mod tests {
         );
         // 编码 href：目录名含空格
         assert!(
-            is_self_entry(0, true, "/dav/x/sub%20dir/", "/x/sub dir"),
+            is_self_entry(0, true, "/dav/x/sub dir/", "/x/sub dir"),
             "href 编码、self_href 未编码时必须仍判为自身"
         );
         // 编码 href：非 ASCII
         assert!(
-            is_self_entry(0, true, "/dav/x/%E8%BA%AB%E4%BB%BD/", "/x/身份"),
+            is_self_entry(0, true, "/dav/x/身份/", "/x/身份"),
             "非 ASCII 目录名的编码 href 必须判为自身"
         );
         // 只解码一侧的安全性：目录名字面含 `%20` → href 是 `%2520`
         assert!(
-            is_self_entry(0, true, "/dav/x/a%2520b/", "/x/a%20b"),
+            is_self_entry(0, true, "/dav/x/a%20b/", "/x/a%20b"),
             "字面 `%20` 目录名必须解码回字面量而不是空格"
         );
     }

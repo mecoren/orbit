@@ -2090,7 +2090,20 @@ pub async fn sync_change_password(
         svc.change_sync_password(old_password, new_password)
             .map_err(|error| format!("[sync_crypto] {error}"))?;
         engine.set_sync_password(new_password.to_string());
-        return Ok("同步密码已修改（v1：仅重新包装 Data Key，无需重传）".to_string());
+        if let Some(record) = sync_config_record(pool).await?
+            && let Some(config) =
+                orbit_core::api::full_sync_backup_api::engine_config_from_record(&record)
+            && let Err(e) = cloud_sync_api::upload_crypto_bundle(engine, &config).await
+        {
+            if svc.change_sync_password(new_password, old_password).is_ok() {
+                engine.set_sync_password(old_password.to_string());
+            }
+            return Err(format!(
+                "[{}] v1 改密后更新云端配置失败，已回滚本机密码：{e}",
+                e.category_tag()
+            ));
+        }
+        return Ok("同步密码已修改（v1：重新包装 Data Key 并更新云端配置）".to_string());
     }
 
     let record = sync_config_record(pool)

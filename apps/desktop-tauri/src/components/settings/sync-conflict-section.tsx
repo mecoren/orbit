@@ -27,6 +27,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   syncConflictClear,
+  syncConflictCount,
   syncConflictDismiss,
   syncConflictList,
   syncConflictRestore,
@@ -160,7 +161,16 @@ export function SyncConflictSection() {
     staleTime: 30_000,
   });
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["sync_conflicts"] });
+  const { data: totalConflicts = rows.length } = useQuery({
+    queryKey: ["sync_conflicts_count", "all"],
+    queryFn: () => syncConflictCount(null),
+    staleTime: 30_000,
+  });
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["sync_conflicts"] });
+    void queryClient.invalidateQueries({ queryKey: ["sync_conflicts_count"] });
+  };
 
   const restoreMutation = useMutation({
     mutationFn: (id: number) => syncConflictRestore(id),
@@ -220,7 +230,7 @@ export function SyncConflictSection() {
         <Button
           variant="outline"
           size="sm"
-          disabled={rows.length === 0 || clearMutation.isPending}
+          disabled={clearMutation.isPending}
           onClick={() => setClearOpen(true)}
         >
           <Trash2 className="mr-1 size-3.5" />
@@ -354,7 +364,7 @@ export function SyncConflictSection() {
           <AlertDialogHeader>
             <AlertDialogTitle>清空冲突记录</AlertDialogTitle>
             <AlertDialogDescription>
-              将删除全部 {rows.length} 条本地冲突记录，此操作不可撤销。
+              将删除全部 {totalConflicts} 条本地冲突记录（含已处置），此操作不可撤销。
               记录仅存于本机，不影响任务数据与云同步。
             </AlertDialogDescription>
           </AlertDialogHeader>

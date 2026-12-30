@@ -228,7 +228,9 @@ pub fn load_prefs(app_data_dir: &Path) -> FullSyncBackupResult<BackupPrefs> {
     if let Some(storage) = crate::config_enc::get_global_storage() {
         match storage.load::<BackupPrefs>(PREFS_ENC_NAME) {
             Ok(Some(prefs)) => return Ok(prefs),
-            Ok(None) => return Ok(BackupPrefs::default()),
+            // P1-16：.enc 不存在时继续尝试明文降级文件（移动端 CEK 不可用或
+            // 升级前已写明文偏好），不能直接返回默认值把用户配置清掉。
+            Ok(None) => {}
             Err(e) => {
                 // 加密读取失败，降级到明文
                 log::info!("[backup_prefs] 加密存储读取失败，降级明文: {}", e);
@@ -254,9 +256,12 @@ pub fn save_prefs(app_data_dir: &Path, prefs: &BackupPrefs) -> FullSyncBackupRes
     if let Some(storage) = crate::config_enc::get_global_storage() {
         match storage.save(PREFS_ENC_NAME, prefs) {
             Ok(()) => return Ok(()),
-            Err(e) => {
-                log::info!("[backup_prefs] 加密存储写入失败，降级明文: {}", e);
+            // 仅 CEK 不可用才降级明文（与 config_enc::save_with_plaintext_fallback
+            // 同口径）；其它 IO/加密错误原样上抛，不静默写明文。
+            Err(e @ crate::config_enc::ConfigEncError::CekUnavailable(_)) => {
+                log::info!("[backup_prefs] CEK 不可用，降级明文: {}", e);
             }
+            Err(e) => return Err(FullSyncBackupError::Other(e.to_string())),
         }
     }
     // 降级：明文 .json
@@ -265,7 +270,7 @@ pub fn save_prefs(app_data_dir: &Path, prefs: &BackupPrefs) -> FullSyncBackupRes
         std::fs::create_dir_all(parent)?;
     }
     let content = serde_json::to_string_pretty(prefs)?;
-    std::fs::write(&path, content)?;
+    crate::fs_util::write_atomic(&path, content.as_bytes())?;
     Ok(())
 }
 

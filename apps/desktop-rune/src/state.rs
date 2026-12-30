@@ -3105,7 +3105,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|data| data.sync_config.is_some())
         {
-            self.sync_change_at = Some(self.anim_t + 2.0);
+            self.sync_change_at = Some(self.anim_t + 5.0);
         }
         self.busy = true;
         self.last_reload_started = Some(std::time::Instant::now());
@@ -9485,6 +9485,11 @@ impl State {
                             message: error,
                             key_mismatch,
                         }
+                    } else if error.contains("[cancelled]") {
+                        Msg::SyncFinished {
+                            message: "同步已取消".to_string(),
+                            kind: crate::state::ToastKind::Info,
+                        }
                     } else {
                         Msg::SyncFinished {
                             message: format!("同步失败：{error}"),
@@ -13517,6 +13522,10 @@ impl State {
             }
             Msg::SyncFinished { message, kind } => {
                 self.sync_running = false;
+                if message.starts_with("同步完成") {
+                    SYNC_FAILURES.store(0, Ordering::Relaxed);
+                    NEXT_SYNC_ATTEMPT_MS.store(0, Ordering::Relaxed);
+                }
                 self.push_toast(message.clone(), None, kind);
                 // 对齐 Tauri sync-finished：完成提示落地后立刻刷新设置/账本/云备份，
                 // 避免「上次同步」、历史与账本停在旧读数（服务层已完成拉取）。
@@ -14061,8 +14070,8 @@ impl State {
             self.sync_bucket = TextEdit::new(config.bucket.clone());
             self.sync_region = TextEdit::new(config.region.clone());
             self.sync_user = TextEdit::new(config.device_id.clone());
-            // 已存会话令牌回填（仅内存展示；留空保存时 service 沿用旧值）。
-            self.sync_session_token = TextEdit::new(config.session_token.clone());
+            // P2-27：不回显已保存的会话令牌（留空保存时 service 沿用旧值）。
+            self.sync_session_token = TextEdit::new(String::new());
             self.sync_path = TextEdit::new(config.path.clone());
             self.sync_protocol = if config.protocol.eq_ignore_ascii_case("s3") {
                 1
@@ -16003,6 +16012,10 @@ pub fn poll(s: &mut State, t: f64, tx: &mut rune::Tx) -> bool {
             if has && unlocked {
                 s.run_push_only_now();
             }
+            changed = true;
+        } else {
+            // P1-13：同步忙时补排一轮（5s 后再试），不直接丢弃本轮修改
+            s.sync_change_at = Some(t + 5.0);
             changed = true;
         }
     }

@@ -671,13 +671,17 @@ pub async fn import_full_sync_backup(
     // 分流依据只有 magic（`OFS2` vs `OFS1`/`WFS1`），不依赖文件扩展名——
     // 用户可能把 v2 备份改名成 .orsync 或反之。
     if super::full_sync_backup_v2_api::is_v2_backup(bytes) {
-        return super::full_sync_backup_v2_api::import_v2_bytes(
+        let result = super::full_sync_backup_v2_api::import_v2_bytes(
             pool,
             bytes,
             &sync_password,
             ignore_schema_mismatch,
         )
-        .await;
+        .await?;
+        // P1-2：与 v1 / from_path 路径同口径——整体替换本地数据后必须失效同步账本，
+        // 否则恢复出的行会被旧水位线判干净而漏推，回收站守卫线也会陈旧。
+        invalidate_sync_ledger(pool, svc).await;
+        return Ok(result);
     }
 
     let decoded = decode_backup(bytes, &sync_password)?;

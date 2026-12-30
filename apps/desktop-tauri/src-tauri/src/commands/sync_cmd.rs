@@ -223,7 +223,10 @@ pub async fn sync_config_save(
 
     // F84：写「解析后」的凭据（编辑既有配置时 input.password 为空，
     // 真正口令来自 DB 回填的 `credential`）
-    write_config_file(&input, &engine, &credential, &session_token)?;
+    // P2-20：DB 已保存成功，文件侧失败只告警不阻断，并仍广播配置变更事件
+    if let Err(e) = write_config_file(&input, &engine, &credential, &session_token) {
+        log::warn!("[sync-cmd] 配置文件写入失败（DB 已保存，继续）: {e}");
+    }
 
     app.emit("sync-config-changed", ())
         .map_err(|e| format!("[other] 事件发送失败: {e}"))?;
@@ -308,11 +311,12 @@ pub async fn sync_test_connection(app: AppHandle, input: SyncConfigInput) -> Res
         return Err("[config] 不支持的引擎类型，仅支持 webdav/s3".to_string());
     }
 
-    // 凭据补齐：留空字段从已存激活配置回填
+    // 凭据补齐：留空字段从已存激活配置回填（含 S3 会话令牌，前端不回显）
     let mut username = input.username.clone();
     let mut password = input.password.clone();
-    if (username.is_empty() || password.is_empty())
-        && let Some(saved) = sync_config_active(&app).await?
+    let saved = sync_config_active(&app).await?;
+    let mut session_token = input.session_token.clone();
+    if let Some(saved) = saved.as_ref()
         && saved.protocol.to_lowercase() == engine
     {
         if username.is_empty() {
@@ -320,6 +324,9 @@ pub async fn sync_test_connection(app: AppHandle, input: SyncConfigInput) -> Res
         }
         if password.is_empty() {
             password = saved.credential.clone();
+        }
+        if session_token.is_empty() {
+            session_token = saved.session_token.clone();
         }
     }
     if username.is_empty() || password.is_empty() {
@@ -338,7 +345,7 @@ pub async fn sync_test_connection(app: AppHandle, input: SyncConfigInput) -> Res
         device_name: "test".to_string(),
         timeout_secs: input.timeout_seconds.max(0) as u64,
         skip_tls_verify: input.skip_tls_verify,
-        session_token: input.session_token.clone(),
+        session_token,
     };
     orbit_core::sync::engine::validate_config(&config).map_err(|e| format!("[config] {e}"))?;
     let adapter =

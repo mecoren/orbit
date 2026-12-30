@@ -496,11 +496,12 @@ pub async fn sync_test_connection(input: SyncConfigInput) -> Result<u32, String>
         return Err("[config] 不支持的引擎类型，仅支持 webdav/s3".to_string());
     }
 
-    // 凭据补齐：留空字段从已存激活配置回填
+    // 凭据补齐：留空字段从已存激活配置回填（含 S3 会话令牌）
     let mut username = input.username_str().to_string();
     let mut password = input.password_str().to_string();
-    if (username.is_empty() || password.is_empty())
-        && let Some(saved) = active_config().await?
+    let saved = active_config().await?;
+    let mut session_token = input.session_token_str().to_string();
+    if let Some(saved) = saved.as_ref()
         && saved.protocol.to_lowercase() == engine
     {
         if username.is_empty() {
@@ -508,6 +509,9 @@ pub async fn sync_test_connection(input: SyncConfigInput) -> Result<u32, String>
         }
         if password.is_empty() {
             password = saved.credential.clone();
+        }
+        if session_token.is_empty() {
+            session_token = saved.session_token.clone();
         }
     }
     if username.is_empty() || password.is_empty() {
@@ -526,7 +530,7 @@ pub async fn sync_test_connection(input: SyncConfigInput) -> Result<u32, String>
         device_name: "test".to_string(),
         timeout_secs: input.timeout_seconds.unwrap_or(30).max(0) as u64,
         skip_tls_verify: input.skip_tls_verify.unwrap_or(false),
-        session_token: input.session_token_str().to_string(),
+        session_token,
     };
     orbit_core::sync::engine::validate_config(&config).map_err(|e| format!("[config] {e}"))?;
     let adapter =
@@ -850,6 +854,7 @@ pub async fn sync_disconnect() -> Result<(), String> {
     SyncStateStore::new(&base_dir)
         .clear()
         .map_err(|e| format!("[other] 清空同步状态失败: {e}"))?;
+    detach_password_from_runtime();
     Ok(())
 }
 
@@ -944,8 +949,8 @@ pub async fn sync_crypto_upgrade_v2(sync_password: String) -> Result<(), String>
     {
         Ok(_) => Ok(()),
         Err(e) => Err(format!(
-            "[{}] 本机已升级 v2，但云端全量重传失败：下次「立即同步」将自动重试；\
-             其他设备在此期间请勿同步",
+            "[{}] 本机已升级 v2，但云端全量重传失败：下次同步会进入 KeyMismatch 恢复页，\
+             请选择「以本机为准」完成重传；其他设备在此期间请勿同步",
             e.category_tag(),
         )),
     }
@@ -1034,11 +1039,29 @@ pub async fn sync_crypto_change_password(
         .map_err(err_tagged_crypto)?
         && svc.has_sync_password();
 
-    // v1：只换包装（Key 不变），与桌面命令一致
+    // v1：换包装（Key 不变），同时更新云端 crypto/config，失败回滚本机密码
     if !is_v2 {
         svc.change_sync_password(&old_password, &new_password)
             .map_err(err_tagged_crypto)?;
         attach_password_to_runtime(&new_password);
+        if let Ok(Some(record)) = active_config().await
+            && let Ok(Some(config)) = engine_config_of_record(&record)
+        {
+            let engine = runtime_engine()?;
+            if let Err(e) = cloud_sync_api::upload_crypto_bundle(&engine, &config).await {
+                if svc
+                    .change_sync_password(&new_password, &old_password)
+                    .is_ok()
+                {
+                    attach_password_to_runtime(&old_password);
+                }
+                return Err(format!(
+                    "[{}] v1 改密后更新云端配置失败，已回滚本机密码：{}",
+                    e.category_tag(),
+                    e
+                ));
+            }
+        }
         return Ok(());
     }
 
@@ -1135,6 +1158,10 @@ pub async fn sync_crypto_restore_session() -> Result<bool, String> {
 /// 忘记本机同步密码：清除会话缓存与引擎挂载（对齐桌面 `sync_crypto_forget_session`；
 /// 桌面另清钥匙串，移动端无持久缓存可清）
 pub async fn sync_crypto_forget_session() -> Result<(), String> {
+    // P2-16：UI 文案承诺清除会话密码与已解锁状态——与桌面不同，移动端
+    // 无持久钥匙串缓存，这里必须同时 lock 掉内存 Data Key，否则状态仍显示已解锁。
+    let svc = runtime_crypto()?;
+    svc.lock();
     detach_password_from_runtime();
     Ok(())
 }
