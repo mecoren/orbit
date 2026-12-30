@@ -885,6 +885,17 @@ ok(
     settings.includes('text-[13px] font-semibold text-muted-foreground">通用</Text>'),
 );
 
+ok(
+  "W2 片五 NSH 详情单行头（去任务详情栏，勾选/标题/动作/分隔/关闭同行）",
+  !read("app/detail.tsx").includes("任务详情</Text>") &&
+    read("app/detail.tsx").includes("完成当前任务") &&
+    read("app/detail.tsx").includes('accessibilityLabel="任务标题"') &&
+    read("app/detail.tsx").includes('accessibilityLabel="关闭详情"') &&
+    read("app/detail.tsx").includes("w-[1px] h-[14px] bg-border") &&
+    !read("app/detail.tsx").includes('font-semibold text-foreground">任务详情</Text>') &&
+    read("app/detail.tsx").includes("flex-row items-center gap-[8px]"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

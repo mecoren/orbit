@@ -382,6 +382,14 @@ ok(
     read("views/settings.rs").includes('"数据策略"'),
 );
 
+ok(
+  "W2 片五 Rune 详情头部与分区顺序对齐 GPUI",
+  /detail-header[\s\S]*?\.pb\(SPACE_LG\)[\s\S]*?\.gap\(SPACE_LG\)/.test(read("views/detail.rs")) &&
+    /detail-myday[\s\S]*?SUNRISE/.test(read("views/detail.rs")) &&
+    /detail-close/.test(read("views/detail.rs")) &&
+    /subtasks_section\(s, p, detail, kit, data\)\)[\s\S]*?labels_section[\s\S]*?attachments_section[\s\S]*?reminders_section[\s\S]*?relations_section/.test(read("views/detail.rs")),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

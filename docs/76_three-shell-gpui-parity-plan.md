@@ -297,4 +297,8 @@ node perf-metrics/audit-unbounded.mjs --gate
   - **NSH**：`settings.tsx` 外观页主题 TabRow 包成「主题模式」行（Row 标题+说明）并补卡尾「设置文件：{dataDir}/ui_preferences.json」；数据分区顺序改 `DataSection` → `GeneralSection`，通用分区标题从 24px H1 降为 13px 分组小标题（保留「通用」文案与内容），消除双 H1。
   - **Rune**：`views/settings.rs` 关于页应用信息补 `about-brand` 品牌头（64 圆角徽标 + 循迹 20 semibold + 定位 + 版本/Rune Kit + MIT/源码仓库/开源许可链接，链接行 `flex_wrap` 防大字号逃逸）；信息卡补「应用名称 / 界面框架 / 数据策略」行。
   - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **147/147**；NSH `nsh check` 0 error；`nsh test` 外观字体/系统集成 2 项通过；`nsh-style-audit` **85/85**；三壳门禁全绿。
-- **待办**：W3 片二 日历五档/统计/回顾/分诊；W4 搜索/命令面板内部；W5 余下设置行（Rune 数据/备份倒置、待办/日历/摘要；NSH 待办缺项/诊断 Mica）；W6 动效无障碍/减少动效全局；W7 性能终验。
+- **W2 片五（详情单行头 + 分区顺序）**：
+  - **NSH**：`detail.tsx` 删 44px「任务详情」顶栏，把勾选 + 标题 `TextField`（保留 `testID=detail-title` / `label=任务标题`）+ 收藏/我的一天/复制/删除 + 1×14 分隔 + 关闭合进单行头（`flex-row items-center gap-[8px] p16`），打开/编辑/删除确认路径不变；`detail` 定向 9 项全过。
+  - **Rune**：`views/detail.rs` 详情头间距改 `px16 pt16 pb12 gap12`，我的一天图标 `SUNRISE` + 动态无障碍名，动作组与关闭间补 1×14 分隔；正文分区顺序按 GPUI 重排：属性→描述→子任务→标签→附件→提醒→关联→评论→活动。
+  - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **148/148**；NSH `nsh check` 0 error；`nsh test --filter detail` **9/9**；`nsh-style-audit` **86/86**；三壳门禁全绿。
+- **待办**：W3 片二 日历五档/统计/回顾/分诊；W4 搜索/命令面板内部；W5 余下设置行；W6 动效无障碍/减少动效全局；W7 性能终验。

@@ -434,15 +434,6 @@ export function DetailPanel() {
       }
     >
       <View class="flex-1 min-h-0 flex-col rounded-[8px] border border-border bg-card overflow-hidden">
-      <View class="h-[44px] w-full shrink-0 flex-row items-center gap-[6px] px-[16px]">
-        <Text class="flex-1 text-[15px] font-semibold text-foreground">任务详情</Text>
-        <IconButton
-          icon="Close"
-          size="sm"
-          accessibilityLabel="关闭详情"
-          onPress={() => selectTask(null)}
-        />
-      </View>
       <If when={detail() == null && detailLoading()}>
         <View class="flex-1 items-center justify-center gap-[8px]">
           <Spinner size={22} />
@@ -464,17 +455,14 @@ export function DetailPanel() {
         {(current) => (
           <ScrollArea class="flex-1 min-h-0" testID="detail-scroll">
             <View class="p-[16px] flex-col gap-[12px]">
-              <View class="flex-row items-start gap-[8px]">
-                <View class="pt-[10px]">
-                  <Checkbox
-                    checked={current().done !== 0}
-                    onChange={() => toggleTask(current())}
-                    accessibilityLabel="完成当前任务"
-                  />
-                </View>
-                <View class="flex-1 min-w-0 flex-col gap-[4px]">
+              <View class="flex-row items-center gap-[8px]">
+                <Checkbox
+                  checked={current().done !== 0}
+                  onChange={() => toggleTask(current())}
+                  accessibilityLabel="完成当前任务"
+                />
+                <View class="flex-1 min-w-0">
                   <TextField
-                    label="标题"
                     testID="detail-title"
                     accessibilityLabel="任务标题"
                     value={titleDraft()}
@@ -486,44 +474,53 @@ export function DetailPanel() {
                       }
                     }}
                   />
-                  <View class="flex-row items-center gap-[2px]">
-                    <IconButton
-                      icon="Star"
-                      glass={false}
-                      selected={current().is_favorite === 1}
-                      accessibilityLabel="收藏"
-                      onPress={() =>
-                        patchTask(current().id, {
-                          is_favorite: current().is_favorite === 1 ? 0 : 1,
-                        })
-                      }
-                    />
-                    <IconButton
-                      icon="HomeScreen"
-                      glass={false}
-                      selected={current().my_day_date != null}
-                      accessibilityLabel="加入我的一天"
-                      onPress={() =>
-                        patchTask(current().id, {
-                          my_day_date: current().my_day_date == null ? todayZero() : null,
-                        })
-                      }
-                    />
-                    <View class="flex-1" />
-                    <IconButton
-                      icon="Copy"
-                      glass={false}
-                      accessibilityLabel="复制任务"
-                      onPress={() => void duplicateTask(current())}
-                    />
-                    <IconButton
-                      icon="Delete"
-                      glass={false}
-                      accessibilityLabel="删除任务"
-                      onPress={() => confirmDelete.set(true)}
-                    />
-                  </View>
                 </View>
+                <IconButton
+                  icon="Star"
+                  size="sm"
+                  glass={false}
+                  selected={current().is_favorite === 1}
+                  accessibilityLabel="收藏"
+                  onPress={() =>
+                    patchTask(current().id, {
+                      is_favorite: current().is_favorite === 1 ? 0 : 1,
+                    })
+                  }
+                />
+                <IconButton
+                  icon="HomeScreen"
+                  size="sm"
+                  glass={false}
+                  selected={current().my_day_date != null}
+                  accessibilityLabel="加入我的一天"
+                  onPress={() =>
+                    patchTask(current().id, {
+                      my_day_date: current().my_day_date == null ? todayZero() : null,
+                    })
+                  }
+                />
+                <IconButton
+                  icon="Copy"
+                  size="sm"
+                  glass={false}
+                  accessibilityLabel="复制任务"
+                  onPress={() => void duplicateTask(current())}
+                />
+                <IconButton
+                  icon="Delete"
+                  size="sm"
+                  glass={false}
+                  accessibilityLabel="删除任务"
+                  onPress={() => confirmDelete.set(true)}
+                />
+                <View class="w-[1px] h-[14px] bg-border shrink-0" />
+                <IconButton
+                  icon="Close"
+                  size="sm"
+                  glass={false}
+                  accessibilityLabel="关闭详情"
+                  onPress={() => selectTask(null)}
+                />
               </View>
 
               <HorizontalDivider inset={0} />
