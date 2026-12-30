@@ -246,7 +246,7 @@ export function TextField(props: {
   multiline?: boolean;
   autoFocus?: boolean;
   maxLength?: number;
-  size?: "inline" | "sm" | "md";
+  size?: "inline" | "bare" | "sm" | "md";
   error?: string;
   testID?: string;
   accessibilityLabel?: string;
@@ -282,9 +282,11 @@ export function TextField(props: {
                   "rounded-[8px]",
                   props.size === "inline"
                     ? "h-[22px] px-[6px] text-[12px]"
-                    : props.size === "sm"
-                      ? "h-[26px]"
-                      : "h-[32px]",
+                    : props.size === "bare"
+                      ? "h-[40px] px-0 border-0 bg-transparent text-[15px]"
+                      : props.size === "sm"
+                        ? "h-[26px]"
+                        : "h-[32px]",
                 ),
             props.error ? "border-destructive focus:border-destructive" : "border-border focus:border-primary",
             props.disabled && "opacity-50",
@@ -298,7 +300,7 @@ export function TextField(props: {
             class={
               props.multiline
                 ? "absolute left-[10px] top-0 items-start pt-[8px]"
-                : "absolute left-[10px] top-0 bottom-0 justify-center"
+                : props.size === "bare" ? "absolute left-0 top-0 bottom-0 justify-center" : "absolute left-[10px] top-0 bottom-0 justify-center"
             }
             style={{ pointerEvents: "none" }}
           >
