@@ -3560,24 +3560,43 @@ fn shortcut_card(s: &State, p: &Palette) -> El {
                 ),
         );
         for (keys, label) in *rows {
-            children.push(
-                row()
+            let action = text(*label)
+                .font(theme::style(theme::TEXT_UI))
+                .color(p.ink)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate();
+            let body = if settings_compact_rows() {
+                col()
                     .key(format!("setting-{label}"))
                     .w_full()
-                    .min_h(38.0)
                     .px(SPACE_XL)
-                    .gap(SPACE_LG)
-                    .center_y()
-                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                    .child(row().w(128.0).shrink().child(widgets::kbd(p, keys)))
+                    .py(SPACE_MD)
+                    .gap(SPACE_SM)
                     .child(
-                        text(*label)
-                            .font(theme::style(theme::TEXT_UI))
-                            .color(p.ink)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
-            );
+                        row().w_full().child(
+                            row()
+                                .w(128.0)
+                                .shrink()
+                                .clip_x()
+                                .child(widgets::kbd(p, keys)),
+                        ),
+                    )
+                    .child(action.w_full())
+            } else {
+                row_frame(p, true)
+                    .key(format!("setting-{label}"))
+                    .child(
+                        row()
+                            .w(128.0)
+                            .shrink()
+                            .clip_x()
+                            .child(widgets::kbd(p, keys)),
+                    )
+                    .child(action)
+            };
+            children.push(located_row(s, p, label, body));
         }
     }
     settings_card(p, "键盘操作一览", children)

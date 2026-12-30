@@ -403,10 +403,12 @@ ok(
 
 ok(
   "W5 片四 Rune 快捷键卡键帽左列 128 + 动作右列对齐 GPUI",
-  read("views/settings.rs").includes('row().w(128.0).shrink().child(widgets::kbd(p, keys))') &&
-    read("views/settings.rs").includes('.key(format!("setting-{label}"))') &&
-    read("views/settings.rs").includes("min_h(38.0)") &&
-    read("views/settings.rs").includes(".px(SPACE_XL)"),
+  read("views/settings.rs").includes(".w(128.0)") &&
+    read("views/settings.rs").includes(".clip_x()") &&
+    read("views/settings.rs").includes("row_frame(p, true)") &&
+    read("views/settings.rs").includes('format!("setting-{label}")') &&
+    read("views/settings.rs").includes("widgets::kbd(p, keys)") &&
+    read("views/settings.rs").includes("settings_compact_rows()"),
 );
 
 const failed = checks.filter((c) => !c.ok);

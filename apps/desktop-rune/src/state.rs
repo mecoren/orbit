@@ -877,6 +877,8 @@ type StatsHeatCache = (
 
 /// 统计项目分布兜底缓存：(行表代际, 项目 id → (总数, 已完成))。
 type StatsProjectCache = (u64, std::rc::Rc<std::collections::HashMap<i64, (i64, i64)>>);
+/// 统计近 7 天柱与今日完成缓存：(rows_gen, today_day, done[7], created[7], done_today)。
+type StatsWeekCache = (u64, i64, [i64; 7], [i64; 7], i64);
 
 /// 关联搜索索引条目：(任务 id, 小写标题, 原标题)。
 type RelationEntry = (i64, std::sync::Arc<str>, std::sync::Arc<str>);
@@ -1032,7 +1034,7 @@ pub struct State {
     /// 日历按日分桶缓存（月/周/年/右栏共用；按行表代际 + 日期口径失效）。
     pub by_day_cache: std::cell::RefCell<(u64, u8, std::collections::HashMap<i64, Vec<usize>>)>,
     /// 统计近 7 天新建/完成柱 + 今日完成缓存（按行表代际 + 今日失效）。
-    pub stats_week_cache: std::cell::RefCell<(u64, i64, [i64; 7], [i64; 7], i64)>,
+    pub stats_week_cache: std::cell::RefCell<StatsWeekCache>,
     /// 统计首帧星期分布兜底缓存（按行表代际失效）。
     pub stats_weekday_cache: std::cell::RefCell<(u64, [i64; 7])>,
     /// 统计首帧热力图兜底缓存（stats 聚合未到时按快照 done_at 聚合）。
