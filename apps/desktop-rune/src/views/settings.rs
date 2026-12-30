@@ -4572,8 +4572,8 @@ pub fn about_page(s: &State, p: &Palette) -> El {
             .h_full()
             .items_center()
             .scroll(rune::ScrollSpec::default())
-            .child(
-                col()
+            .child({
+                let mut column = col()
                     .key("about-column")
                     .w_full()
                     .max_w(1000.0)
@@ -4585,9 +4585,99 @@ pub fn about_page(s: &State, p: &Palette) -> El {
                         text(TABS[tab])
                             .font(theme::style(theme::TEXT_PAGE_TITLE))
                             .color(p.ink),
-                    )
-                    .child(about_card(s, p)),
-            )
+                    );
+                if tab == 0 {
+                    column = column.child(
+                        row()
+                            .key("about-brand")
+                            .w_full()
+                            .gap(SPACE_XL)
+                            .pt(SPACE_XS)
+                            .pb(SPACE_MD)
+                            .px(SPACE_XS)
+                            .center_y()
+                            .child(
+                                el().size(64.0, 64.0)
+                                    .radius(RADIUS_CARD)
+                                    .fill(p.accent)
+                                    .center()
+                                    .child(
+                                        text("O")
+                                            .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                                            .color(p.on_accent),
+                                    ),
+                            )
+                            .child(
+                                col()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .gap(2.0)
+                                    .child(
+                                        text("循迹")
+                                            .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                                            .color(p.ink),
+                                    )
+                                    .child(
+                                        text("桌面优先 · 本地优先 · 端到端加密")
+                                            .font(theme::style(theme::TEXT_UI))
+                                            .color(p.muted),
+                                    )
+                                    .child(
+                                        text(format!(
+                                            "版本 v{} · Rune + Rune Kit（原生 Rust UI）",
+                                            env!("CARGO_PKG_VERSION")
+                                        ))
+                                        .font(theme::style(theme::TEXT_UI))
+                                        .color(p.muted),
+                                    )
+                                    .child(
+                                        text("MIT License · © 2026 Orbit Authors")
+                                            .font(theme::style(theme::TEXT_XS))
+                                            .color(p.muted)
+                                            .min_w(0.0)
+                                            .wrap(),
+                                    )
+                                    .child(
+                                        row()
+                                            .gap(SPACE_LG)
+                                            .pt(SPACE_XS)
+                                            .flex_wrap()
+                                            .child(
+                                                el().key("about-source-link")
+                                                    .role("button")
+                                                    .focusable(true)
+                                                    .label("源码仓库")
+                                                    .on_press(
+                                                        |_s: &mut State, tx: &mut rune::Tx| {
+                                                            let _ = tx.open_url(
+                                                                "https://github.com/mecoren/orbit",
+                                                            );
+                                                        },
+                                                    )
+                                                    .child(
+                                                        text("源码仓库")
+                                                            .font(theme::style(theme::TEXT_XS))
+                                                            .color(p.accent),
+                                                    ),
+                                            )
+                                            .child(
+                                                el().key("about-licenses-link")
+                                                    .role("button")
+                                                    .focusable(true)
+                                                    .label("开源许可")
+                                                    .on_press(|s: &mut State| s.about_tab = 2)
+                                                    .child(
+                                                        text("开源许可")
+                                                            .font(theme::style(theme::TEXT_XS))
+                                                            .color(p.accent),
+                                                    ),
+                                            ),
+                                    ),
+                            ),
+                    );
+                }
+                column.child(about_card(s, p))
+            })
             .scroll_with_bar(p),
     )
 }
@@ -4601,8 +4691,26 @@ fn about_card(s: &State, p: &Palette) -> El {
             rows.push(setting_row(
                 s,
                 p,
+                "应用名称",
+                Some(info_text(p, "循迹（Orbit）".to_string())),
+            ));
+            rows.push(setting_row(
+                s,
+                p,
                 "版本",
-                Some(info_text(p, env!("CARGO_PKG_VERSION").to_string())),
+                Some(info_text(p, format!("v{}", env!("CARGO_PKG_VERSION")))),
+            ));
+            rows.push(setting_row(
+                s,
+                p,
+                "界面框架",
+                Some(info_text(p, "Rune + Rune Kit（原生 Rust UI）".to_string())),
+            ));
+            rows.push(setting_row(
+                s,
+                p,
+                "数据策略",
+                Some(info_text(p, "全部本地存储 · 无账号 · 无遥测".to_string())),
             ));
             rows.push(setting_row(
                 s,

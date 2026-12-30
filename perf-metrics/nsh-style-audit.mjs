@@ -874,6 +874,17 @@ ok(
     !moreViews.includes("rounded-[26px] bg-card border border-border shadow"),
 );
 
+ok(
+  "W5 片三 NSH 外观主题模式行/设置文件脚注/数据分区单 H1",
+  settings.includes('title="主题模式"') &&
+    settings.includes("设置文件：") &&
+    settings.includes("ui_preferences.json") &&
+    settings.includes("<GeneralSection />") &&
+    settings.indexOf("<DataSection />") < settings.indexOf("<GeneralSection />") &&
+    !settings.includes('<SettingsTitle text="通用" />') &&
+    settings.includes('text-[13px] font-semibold text-muted-foreground">通用</Text>'),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

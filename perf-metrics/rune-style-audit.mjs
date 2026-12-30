@@ -372,6 +372,16 @@ ok(
     !read("views/matrix.rs").includes("matrix-header"),
 );
 
+ok(
+  "W5 片三 Rune 关于应用信息品牌头与信息行",
+  read("views/settings.rs").includes("about-brand") &&
+    read("views/settings.rs").includes("桌面优先 · 本地优先 · 端到端加密") &&
+    read("views/settings.rs").includes("about-source-link") &&
+    read("views/settings.rs").includes("about-licenses-link") &&
+    read("views/settings.rs").includes('"界面框架"') &&
+    read("views/settings.rs").includes('"数据策略"'),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,
