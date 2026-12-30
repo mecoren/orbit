@@ -297,6 +297,20 @@ impl QuickView {
             QuickView::Favorite => "favorite",
         }
     }
+
+    /// 快捷视图八色索引（GPUI `QuickView::color` 同序）。
+    pub fn color_index(self) -> usize {
+        match self {
+            QuickView::MyDay => 0,
+            QuickView::All => 1,
+            QuickView::Undone => 2,
+            QuickView::Done => 3,
+            QuickView::Today => 4,
+            QuickView::Planned => 5,
+            QuickView::Week => 6,
+            QuickView::Favorite => 7,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2293,6 +2307,15 @@ impl State {
         if self.quick == QuickView::Done {
             self.rebuild_rows();
         }
+    }
+
+    /// 清空列表状态/优先级/标签工具栏筛选（页头筛选胶囊 × 同入口）。
+    pub fn clear_list_filters(&mut self) {
+        self.status_filter = 0;
+        self.priority_filter = None;
+        self.label_filter = None;
+        self.rebuild_rows();
+        save_prefs(self);
     }
 
     pub fn reset_logbook_filters(&mut self) {
@@ -12352,9 +12375,26 @@ impl State {
     }
 
     pub fn open_task_menu(&mut self, id: i64, press: rune::PointerPress, tx: &mut rune::Tx) {
-        let Some(task) = self.task(id) else {
+        let Some(menu) = self.task_menu(id) else {
             return;
         };
+        tx.popup_menu(menu, press, move |s: &mut State, picked, tx| {
+            s.task_menu_pick(id, picked, tx);
+        });
+    }
+
+    /// 左键「更多」按钮：菜单锚定到对应按键（`more-{id}`），与右键同源条目。
+    pub fn open_task_menu_keyed(&mut self, id: i64, anchor: String, tx: &mut rune::Tx) {
+        let Some(menu) = self.task_menu(id) else {
+            return;
+        };
+        tx.popup_menu(menu, anchor, move |s: &mut State, picked, tx| {
+            s.task_menu_pick(id, picked, tx);
+        });
+    }
+
+    fn task_menu(&self, id: i64) -> Option<rune::PopupMenu> {
+        let task = self.task(id)?;
         let done = task.done != 0;
         let favorite = task.is_favorite != 0;
         let my_day = task.my_day_date == Some(logic::local_today_zero());
@@ -12437,9 +12477,7 @@ impl State {
             .item(rune::PopupItem::new("copy-title", "复制标题"))
             .item(rune::PopupItem::new("duplicate", "复制任务"))
             .item(rune::PopupItem::new("delete", "删除任务"));
-        tx.popup_menu(menu, press, move |s: &mut State, picked, tx| {
-            s.task_menu_pick(id, picked, tx);
-        });
+        Some(menu)
     }
 
     pub fn task_menu_pick(&mut self, id: i64, picked: Option<&str>, tx: &mut rune::Tx) {

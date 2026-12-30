@@ -1028,6 +1028,16 @@ impl Palette {
         }
     }
 
+    /// 标签浅底（GPUI `Palette::tag_bg`）：浅色 12% / 深色 10% 混入卡片面。
+    pub fn tag_bg(&self, color: Color) -> Color {
+        mix(self.card(), color, if self.dark { 0.10 } else { 0.12 })
+    }
+
+    /// 标签深字（GPUI `Palette::tag_fg`）：向正文墨色收 34% / 45%，保证浅底可读。
+    pub fn tag_fg(&self, color: Color) -> Color {
+        mix(color, self.ink, if self.dark { 0.45 } else { 0.34 })
+    }
+
     /// 系统「提高对比度」：与 GPUI `high_contrast_palette` 逐值一致。
     pub fn with_increased_contrast(mut self) -> Self {
         if self.dark {

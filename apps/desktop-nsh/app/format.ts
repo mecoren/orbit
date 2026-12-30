@@ -80,6 +80,40 @@ export function isOverdue(due: number | null | undefined, today: number): boolea
   return due != null && localDayZero(due) < today;
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const raw = hex.trim().replace(/^#/, "");
+  if (raw.length !== 6) return [0, 0, 0];
+  return [
+    parseInt(raw.slice(0, 2), 16),
+    parseInt(raw.slice(2, 4), 16),
+    parseInt(raw.slice(4, 6), 16),
+  ];
+}
+
+function mixHex(a: string, b: string, t: number): string {
+  const [ar, ag, ab] = parseHexRgb(a);
+  const [br, bg, bb] = parseHexRgb(b);
+  const channel = (x: number, y: number) =>
+    Math.round(x + (y - x) * t)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(ar, br)}${channel(ag, bg)}${channel(ab, bb)}`;
+}
+
+function isDarkTheme(): boolean {
+  return token("background").toLowerCase() === "#0e0e10";
+}
+
+/** 标签浅底（对齐 GPUI `Palette::tag_bg`）：浅色 12% / 深色 10% 混入卡片面。 */
+export function tagBg(hex: string): string {
+  return mixHex(token("card"), hex, isDarkTheme() ? 0.1 : 0.12);
+}
+
+/** 标签深字（对齐 GPUI `Palette::tag_fg`）：向正文墨色收 34% / 45%。 */
+export function tagFg(hex: string): string {
+  return mixHex(hex, token("foreground"), isDarkTheme() ? 0.45 : 0.34);
+}
+
 /**
  * 优先级档位色（0=无，1 最低 … 5 最高）：全部取主题 token，
  * 亮/暗与强调色切换下自动跟随（旧静态 hex 的 #111114 在暗色卡面上不可见）。

@@ -321,6 +321,17 @@ ok(
   ),
 );
 
+ok(
+  "W2 片二 今日条/Logbook 对齐 GPUI（Card Callout / 固定列 / 吸顶日头口径）",
+  /pub\(crate\) fn today_strip[\s\S]*?\.mx\(SPACE_MD\)[\s\S]*?\.my\(6\.0\)[\s\S]*?\.fill\(p\.accent_soft\(\)\)/.test(app) &&
+    /card = card\.child\(strip\)/.test(listView) &&
+    /\.h\(40\.0\)[\s\S]*?\.px\(theme::list_inset\(\)\)[\s\S]*?\.gap\(6\.0\)/.test(listView) &&
+    /fn column_header[\s\S]*?\.pl\(34\.0\)[\s\S]*?cell\("标签", 164\.0\)[\s\S]*?cell\("完成", 64\.0\)/.test(listView) &&
+    /fn done_day_header[\s\S]*?p\.accent_soft\(\)[\s\S]*?theme::logbook_day_height\(\)/.test(listView) &&
+    /fn logbook_task_row[\s\S]*?w\(34\.0\)[\s\S]*?ARCHIVE_RESTORE[\s\S]*?open_task_menu_keyed/.test(listView) &&
+    /pub fn tag_bg[\s\S]*?self\.dark \{ 0\.10 \} else \{ 0\.12 \}/.test(theme),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,
