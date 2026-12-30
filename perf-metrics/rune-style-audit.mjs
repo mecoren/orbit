@@ -336,6 +336,13 @@ ok(
     /pub fn tag_bg[\s\S]*?self\.dark \{ 0\.10 \} else \{ 0\.12 \}/.test(theme),
 );
 
+ok(
+  "W2 片四 外观字体族下拉（GPUI settings-font-family-select 口径）",
+  /fn open_font_family_menu[\s\S]*?tx\.popup_menu\(menu, "font-family-select"/.test(stateSrc) &&
+    /font-family-select/.test(read("views/settings.rs")) &&
+    !read("views/settings.rs").includes("font-family-input"),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

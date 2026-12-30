@@ -998,6 +998,14 @@ export function Sidebar() {
                   />
                 )}
               </Each>
+              <NavRow
+                label="未分组"
+                icon="Inbox"
+                selected={view() === "ungrouped"}
+                count={counts().inbox}
+                collapsed={collapsed()}
+                onPress={() => selectView("ungrouped")}
+              />
 
               <If when={archivedProjects().length > 0}>
                 <View

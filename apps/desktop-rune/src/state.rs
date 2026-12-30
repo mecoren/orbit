@@ -13058,6 +13058,69 @@ impl State {
         self.apply_font_family_value(family);
     }
 
+    /// 字体族下拉选择（GPUI `settings-font-family-select` 同入口）：系统默认 + 常见系统字体；
+    /// 现有自定义值不在候选内时补一项，选中即应用并落盘。
+    pub fn open_font_family_menu(&mut self, tx: &mut rune::Tx) {
+        const COMMON: [&str; 10] = [
+            "Inter",
+            "SF Pro Text",
+            "Segoe UI",
+            "Microsoft YaHei UI",
+            "PingFang SC",
+            "HarmonyOS Sans SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+            "霞鹜文楷",
+            "JetBrains Mono",
+        ];
+        let mut choices: Vec<String> = vec![String::new()];
+        choices.extend(COMMON.iter().map(|name| (*name).to_string()));
+        if !self.font_family.is_empty()
+            && !choices
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&self.font_family))
+        {
+            choices.push(self.font_family.clone());
+        }
+        let mut menu = rune::PopupMenu::new();
+        for (index, name) in choices.iter().enumerate() {
+            let label = if name.is_empty() {
+                "系统默认"
+            } else {
+                name.as_str()
+            };
+            let checked = if name.is_empty() {
+                self.font_family.is_empty()
+            } else {
+                self.font_family.eq_ignore_ascii_case(name)
+            };
+            menu = menu.item(
+                rune::PopupItem::new(format!("font-family:{index}"), label.to_string())
+                    .checked(checked),
+            );
+        }
+        tx.popup_menu(
+            menu,
+            "font-family-select",
+            move |s: &mut State, picked, _| {
+                let Some(family) = picked
+                    .and_then(|id| id.strip_prefix("font-family:"))
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .and_then(|index| choices.get(index).cloned())
+                else {
+                    return;
+                };
+                s.set_font_family_value(family);
+            },
+        );
+    }
+
+    /// 设置字体族（空串 = 系统默认）：全局生效、落盘并镜像共享键。
+    pub fn set_font_family_value(&mut self, family: String) {
+        self.font_family_input = TextEdit::new(family.clone());
+        self.apply_font_family_value(family);
+    }
+
     /// 清除自定义字体族并恢复默认 sans 槽。
     pub fn clear_font_family(&mut self) {
         self.font_family_input = TextEdit::new("");
