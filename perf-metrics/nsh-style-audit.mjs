@@ -821,6 +821,17 @@ ok(
     read("app/icons.ts").includes("Inbox:"),
 );
 
+ok(
+  "W5 片一 NSH 设置跨分区搜索（内容区顶部搜索框 + 分组结果 + 跳转）",
+  fs.existsSync(path.join(APP, "app/settings_catalog.ts")) &&
+    read("app/settings_catalog.ts").includes("export function searchSettings") &&
+    settings.includes("function SettingsView()") &&
+    settings.includes("searchSettings(query())") &&
+    settings.includes('accessibilityLabel="搜索设置"') &&
+    settings.includes("没有找到匹配的设置") &&
+    settings.includes("openResult(entry().section)"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

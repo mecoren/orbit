@@ -338,9 +338,18 @@ ok(
 
 ok(
   "W2 片四 外观字体族下拉（GPUI settings-font-family-select 口径）",
-  /fn open_font_family_menu[\s\S]*?tx\.popup_menu\(menu, "font-family-select"/.test(stateSrc) &&
+  /fn open_font_family_menu[\s\S]*?tx\.popup_menu\(\s*menu,\s*"font-family-select"/.test(stateSrc) &&
     /font-family-select/.test(read("views/settings.rs")) &&
     !read("views/settings.rs").includes("font-family-input"),
+);
+
+ok(
+  "W5 片一 Rune 关于页 208 左导航 + max1000 内容列（GPUI about_view 口径）",
+  /const TABS: \[\(&str, &rune::Icon\); 4\]/.test(read("views/settings.rs")) &&
+    /about-nav/.test(read("views/settings.rs")) &&
+    read("views/settings.rs").includes("about-tab-{index}") &&
+    /\.max_w\(1000\.0\)/.test(read("views/settings.rs")) &&
+    !read("views/settings.rs").includes('"about-tabs"'),
 );
 
 const failed = checks.filter((c) => !c.ok);
