@@ -793,6 +793,24 @@ ok(
     ui.includes("TriangleAlert"),
 );
 
+ok(
+  "W2 片三 NSH Logbook 专属过滤条/列头/日头/行与 store 筛选",
+  store.includes("export const logbookRange") &&
+    store.includes("export const logbookProject") &&
+    store.includes("export const logbookSummary") &&
+    store.includes("export function setLogbookRange") &&
+    store.includes("export function setLogbookProject") &&
+    ui.includes("function LogbookFilterBar()") &&
+    ui.includes("function LogbookColumnHeader()") &&
+    ui.includes("function LogbookDayHeader") &&
+    ui.includes("function LogbookRow(") &&
+    ui.includes("Logbook 范围") &&
+    ui.includes("活跃 {summary().activeDays} 天") &&
+    ui.includes("ArchiveRestore") &&
+    ui.includes('w-[164px]') &&
+    ui.includes('w-[64px]'),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

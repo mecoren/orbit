@@ -788,6 +788,19 @@ pub fn checkbox<S: 'static>(
     ring: Option<Color>,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
+    checkbox_sized(p, key, checked, name, ring, 18.0, on_press)
+}
+
+/// 指定边长的勾选框（普通列表 20px 档；勾 12/13px）。
+pub fn checkbox_sized<S: 'static>(
+    p: &Palette,
+    key: impl Into<String>,
+    checked: bool,
+    name: impl Into<String>,
+    ring: Option<Color>,
+    size: f32,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
     let ring = ring.unwrap_or(p.muted);
     let mut r = el()
         .key(key.into())
@@ -795,7 +808,7 @@ pub fn checkbox<S: 'static>(
         .label(name)
         .checked(checked)
         .focusable(true)
-        .size(18.0, 18.0)
+        .size(size, size)
         .radius(RADIUS_TAG)
         .center()
         .border(2.0, if checked { p.accent } else { ring })
@@ -803,7 +816,7 @@ pub fn checkbox<S: 'static>(
     if checked {
         r = r
             .fill(p.accent)
-            .child(icon(&icons::CHECK, 12.0).color(p.on_accent));
+            .child(icon(&icons::CHECK, if size >= 20.0 { 13.0 } else { 12.0 }).color(p.on_accent));
     } else {
         r = r.fill(p.card()).hover_border(p.accent);
     }

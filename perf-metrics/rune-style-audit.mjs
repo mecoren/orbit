@@ -207,7 +207,11 @@ ok(
   /fn action_button_sized[\s\S]*?\.h\(height\)[\s\S]*?\.px\(SPACE_XL\)[\s\S]*?\.radius\(RADIUS\)[\s\S]*?TEXT_UI_MEDIUM/.test(widgets) &&
     /fn action_button[\s\S]*?action_button_kind/.test(widgets),
 );
-ok("checkbox 18×18 / 4 圆角 / 2px 描边", /fn checkbox[\s\S]*?size\(18\.0, 18\.0\)[\s\S]*?\.radius\(RADIUS_TAG\)[\s\S]*?\.border\(2\.0/.test(widgets));
+ok(
+  "checkbox 18×18 / 4 圆角 / 2px 描边（20px 列表档走 checkbox_sized）",
+  /fn checkbox_sized[\s\S]*?\.size\(size, size\)[\s\S]*?\.radius\(RADIUS_TAG\)[\s\S]*?\.border\(2\.0/.test(widgets) &&
+    /fn checkbox[\s\S]*?checkbox_sized[\s\S]*?18\.0/.test(widgets),
+);
 ok("segmented 凹槽轨（8 圆角无边框）+ 28 选项/6 圆角/ink 字", /fn segmented[\s\S]*?let track_bg = if p\.dark \{\s*p\.background\s*\} else \{[\s\S]*?\.radius\(RADIUS\)\s*\.fill\(track_bg\)/.test(widgets) && /pub const SEGMENT_OPTION_HEIGHT: f32 = 28\.0;/.test(widgets) && /if active \{ p\.ink \} else \{ p\.muted \}/.test(widgets));
 ok("计数胶囊 20 高/4 圆角/accent_soft+accent", /fn count_pill[\s\S]*?\.h\(CHIP_HEIGHT\)[\s\S]*?\.radius\(RADIUS_TAG\)[\s\S]*?\.fill\(p\.accent_soft\(\)\)[\s\S]*?p\.accent/.test(widgets));
 
