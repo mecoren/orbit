@@ -353,6 +353,14 @@ ok(
     !read("views/settings.rs").includes('"about-tabs"'),
 );
 
+ok(
+  "W4 片一 Rune 搜索/命令面板入场动效（scrim 淡入 + 卡片透明度/8px 上移）",
+  /"search-scrim"[\s\S]*?Transition::opacity\(\)[\s\S]*?transition_motion/.test(app) &&
+    /"search-card"[\s\S]*?Transition::offset\(0\.0, 8\.0\)/.test(app) &&
+    /"palette-scrim"[\s\S]*?Transition::opacity\(\)[\s\S]*?transition_motion/.test(app) &&
+    /"palette-card"[\s\S]*?Transition::offset\(0\.0, 8\.0\)/.test(app),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

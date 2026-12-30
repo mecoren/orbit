@@ -1365,6 +1365,11 @@ fn search_card(
         .w_full()
         .h_full()
         .fill(p.scrim)
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        )
         .on_press(|s: &mut State| s.close_search())
         .child(
             col()
@@ -1391,6 +1396,14 @@ fn search_card(
                         .fill(p.flyout)
                         .shadow(16.0, 32.0, p.scrim)
                         .clip_rounded(RADIUS_CARD)
+                        .transition(
+                            rune::Transition::opacity()
+                                .combined(rune::Transition::offset(0.0, 8.0)),
+                        )
+                        .transition_motion(
+                            rune::Curve::tween(0.2, rune::Easing::EASE_OUT),
+                            rune::Anim::INSTANT,
+                        )
                         .on_press(|_: &mut State| {})
                         .child(
                             row()
@@ -1650,6 +1663,11 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
         .w_full()
         .h_full()
         .fill(p.scrim)
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
+            rune::Anim::INSTANT,
+        )
         .on_press(|s: &mut State| s.close_palette())
         .child(
             col().w_full().h_full().pt(96.0).items_center().child(
@@ -1665,6 +1683,13 @@ fn palette_overlay(s: &State, p: &Palette, dark: bool) -> El {
                     .fill(p.flyout)
                     .shadow(16.0, 32.0, p.scrim)
                     .clip_rounded(RADIUS_CARD)
+                    .transition(
+                        rune::Transition::opacity().combined(rune::Transition::offset(0.0, 8.0)),
+                    )
+                    .transition_motion(
+                        rune::Curve::tween(0.2, rune::Easing::EASE_OUT),
+                        rune::Anim::INSTANT,
+                    )
                     .on_press(|_: &mut State| {})
                     .child(
                         row()

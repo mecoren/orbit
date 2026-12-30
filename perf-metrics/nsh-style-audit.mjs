@@ -849,6 +849,20 @@ ok(
     read("nsh.json").includes('"openUrl": true'),
 );
 
+ok(
+  "W4 片一 NSH 菜单几何统一（8 圆角/160 起/行 30 r4/右键加分组标题）",
+  kit.includes("rounded-[8px] border p-[4px]") &&
+    kit.includes("min-w-[160px] max-w-[420px]") &&
+    kit.includes("h-[30px] w-full flex-row items-center gap-[8px] rounded-[4px] px-[8px]") &&
+    kit.includes("my-[2px] h-[1px] w-full bg-border") &&
+    kit.includes("rounded-[12px] border border-border bg-card px-[24px]") &&
+    ui.includes("rounded-[8px] border p-[4px] overflow-hidden") &&
+    !ui.includes("rounded-[26px] border p-[4px] overflow-hidden") &&
+    ui.includes("快捷优先级") &&
+    ui.includes("快捷日期") &&
+    ui.includes("rounded-[4px]"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,
