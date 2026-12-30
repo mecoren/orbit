@@ -1293,7 +1293,7 @@ test("renders the centered titlebar search and filters tasks", async () => {
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   await app.clear("label:全局搜索");
   await app.type("label:全局搜索", "不存在关键词xyz");
-  await app.waitFor("text:没有匹配的任务", { timeout: 15000 });
+  await app.waitFor("text:没有符合条件的任务", { timeout: 15000 });
 });
 
 test("opens the shortcut help dialog with ?", async () => {

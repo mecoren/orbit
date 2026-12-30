@@ -246,7 +246,7 @@ export function TextField(props: {
   multiline?: boolean;
   autoFocus?: boolean;
   maxLength?: number;
-  size?: "sm" | "md";
+  size?: "inline" | "sm" | "md";
   error?: string;
   testID?: string;
   accessibilityLabel?: string;
@@ -278,7 +278,14 @@ export function TextField(props: {
             "w-full border bg-input px-[10px] text-[14px] text-foreground",
             props.multiline
               ? "rounded-[8px] min-h-[92px] py-[8px]"
-              : cn("rounded-[8px]", props.size === "sm" ? "h-[26px]" : "h-[32px]"),
+              : cn(
+                  "rounded-[8px]",
+                  props.size === "inline"
+                    ? "h-[22px] px-[6px] text-[12px]"
+                    : props.size === "sm"
+                      ? "h-[26px]"
+                      : "h-[32px]",
+                ),
             props.error ? "border-destructive focus:border-destructive" : "border-border focus:border-primary",
             props.disabled && "opacity-50",
           )}

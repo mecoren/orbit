@@ -73,7 +73,6 @@ import {
   TaskContextMenuOverlay,
   TaskList,
   Titlebar,
-  TodayStrip,
   ViewHeader,
 } from "./app/ui";
 import { shortLayout } from "./app/layout";
@@ -114,9 +113,6 @@ function Content() {
           }
         >
           <ViewHeader />
-          <If when={!shortLayout(windowSize().height)}>
-            <TodayStrip />
-          </If>
         </If>
         <If when={view() === "settings"}>
           <SettingsView />

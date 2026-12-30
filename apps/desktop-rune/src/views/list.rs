@@ -23,9 +23,13 @@ const LIST_CARD_MIN_WIDTH: f32 = 600.0;
 const QUICK_ADD_WIDTH: f32 = 400.0;
 const QUICK_ADD_COLLAPSED: f32 = 32.0;
 
-pub fn render(s: &State, p: &Palette, _dark: bool) -> El {
+pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     // GPUI 纸面即唯一表面（`widgets::sheet`）：列表本身透明，不再在纸面里再套一层圆角卡。
     let mut card = col().key("todo-card").w_full().h_full();
+    // GPUI `list_card`：今日条是卡片首子项（列表/Logbook 共用）。
+    if let Some(strip) = crate::app::today_strip(s, p, dark) {
+        card = card.child(strip);
+    }
     // 命中单次装载上限（`SNAPSHOT_TASK_LIMIT`）：明确告知列表不完整，收窄范围后自动消失。
     if s.snapshot.as_ref().is_some_and(|snap| snap.tasks_truncated) {
         card = card.child(
@@ -377,36 +381,142 @@ pub fn quick_add_floating(s: &State, p: &Palette, dark: bool) -> El {
     column.child(box_el)
 }
 
-/// 页工具行左侧标题组：强调点 + 视图标题 + 计数胶囊 + 已完成数（悬停给精确 X/Y）。
+/// 页工具行左侧标题组（GPUI `todo_page.rs::selection_heading`）：
+/// 18px 视图/筛选图标 + 15 semibold 标题 + 计数胶囊 + 条件已完成数 +
+/// Logbook「筛选自 X 条」+ 搜索/筛选胶囊（筛选胶囊点按清除）。
 pub fn selection_heading(s: &State, p: &Palette) -> El {
     let count = s.visible_task_count();
     let completed = s.completed_in_view();
-    row()
+    let (view_icon, view_color) = if s.active_filter.is_some() {
+        (&icons::FILTER, p.todo_accent)
+    } else if let Some(project) = s.project_filter {
+        match project {
+            Some(id) => (
+                &icons::FOLDER,
+                s.project_of(id)
+                    .map(|proj| parse_hex(&proj.hex_color, p.todo_accent))
+                    .unwrap_or(p.todo_accent),
+            ),
+            None => (&icons::INBOX, p.muted),
+        }
+    } else {
+        (
+            crate::app::quick_icon(s.quick),
+            p.quick_view_color(s.quick.color_index()),
+        )
+    };
+    let mut head = row()
         .key("selection-heading")
         .h(PAGE_ACTION_HEIGHT)
         .min_w(0.0)
         .shrink()
         .gap(SPACE_MD)
         .center_y()
-        .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
+        .clip_x()
+        .child(icon(view_icon, 18.0).color(view_color))
         .child(
             el().shrink().min_w(0.0).child(
                 text(s.view_title())
-                    .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                    .font(theme::style(theme::TEXT_14_SEMIBOLD))
                     .color(p.ink)
                     .truncate(),
             ),
         )
-        .child(widgets::count_pill(p, count))
-        .child(
+        .child(widgets::count_pill(p, count));
+    if s.quick != QuickView::Done && completed > 0 {
+        head = head.child(
             el().shrink().min_w(0.0).child(
                 text(format!("已完成 {completed}"))
-                    .font(theme::style(theme::TEXT_CAPTION))
+                    .font(theme::style(theme::TEXT_TINY))
                     .color(p.faint)
                     .truncate(),
             ),
-        )
-        .help(format!("已完成 {completed} / {count}"))
+        );
+    }
+    if s.quick == QuickView::Done {
+        let total_all = s
+            .snapshot
+            .as_ref()
+            .map(|snap| snap.done)
+            .unwrap_or(count as i64);
+        if count != total_all as usize {
+            head = head.child(
+                text(format!("筛选自 {total_all} 条"))
+                    .font(theme::style(theme::TEXT_TINY))
+                    .color(p.faint),
+            );
+        }
+    }
+    let keyword = s.search.text.trim();
+    if !keyword.is_empty() {
+        head = head.child(widgets::pill(
+            p,
+            format!("搜索：{keyword}"),
+            p.accent_soft(),
+            p.accent,
+        ));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if s.status_filter != 0 {
+        parts.push(format!("状态 {}", status_filter_text(s.status_filter)));
+    }
+    if let Some(priority) = s.priority_filter {
+        let name = logic::PRIORITY_LABELS
+            .get(priority.clamp(0, 5) as usize)
+            .copied()
+            .unwrap_or("无");
+        parts.push(format!("优先级 {name}"));
+    }
+    if let Some(label_id) = s.label_filter {
+        let name = s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.label(label_id))
+            .map(|label| label.title.clone())
+            .unwrap_or_else(|| "标签".to_string());
+        parts.push(format!("标签 {name}"));
+    }
+    if !parts.is_empty() {
+        head = head.child(
+            el().key("clear-task-filters")
+                .role("button")
+                .focusable(true)
+                .label("清除筛选")
+                .help("清除状态/优先级/标签筛选")
+                .on_press(|s: &mut State| s.clear_list_filters())
+                .child(widgets::pill(
+                    p,
+                    format!("筛选：{} ×", parts.join(" · ")),
+                    Color {
+                        a: 0.12,
+                        ..p.accent
+                    },
+                    p.accent,
+                )),
+        );
+    }
+    head
+}
+
+fn status_filter_text(mask: u8) -> String {
+    if mask == 0 {
+        return "不限".to_string();
+    }
+    let mut parts = Vec::new();
+    if mask & 1 != 0 {
+        parts.push("待办");
+    }
+    if mask & 2 != 0 {
+        parts.push("进行中");
+    }
+    if mask & 4 != 0 {
+        parts.push("已完成");
+    }
+    if parts.is_empty() {
+        "不限".to_string()
+    } else {
+        parts.join(" + ")
+    }
 }
 
 /// 跨视图批量操作条（列表/表格/看板/矩阵共用；多选态显示）。
@@ -534,7 +644,7 @@ fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
         s.logbook_range.min(3) as usize,
         |s: &mut State, index| s.set_logbook_range(index as u8),
     );
-    let project_title = s
+    let raw_project = s
         .logbook_project
         .and_then(|id| {
             s.snapshot
@@ -545,64 +655,79 @@ fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
                 .map(|project| project.title.clone())
         })
         .unwrap_or_else(|| "全部项目".to_string());
+    let project_title = if raw_project.chars().count() > 14 {
+        format!("{}…", raw_project.chars().take(14).collect::<String>())
+    } else {
+        raw_project
+    };
+    let project_active = s.logbook_project.is_some();
+    let fg = if project_active { p.accent } else { p.ink };
     let project_button = row()
         .key("logbook-project")
         .role("button")
         .focusable(true)
         .label(format!("项目筛选：{project_title}"))
         .help("按项目筛选已完成任务")
-        .h(CONTROL_SMALL)
-        .px(SPACE_MD)
+        .h(CONTROL_HEIGHT)
+        .px(10.0)
         .gap(SPACE_SM)
         .center_y()
         .min_w(0.0)
         .shrink()
         .radius(RADIUS)
-        .border(1.0, p.stroke)
-        .fill(p.control)
-        .hover(p.hover)
+        .border(1.0, if project_active { NONE } else { p.stroke })
+        .fill(if project_active {
+            p.accent_soft()
+        } else {
+            p.control
+        })
+        .hover(if project_active {
+            p.accent_soft()
+        } else {
+            p.hover
+        })
         .press(p.press)
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_logbook_project_menu(tx))
-        .child(icon(&icons::FOLDER, ICON_SM).color(p.muted))
+        .child(icon(&icons::FOLDER, ICON_SM).color(if project_active { p.accent } else { p.muted }))
         .child(
             text(project_title)
-                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                .color(p.ink)
+                .font(theme::style(theme::TEXT_UI))
+                .color(fg)
                 .min_w(0.0)
                 .truncate(),
-        );
+        )
+        .child(icon(&icons::CHEVRON_DOWN, 12.0).color(if project_active {
+            p.accent
+        } else {
+            p.muted
+        }));
     let filtered = s.logbook_range != 0 || s.logbook_project.is_some();
     let summary = s.logbook_summary();
+    let now = logic::now_ms();
     let recent = summary
         .recent_done_at
-        .map(|ms| logic::format_local_date(logic::day_start(ms)))
+        .map(|ms| logic::logbook_latest_label(ms, logic::day_start(now)))
         .unwrap_or_else(|| "—".to_string());
-    let summary_text = if filtered {
-        format!(
-            "活跃 {} 天 · 最近 {} · 筛选自 {} 条",
-            summary.active_days, recent, summary.total_done
-        )
-    } else {
-        format!("活跃 {} 天 · 最近 {}", summary.active_days, recent)
-    };
+    let summary_text = format!("活跃 {} 天 · 最近完成 {}", summary.active_days, recent);
     let mut bar = row()
         .key("logbook-filter-bar")
         .w_full()
         .min_w(0.0)
-        .px(SPACE_LG)
-        .py(SPACE_SM)
-        .gap(SPACE_MD)
+        .h(40.0)
+        .px(theme::list_inset())
+        .gap(6.0)
         .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
         .child(ranges)
         .child(project_button);
-    if s.logbook_project.is_some() {
+    if project_active {
         bar = bar.child(
             el().key("logbook-project-clear")
                 .role("button")
                 .focusable(true)
                 .label("清除项目筛选")
                 .help("清除项目筛选")
-                .size(CONTROL_SMALL, CONTROL_SMALL)
+                .size(24.0, 24.0)
                 .center()
                 .radius(RADIUS)
                 .hover(p.hover)
@@ -618,7 +743,7 @@ fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
                 .focusable(true)
                 .label("重置 Logbook 筛选")
                 .help("重置筛选")
-                .h(CONTROL_SMALL)
+                .h(28.0)
                 .px(SPACE_MD)
                 .center_y()
                 .min_w(0.0)
@@ -627,11 +752,7 @@ fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
                 .hover(p.hover)
                 .press(p.press)
                 .on_press(|s: &mut State| s.reset_logbook_filters())
-                .child(
-                    text("重置")
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.muted),
-                ),
+                .child(text("重置").font(theme::style(theme::TEXT_UI)).color(p.ink)),
         );
     }
     bar = bar.child(el().grow(1.0).min_w(SPACE_XS)).child(
@@ -642,24 +763,18 @@ fn logbook_filter_bar(s: &State, p: &Palette) -> Option<El> {
             .shrink()
             .truncate(),
     );
-    Some(
-        col()
-            .key("logbook-filter-bar-wrap")
-            .w_full()
-            .min_w(0.0)
-            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-            .child(bar),
-    )
+    Some(bar)
 }
 
-/// 列头：与行同列宽（勾选 26 / 标题 flex / 截止 120 / 优先级 92 / 项目 118 /
-/// 行尾 48），高 34、px 10、底边 1px，与 GPUI `cards.rs::column_header` 同版式。
+/// Logbook 列头（GPUI `cards.rs::column_header`）：
+/// 勾选 26 / 任务（flex，左缩进 34 对齐元信息槽）/ 标签 164 / 优先级 92 /
+/// 项目 118 / 完成 64 / 行尾 48；高 30、px list_inset、底边线、bg layer。
 fn column_header(p: &Palette) -> El {
     let cell = |label: &'static str, width: f32| {
-        el().w(width).child(
+        el().w(width).shrink_by(0.0).child(
             text(label)
-                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                .color(p.faint)
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.muted)
                 .truncate(),
         )
     };
@@ -671,20 +786,21 @@ fn column_header(p: &Palette) -> El {
         .px(theme::list_inset())
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-        .fill(p.card_soft())
-        .child(el().w(26.0))
+        .fill(p.layer)
+        .child(el().w(26.0).shrink_by(0.0))
         .child(
-            el().grow(1.0).min_w(0.0).child(
-                text("任务名称")
-                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                    .color(p.faint)
+            el().grow(1.0).min_w(0.0).pl(34.0).child(
+                text("任务")
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.muted)
                     .truncate(),
             ),
         )
-        .child(cell("截止", 120.0))
+        .child(cell("标签", 164.0))
         .child(cell("优先级", 92.0))
         .child(cell("项目", 118.0))
-        .child(el().w(48.0))
+        .child(cell("完成", 64.0))
+        .child(el().w(48.0).shrink_by(0.0))
 }
 
 fn list_body(s: &State, p: &Palette) -> El {
@@ -907,30 +1023,31 @@ fn build_row(s: &State, i: usize, p: &Palette, now: i64) -> El {
 fn done_day_header(p: &Palette, key: &str, title: &str, count: usize) -> El {
     let is_today = title == "今天";
     let tag = row()
-        .h(20.0)
         .px(6.0)
-        .radius(RADIUS)
+        .py(2.0)
+        .radius(RADIUS_TAG)
         .center_y()
-        .fill(if is_today { p.accent } else { NONE })
+        .fill(if is_today { p.accent_soft() } else { NONE })
         .child(
             text(title.to_string())
-                .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                .color(if is_today { p.on_accent } else { p.muted }),
+                .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                .color(if is_today { p.accent } else { p.muted }),
         );
     row()
         .key(format!("header-{key}"))
         .role("text")
         .label(format!("{title} · {count} 条"))
         .w_full()
-        .h(theme::group_header_height())
+        .h(theme::logbook_day_height())
         .px(theme::list_inset())
         .gap(SPACE_MD)
         .center_y()
+        .fill(p.card())
         .child(icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.ok))
         .child(tag)
         .child(
             text(format!("{count} 条"))
-                .font(theme::style(theme::TEXT_CAPTION))
+                .font(theme::style(theme::TEXT_TINY))
                 .color(p.faint),
         )
         .child(el().grow(1.0).h(1.0).fill(p.stroke))
@@ -1388,32 +1505,73 @@ fn logbook_task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let task = &s.task_refs[idx];
     let id = task.id;
     let done = task.done;
-    let due_text = &*task.due_text;
-    let overdue = task.due.is_some_and(|due| due < now);
+    let overdue = !done && task.due.is_some_and(|due| due < now);
     let title_color = if done { p.faint } else { p.ink };
     let selected = s.selected == Some(id);
-
-    let mut title_cell = row()
-        .key("title-cell")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(SPACE_MD)
-        .center_y()
-        .pr(SPACE_MD)
-        // 极小窗 + 最大字号档下行内元信息可能挤到 0 宽：按 GPUI 纸面裁切口径
-        // 收口，不让被压缩的图标/标签溢出到相邻列。
-        .clip_x();
     let keyword = s.search.text.trim();
+
+    // Logbook 标题列（GPUI 方案 A）：左侧固定 34px 元信息槽（最多 2 枚 12px 图标，
+    // 全部元信息汇总进 tooltip），右侧标题 14 独占弹性宽并截断。
+    let mut meta_icons: Vec<(&'static rune::Icon, Color)> = Vec::new();
+    let mut meta_tips: Vec<String> = Vec::new();
+    if let Some((remind_at, fired)) = s.display_reminder(id, now, task.done) {
+        meta_icons.push((
+            if fired {
+                &icons::BELL_RING
+            } else {
+                &icons::BELL
+            },
+            if fired { p.danger } else { p.faint },
+        ));
+        meta_tips.push(format!(
+            "提醒 {}{}",
+            logic::format_hm(remind_at),
+            if fired { "（已触发）" } else { "" }
+        ));
+    }
+    if task.repeat_mode > 0 {
+        meta_icons.push((&icons::REPEAT, p.faint));
+        meta_tips.push("重复任务".to_string());
+    }
+    let has_relation = s
+        .snapshot
+        .as_ref()
+        .is_some_and(|snap| snap.relation_task_ids.contains(&id));
+    if has_relation {
+        meta_icons.push((&icons::LINK, p.faint));
+        meta_tips.push("有关联任务".to_string());
+    }
+    if task.has_description {
+        meta_icons.push((&icons::WRAP, p.faint));
+        meta_tips.push("有描述".to_string());
+    }
+    if task.percent_done > 0.0 && task.percent_done < 100.0 {
+        meta_tips.push(format!("完成度 {:.0}%", task.percent_done));
+    }
+    if let Some(minutes) = task.duration_minutes.filter(|minutes| *minutes > 0) {
+        meta_tips.push(format!("预计 {}", logic::format_minutes_short(minutes)));
+    }
+    let mut meta_slot = row()
+        .key("meta-slot")
+        .w(34.0)
+        .shrink_by(0.0)
+        .gap(4.0)
+        .center_y();
+    if !meta_tips.is_empty() {
+        meta_slot = meta_slot.help(meta_tips.join(" · "));
+        for (meta_icon, color) in meta_icons.iter().take(2) {
+            meta_slot = meta_slot.child(icon(meta_icon, 12.0).color(*color));
+        }
+    }
     let mut title_text = if keyword.is_empty() {
         text(&*task.title)
-            .font(theme::style(theme::TEXT_SMALL))
+            .font(theme::style(theme::TEXT_UI))
             .color(title_color)
     } else {
         widgets::highlighted_text(
             &*task.title,
             keyword,
-            theme::style(theme::TEXT_SMALL),
+            theme::style(theme::TEXT_UI),
             title_color,
             p.accent,
         )
@@ -1426,121 +1584,15 @@ fn logbook_task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     if done {
         title_text = title_text.strike(0, task.title.len(), None);
     }
-    title_cell = title_cell.child(title_text);
-    if overdue && !done {
-        title_cell = title_cell.child(widgets::soft_chip(p, "已逾期", p.danger));
-    }
-    if let Some(snap) = s.snapshot.as_ref() {
-        let label_ids = snap.task_label_ids(id);
-        for (i, label) in snap.task_labels_for(id).take(2).enumerate() {
-            title_cell = title_cell.child(
-                row()
-                    .key(format!("label-{i}"))
-                    .h(CHIP_HEIGHT)
-                    .px(SPACE_MD)
-                    .gap(SPACE_XS)
-                    .center_y()
-                    .min_w(0.0)
-                    .shrink()
-                    .radius(RADIUS_PILL)
-                    .fill(p.on_card(p.hover))
-                    .child(
-                        el().size(6.0, 6.0)
-                            .radius(3.0)
-                            .fill(parse_hex(&label.hex_color, p.accent)),
-                    )
-                    .child(
-                        text(label.title.clone())
-                            .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
-                            .color(p.muted)
-                            .min_w(0.0)
-                            .shrink()
-                            .truncate(),
-                    ),
-            );
-        }
-        if label_ids.len() > 2 {
-            title_cell = title_cell.child(
-                text(format!("+{}", label_ids.len() - 2))
-                    .font(theme::style(theme::TEXT_CAPTION))
-                    .color(p.faint),
-            );
-        }
-    }
-
-    // 行内元信息（GPUI task_row 同序）：描述/重复/提醒/关联/进度/时长。
-    let meta_icon = |ic: &'static rune::Icon| icon(ic, 11.0).color(p.faint);
-    if task.has_description {
-        title_cell = title_cell.child(meta_icon(&icons::ALIGN_LEFT));
-    }
-    if task.repeat_mode != 0 {
-        title_cell = title_cell.child(meta_icon(&icons::REFRESH_CW));
-    }
-    if let Some(snap) = &s.snapshot {
-        if let Some((remind_at, fired)) = s.display_reminder(id, now, task.done) {
-            let color = if fired { p.danger } else { p.faint };
-            title_cell = title_cell.child(
-                row()
-                    .key(format!("reminder-{id}"))
-                    .gap(2.0)
-                    .center_y()
-                    .help(if fired {
-                        format!("提醒已到期（{}）", logic::format_hm(remind_at))
-                    } else {
-                        format!("提醒 {}", logic::format_hm(remind_at))
-                    })
-                    .child(icon(&icons::BELL, 11.0).color(color))
-                    .child(
-                        text(logic::format_hm(remind_at))
-                            .font(theme::style(theme::TEXT_MICRO))
-                            .color(color)
-                            .min_w(0.0)
-                            .shrink()
-                            .truncate(),
-                    ),
-            );
-        }
-        if let Some(count) = snap.relation_counts.get(&id) {
-            title_cell = title_cell.child(
-                row()
-                    .key(format!("relation-{id}"))
-                    .gap(2.0)
-                    .center_y()
-                    .help(format!("关联任务 {count} 个"))
-                    .child(meta_icon(&icons::LINK))
-                    .child(
-                        text(count.to_string())
-                            .font(theme::style(theme::TEXT_MICRO))
-                            .color(p.faint)
-                            .min_w(0.0)
-                            .shrink()
-                            .truncate(),
-                    ),
-            );
-        } else if snap.relation_task_ids.contains(&id) {
-            title_cell = title_cell.child(meta_icon(&icons::LINK));
-        }
-    }
-    if task.percent_done > 0.0 && task.percent_done < 100.0 {
-        title_cell = title_cell.child(
-            text(format!("{:.0}%", task.percent_done))
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint)
-                .min_w(0.0)
-                .shrink()
-                .truncate(),
-        );
-    }
-    if task.duration_minutes.is_some() {
-        title_cell = title_cell.child(
-            text(logic::duration_label(task.duration_minutes))
-                .font(theme::style(theme::TEXT_CAPTION))
-                .color(p.faint)
-                .min_w(0.0)
-                .shrink()
-                .truncate(),
-        );
-    }
+    let title_cell = row()
+        .key("title-cell")
+        .grow(1.0)
+        .min_w(0.0)
+        .shrink()
+        .pr(SPACE_MD)
+        .center_y()
+        .child(meta_slot)
+        .child(title_text);
 
     let project = task.project.and_then(|pid| s.project_of(pid));
 
@@ -1590,7 +1642,11 @@ fn logbook_task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     format!("check-{id}"),
                     done,
                     format!("完成 {}", &*task.title),
-                    if overdue { Some(p.danger) } else { None },
+                    if overdue {
+                        Some(p.danger)
+                    } else {
+                        Some(p.accent)
+                    },
                     move |s: &mut State| s.toggle_complete(id),
                 )
                 .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
@@ -1600,31 +1656,71 @@ fn logbook_task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         )
         .child(title_cell);
 
-    // 截止 120 / 优先级 92 / 项目 118
-    r = r.child(
-        row()
-            .key("due-cell")
-            .w(120.0)
-            .gap(SPACE_XS)
-            .center_y()
-            .child(
-                text(due_text)
-                    .font(theme::style(theme::TEXT_XS))
-                    .color(if done {
-                        p.faint
-                    } else if overdue {
-                        p.danger
-                    } else {
-                        p.muted
-                    }),
-            ),
-    );
+    // 标签独立列（164）：最多 2 枚彩色胶囊（tag_bg/tag_fg）+ 「+N」；无标签占位「—」。
+    let labels: Vec<(String, Color)> = s
+        .snapshot
+        .as_ref()
+        .map(|snap| {
+            snap.task_labels_for(id)
+                .map(|label| (label.title.clone(), parse_hex(&label.hex_color, p.accent)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut tags = row()
+        .key("label-cell")
+        .w(164.0)
+        .shrink_by(0.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .center_y();
+    if labels.is_empty() {
+        tags = tags.child(text("—").font(theme::style(theme::TEXT_XS)).color(p.faint));
+    } else {
+        let chip_max = match labels.len() {
+            0 | 1 => 156.0,
+            2 => 78.0,
+            _ => 56.0,
+        };
+        for (i, (title, color)) in labels.iter().take(2).enumerate() {
+            tags = tags.child(
+                row()
+                    .key(format!("label-{i}"))
+                    .h(20.0)
+                    .px(6.0)
+                    .min_w(0.0)
+                    .max_w(chip_max)
+                    .shrink_by(0.0)
+                    .center_y()
+                    .radius(RADIUS_TAG)
+                    .fill(p.tag_bg(*color))
+                    .child(
+                        text(title.clone())
+                            .font(theme::style(theme::TEXT_CAPTION))
+                            .color(p.tag_fg(*color))
+                            .min_w(0.0)
+                            .truncate(),
+                    ),
+            );
+        }
+        if labels.len() > 2 {
+            tags = tags.child(
+                text(format!("+{}", labels.len() - 2))
+                    .shrink_by(0.0)
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
+            );
+        }
+    }
+    r = r.child(tags);
+
+    // 优先级 92 / 项目 118（与表头严格同宽）。
     let priority = task.priority.clamp(0, 5) as usize;
     r = r.child(
         row()
             .key("priority-cell")
             .w(92.0)
-            .gap(SPACE_SM)
+            .shrink_by(0.0)
+            .gap(6.0)
             .center_y()
             .child(
                 el().size(6.0, 6.0)
@@ -1637,90 +1733,104 @@ fn logbook_task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .color(p.muted),
             ),
     );
-    let (project_name, project_color) = match project {
-        Some(proj) => (proj.title.clone(), parse_hex(&proj.hex_color, p.accent)),
-        None => ("—".to_string(), p.faint),
+    let project_cell = match project {
+        Some(proj) => {
+            let color = parse_hex(&proj.hex_color, p.accent);
+            row()
+                .key("project-cell")
+                .w(118.0)
+                .shrink_by(0.0)
+                .gap(6.0)
+                .center_y()
+                .min_w(0.0)
+                .child(icon(&icons::FOLDER, ICON_XS).color(color))
+                .child(
+                    text(proj.title.clone())
+                        .font(theme::style(theme::TEXT_XS))
+                        .color(p.muted)
+                        .truncate(),
+                )
+        }
+        None => row()
+            .key("project-cell")
+            .w(118.0)
+            .shrink_by(0.0)
+            .center_y()
+            .child(text("—").font(theme::style(theme::TEXT_XS)).color(p.faint)),
+    };
+    r = r.child(project_cell);
+
+    // Logbook「完成」列 64：本地 HH:mm，原截止与完整完成时刻进悬停提示。
+    let done_tip = match (task.done_at, task.due) {
+        (Some(at), Some(_)) => format!(
+            "完成于 {} · 原截止 {}",
+            logic::format_local_datetime(at),
+            task.due_text
+        ),
+        (Some(at), None) => format!("完成于 {} · 无截止日期", logic::format_local_datetime(at)),
+        (None, Some(_)) => format!("完成时间未知 · 原截止 {}", task.due_text),
+        (None, None) => "完成时间未知 · 无截止日期".to_string(),
     };
     r = r.child(
         row()
-            .key("project-cell")
-            .w(118.0)
-            .gap(SPACE_SM)
+            .key("done-cell")
+            .w(64.0)
+            .shrink_by(0.0)
             .center_y()
-            .child(if project.is_some() {
-                icon(&icons::FOLDER, ICON_XS).color(project_color)
-            } else {
-                el().size(1.0, 1.0)
-            })
+            .help(done_tip)
             .child(
-                text(project_name)
+                text(logic::logbook_done_clock(task.done_at))
                     .font(theme::style(theme::TEXT_XS))
-                    .color(if project.is_some() { p.muted } else { p.faint })
-                    .truncate(),
+                    .color(p.muted),
             ),
     );
 
-    if s.quick == QuickView::Done {
-        // Logbook 2.0：已完成行尾改为「恢复 + 删除」（与右键菜单同源）。
-        r = r.child(
-            row()
-                .key("row-actions")
-                .w(48.0)
-                .gap(0.0)
-                .center_y()
-                .justify_end()
-                .child(row_action(
-                    s,
-                    p,
-                    format!("restore-{id}"),
-                    &icons::REFRESH_CW,
-                    "恢复待办",
-                    false,
-                    p.muted,
-                    move |s: &mut State| s.toggle_complete(id),
-                ))
-                .child(row_action(
-                    s,
-                    p,
-                    format!("delete-{id}"),
-                    &icons::TRASH_2,
-                    "删除",
-                    false,
-                    p.danger,
-                    move |s: &mut State| s.delete_task(id),
-                )),
-        );
-    } else {
-        let my_day = task.my_day_today;
-        r = r.child(
-            row()
-                .key("row-actions")
-                .w(48.0)
-                .gap(0.0)
-                .center_y()
-                .justify_end()
-                .child(row_action(
-                    s,
-                    p,
-                    format!("myday-{id}"),
-                    &icons::SUN_MEDIUM,
-                    "我的一天",
-                    my_day,
-                    if my_day { p.warn } else { p.faint },
-                    move |s: &mut State| s.toggle_my_day(id),
-                ))
-                .child(row_action(
-                    s,
-                    p,
-                    format!("fav-{id}"),
-                    &icons::STAR,
-                    "收藏",
-                    task.favorite,
-                    if task.favorite { p.fav } else { p.faint },
-                    move |s: &mut State| s.toggle_favorite(id),
-                )),
-        );
-    }
+    // 行尾固定 48：恢复为待办 + 更多操作（同右键菜单）。
+    let more_key = format!("more-{id}");
+    let more_glyph = match s.icon_pose(&more_key) {
+        Some(pose) => icon(&icons::ELLIPSIS, ICON_SM)
+            .color(p.faint)
+            .transform_matrix(pose.matrix()),
+        None => icon(&icons::ELLIPSIS, ICON_SM)
+            .color(p.faint)
+            .group_scale(1.12),
+    };
+    r = r.child(
+        row()
+            .key("row-actions")
+            .w(48.0)
+            .shrink_by(0.0)
+            .gap(0.0)
+            .center_y()
+            .justify_end()
+            .child(row_action(
+                s,
+                p,
+                format!("restore-{id}"),
+                &icons::ARCHIVE_RESTORE,
+                "恢复为待办",
+                false,
+                p.muted,
+                move |s: &mut State| s.toggle_complete(id),
+            ))
+            .child(
+                el().key(more_key.clone())
+                    .role("button")
+                    .label("更多操作")
+                    .help("更多操作（同右键菜单）")
+                    .focusable(true)
+                    .size(24.0, 24.0)
+                    .radius(RADIUS)
+                    .center()
+                    .hover(p.hover)
+                    .press(p.press)
+                    .on_hover_change(widgets::icon_hover_play(more_key.clone()))
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                        s.open_task_menu_keyed(id, format!("more-{id}"), tx);
+                    })
+                    .child(more_glyph),
+            ),
+    );
     r
 }
 

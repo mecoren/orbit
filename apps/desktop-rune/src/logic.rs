@@ -3212,6 +3212,24 @@ pub fn holiday_status_text(last_update_ms: i64, failure_count: i32) -> String {
     text
 }
 
+/// Logbook 摘要「最近完成」文案（GPUI `logbook_latest_label`）：今天 / M月d日。
+pub fn logbook_latest_label(ms: i64, today_zero: i64) -> String {
+    let day = day_start(ms);
+    if day == day_start(today_zero) {
+        return "今天".to_string();
+    }
+    Local
+        .timestamp_millis_opt(day)
+        .single()
+        .map(|dt| format!("{}月{}日", dt.month(), dt.day()))
+        .unwrap_or_else(|| "更早".to_string())
+}
+
+/// Logbook「完成」列时刻（GPUI `logbook_done_clock`）：本地 `HH:mm`，缺失显示 `—`。
+pub fn logbook_done_clock(done_at: Option<i64>) -> String {
+    done_at.map(format_hm).unwrap_or_else(|| "—".to_string())
+}
+
 /// 回收站单条保留期文案（GPUI `logic::trash_expires_label` 同口径）。
 pub fn trash_expires_label(deleted_at: Option<i64>, retention_days: i64, now_ms: i64) -> String {
     let Some(deleted_at) = deleted_at else {

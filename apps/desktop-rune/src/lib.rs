@@ -1078,13 +1078,13 @@ mod tests {
             "logbook-range-opt-3",
             "logbook-project",
             "restore-1",
-            "delete-1",
+            "more-1",
         ] {
             assert!(rt.find(key).is_some(), "缺少 {key}");
         }
         assert!(
             rt.find("myday-1").is_none(),
-            "已完成行尾应为恢复/删除而非我的一天/收藏"
+            "已完成行尾应为恢复/更多而非我的一天/收藏"
         );
         rt.update(|s, _| {
             s.set_logbook_range(2);
@@ -3393,7 +3393,8 @@ mod tests {
         let mut task = task_item(1, "今天任务", 0);
         task.due_date = Some(today_due);
         let mut later = task_item(2, "明天任务", 0);
-        later.due_date = Some(crate::logic::due_at_local(1, 18));
+        // 同一本地日两档时刻：避免「今天=月末」时 tomorrow 跨月落出月视图右栏，测试与日历日期脱钩。
+        later.due_date = Some(crate::logic::due_at_local(0, 10));
         let mut state = State::default();
         state.boot = crate::state::Boot::Ready;
         state.snapshot = Some(crate::service::Snapshot {

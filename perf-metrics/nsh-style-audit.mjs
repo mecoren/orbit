@@ -776,6 +776,23 @@ ok(
     store.includes("const pref: Record<string, string | null> = Object.fromEntries(entries)"),
 );
 
+ok(
+  "W2 片二 页工具行/今日条移入列表卡/空态与分组头对齐 GPUI",
+  ui.includes("function ListToolbarControls()") &&
+    ui.includes("<ListToolbarControls />") &&
+    !ui.includes("h-[40px] w-full shrink-0 flex-row items-center gap-[6px]") &&
+    ui.includes("function TodayStrip()") &&
+    ui.includes("mx-[8px] my-[6px] min-h-[32px]") &&
+    ui.includes("bg-accent") &&
+    ui.includes("没有符合条件的任务") &&
+    ui.includes("暂无任务") &&
+    !ui.includes("function tagBg") &&
+    read("app/format.ts").includes("export function tagBg") &&
+    read("app/format.ts").includes("export function tagFg") &&
+    ui.includes("已逾期") &&
+    ui.includes("TriangleAlert"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

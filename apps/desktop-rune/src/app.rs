@@ -3243,7 +3243,7 @@ fn sidebar_rail(s: &State, p: &Palette) -> El {
         )
 }
 
-fn quick_icon(q: QuickView) -> &'static rune::Icon {
+pub(crate) fn quick_icon(q: QuickView) -> &'static rune::Icon {
     // 与 GPUI `QuickView::icon()` 一一对应（All=list-todo / Undone=circle-dot /
     // Today=calendar-days / Planned=calendar-clock / Week=calendar-range）。
     match q {
@@ -3351,7 +3351,10 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
                 .child(bar),
         );
     }
-    if let Some(strip) = today_strip(s, p, dark) {
+    // 列表卡内部自带今日条（GPUI `list_card` 同口径）；其余视图仍在页级承载。
+    if s.view_mode != ViewMode::List
+        && let Some(strip) = today_strip(s, p, dark)
+    {
         page = page.child(strip);
     }
     page = page.child(content);
@@ -3370,9 +3373,9 @@ fn todo_page(s: &State, p: &Palette, dark: bool) -> El {
     page
 }
 
-/// 今日上下文条（G2 正反馈 + G4 容量）：今日已达成 N 项 / 已排 X（预算 Y）。
-/// 两项皆空且未设预算时整条不占位；预算输入即时生效，退出时落偏好文件。
-fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
+/// 今日上下文条（GPUI `app/todo_page.rs::today_strip`）：Callout 浅蓝块，
+/// 8 圆角 / mx 8 / my 6 / min_h 32 / px 12 / py 6 / gap 10；三项皆空隐藏。
+pub(crate) fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
     let snapshot = s.snapshot.as_ref()?;
     // 今日条聚合按快照代际取缓存（50k 行逐帧全扫会拖慢首帧与滚动）。
     let load = match &s.today_load_cache {
@@ -3395,62 +3398,88 @@ fn today_strip(s: &State, p: &Palette, dark: bool) -> Option<El> {
         _ => "今日排程量按未完成任务的预计时长合计（未设时长不计）",
     };
     let kit = s.kit(dark);
+    let done_color = if load.done_today > 0 { p.ok } else { p.muted };
     Some(
         row()
             .key("today-strip")
-            .w_full()
+            .mx(SPACE_MD)
+            .my(6.0)
+            .min_h(32.0)
             .px(SPACE_LG)
-            .py(SPACE_XS)
-            .gap(SPACE_MD)
+            .py(6.0)
+            .gap(10.0)
             .center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-            .child(
-                icon(&icons::CIRCLE_CHECK, ICON_SM).color(if load.done_today > 0 {
-                    p.ok
-                } else {
-                    p.faint
-                }),
-            )
-            .child(
-                text(format!("今日已达成 {} 项", load.done_today))
-                    .font(theme::style(theme::TEXT_CAPTION))
-                    .color(if load.done_today > 0 { p.ok } else { p.muted }),
-            )
-            .child(widgets::v_divider(p))
-            .child(icon(&icons::CLOCK, ICON_SM).color(hint_color))
-            .child(
-                text(logic::capacity_hint(load.load_minutes, budget))
-                    .font(theme::style(theme::TEXT_CAPTION))
-                    .color(hint_color),
-            )
-            .child(el().grow(1.0))
+            .radius(RADIUS)
+            .fill(p.accent_soft())
+            .child(icon(&icons::INFO, ICON_MD).color(p.accent))
             .child(
                 row()
-                    .key("capacity-field")
-                    .gap(SPACE_XS)
+                    .key("today-done")
+                    .gap(4.0)
                     .center_y()
-                    .help(tip)
+                    .help("今天完成的任务数（本地日界）")
+                    .child(icon(&icons::CIRCLE_CHECK, ICON_SM).color(p.ok))
                     .child(
-                        text("每日容量")
-                            .font(theme::style(theme::TEXT_CAPTION))
+                        text("今日已达成")
+                            .font(theme::style(theme::TEXT_XS))
                             .color(p.muted),
                     )
                     .child(
+                        text(load.done_today.to_string())
+                            .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                            .color(done_color),
+                    )
+                    .child(text("项").font(theme::style(theme::TEXT_XS)).color(p.muted)),
+            )
+            .child(el().size(1.0, 12.0).fill(Color {
+                a: 0.20,
+                ..p.accent
+            }))
+            .child(
+                row()
+                    .key("today-capacity")
+                    .gap(4.0)
+                    .center_y()
+                    .help(tip)
+                    .child(icon(&icons::CLOCK, ICON_SM).color(hint_color))
+                    .child(
+                        text(logic::capacity_hint(load.load_minutes, budget))
+                            .font(theme::style(theme::TEXT_XS))
+                            .color(hint_color),
+                    ),
+            )
+            .child(el().grow(1.0))
+            .child(
+                text("每日容量")
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.muted),
+            )
+            .child(
+                row()
+                    .key("capacity-field")
+                    .w(64.0)
+                    .h(22.0)
+                    .px(6.0)
+                    .center_y()
+                    .radius(RADIUS)
+                    .border(1.0, p.stroke)
+                    .fill(p.card())
+                    .child(
                         TextInput::new(&s.capacity_input)
                             .placeholder(logic::DEFAULT_CAPACITY_MINUTES.to_string())
-                            .width(Some(64.0))
-                            .height(24.0)
+                            .width(Some(50.0))
+                            .height(20.0)
                             .on_edit(|s: &mut State| &mut s.capacity_input)
                             .on_change(|s: &mut State, _| crate::state::save_prefs(s))
                             .on_submit(|s: &mut State, _| crate::state::save_prefs(s))
                             .build(kit)
                             .key("capacity-budget"),
-                    )
-                    .child(
-                        text("min")
-                            .font(theme::style(theme::TEXT_CAPTION))
-                            .color(p.faint),
                     ),
+            )
+            .child(
+                text("min")
+                    .font(theme::style(theme::TEXT_XS))
+                    .color(p.muted),
             ),
     )
 }

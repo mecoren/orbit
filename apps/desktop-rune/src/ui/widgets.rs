@@ -528,6 +528,21 @@ pub fn count_pill(p: &Palette, count: impl ToString) -> El {
         )
 }
 
+/// 通用胶囊（GPUI `widgets::pill`）：20 高、px 8、圆角 4、11px MEDIUM。
+pub fn pill(p: &Palette, label: impl Into<String>, bg: Color, fg: Color) -> El {
+    let _ = p;
+    el().h(CHIP_HEIGHT)
+        .px(SPACE_SM)
+        .radius(RADIUS_TAG)
+        .center()
+        .fill(bg)
+        .child(
+            text(label.into())
+                .font(crate::theme::style(crate::theme::TEXT_CAPTION_MEDIUM))
+                .color(fg),
+        )
+}
+
 /// 柔和语义胶囊：20 高、圆角 999，语义色 11%/20% 底 + 同色 12px MEDIUM 字。
 /// 用于截止/优先级/逾期等状态标记，替代裸色字或高饱和实心底。
 pub fn soft_chip(p: &Palette, label: impl Into<String>, color: Color) -> El {

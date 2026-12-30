@@ -137,7 +137,7 @@ import {
 } from "./store";
 import type { ListRow, ViewKey } from "./store";
 import type { Project, SavedFilter, SyncCryptoStatus, Task } from "./types";
-import { DAY, formatDateTime, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL } from "./format";
+import { DAY, formatDateTime, formatDue, formatDueTime, isOverdue, priorityColor, PRIORITY_LABEL, tagBg, tagFg } from "./format";
 import { parseQuickInput } from "./nlp";
 import { listColumnsVisible, shortLayout, workspaceWidth } from "./layout";
 import { syncProgressLabel } from "./syncprogress";
@@ -1102,6 +1102,140 @@ export function BottomNav() {
 }
 
 /** 主区顶栏：标题 + 搜索 / 新建 / 更多。 */
+/** 列表工具条控件：排序 / 过滤 / 批量（GPUI 页工具行口径；原卡内 40px 头已撤）。 */
+function ListToolbarControls() {
+  const rowCount = () => listRows().filter((row) => row.kind === "task").length;
+  return (
+    <View class="flex-row items-center gap-[2px]">
+      <DropdownMenu
+        trigger={
+          <Button size="sm" variant={sortKey() !== "manual" ? "primary" : "default"}>
+            排序
+          </Button>
+        }
+      >
+        <Each
+          of={[
+            { key: "manual", label: "手工顺序" },
+            { key: "due", label: "截止日期" },
+            { key: "start", label: "开始时间" },
+            { key: "priority", label: "优先级" },
+            { key: "title", label: "标题" },
+            { key: "created", label: "创建时间" },
+            { key: "done_at", label: "完成时间" },
+          ]}
+          key={(item) => item.key}
+        >
+          {(item) => (
+            <DropdownMenuItem
+              checked={sortKey() === item().key}
+              onSelect={() => setSortKey(item().key as never)}
+            >
+              {item().label}
+            </DropdownMenuItem>
+          )}
+        </Each>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem checked={sortDir() === "asc"} onSelect={() => setSortDir("asc")}>
+          升序
+        </DropdownMenuItem>
+        <DropdownMenuItem checked={sortDir() === "desc"} onSelect={() => setSortDir("desc")}>
+          降序
+        </DropdownMenuItem>
+      </DropdownMenu>
+      <DropdownMenu
+        trigger={
+          <Button
+            size="sm"
+            variant={statusFilters().length > 0 || priorityFilter() != null ? "primary" : "default"}
+            accessibilityLabel="列表过滤"
+          >
+            过滤
+          </Button>
+        }
+      >
+        <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">状态（可多选）</Text>
+        <Each
+          of={[
+            { key: "pending", label: "待办" },
+            { key: "doing", label: "进行中" },
+            { key: "done", label: "已完成" },
+          ]}
+          key={(item) => item.key}
+        >
+          {(item) => (
+            <DropdownMenuItem
+              checked={statusFilters().includes(item().key as never)}
+              closeOnSelect={false}
+              onSelect={() => toggleStatusFilter(item().key as never)}
+            >
+              {item().label}
+            </DropdownMenuItem>
+          )}
+        </Each>
+        <DropdownMenuItem
+          disabled={statusFilters().length === 0}
+          onSelect={() => clearStatusFilters()}
+        >
+          全部状态
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">优先级</Text>
+        <DropdownMenuItem
+          checked={priorityFilter() == null}
+          role="menuitemradio"
+          onSelect={() => setPriorityFilter(null)}
+        >
+          全部优先级
+        </DropdownMenuItem>
+        <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
+          {(level) => (
+            <DropdownMenuItem
+              checked={priorityFilter() === level()}
+              role="menuitemradio"
+              onSelect={() => setPriorityFilter(level())}
+            >
+              {PRIORITY_LABEL[level()]}
+            </DropdownMenuItem>
+          )}
+        </Each>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          disabled={statusFilters().length === 0 && priorityFilter() == null}
+          onSelect={() => clearListFilters()}
+        >
+          清除过滤
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={() =>
+            openSavedFilterEditor({
+              conditions: toolbarToFilterConditions({
+                statusFilters: statusFilters(),
+                priorityFilter: priorityFilter(),
+                favoriteOnly: view() === "favorite",
+              }),
+            })
+          }
+        >
+          保存当前筛选…
+        </DropdownMenuItem>
+      </DropdownMenu>
+      <Button
+        size="sm"
+        variant={batchMode() ? "primary" : "default"}
+        onPress={() => {
+          if (batchMode()) clearSelection();
+          else batchMode.set(true);
+        }}
+      >
+        批量
+      </Button>
+      <Text class="text-[12px] text-muted-foreground">{rowCount()} 项</Text>
+    </View>
+  );
+}
+
 export function ViewHeader() {
   const confirmProjectDelete = signal(false);
   const compactHeight = () => shortLayout(windowSize().height);
@@ -1113,6 +1247,7 @@ export function ViewHeader() {
           {viewTitle()}
         </Text>
         <View class="flex-row items-center gap-[2px]">
+          <ListToolbarControls />
           {/* 极短窄窗（<840 且高 <420pt）：搜索行让位给列表，收成页头搜索图标打开全局搜索。 */}
           <If when={windowSize().width < 840 && compactHeight()}>
             <IconButton
@@ -1303,6 +1438,22 @@ export function ViewHeader() {
             </DropdownMenu>
         </View>
       </View>
+      <If when={listDoneProgress() != null}>
+        <View
+          testID="list-done-progress"
+          class="w-full h-[2px] shrink-0 bg-muted"
+          tooltip={
+            <Text class="text-[12px] text-foreground">
+              已完成 {listDoneProgress()!.done} / {listDoneProgress()!.total}
+            </Text>
+          }
+        >
+          <View
+            class="h-full bg-primary"
+            style={{ width: `${Math.round((listDoneProgress()?.ratio ?? 0) * 100)}%` }}
+          />
+        </View>
+      </If>
       {/* 窄窗（<840）标题栏搜索隐藏：主区页头补一条搜索框，保持可搜索；极短窗让位给列表。 */}
       <If when={windowSize().width < 840 && !compactHeight()}>
         <View class="px-[12px] pb-[6px]">
@@ -1332,12 +1483,26 @@ export function ViewHeader() {
   );
 }
 
-function EmptyState(props: { title: string; subtitle?: string }) {
+function EmptyState(props: {
+  title: string;
+  subtitle?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
   return (
-    <View class="items-center justify-center gap-[6px] py-[48px]">
-      <Icon name="Tasks" size="lg" />
-      <Text class="text-[17px] font-semibold text-foreground">{props.title}</Text>
-      <Text class="text-[15px] text-muted-foreground">{props.subtitle ?? ""}</Text>
+    <View class="flex-1 items-center justify-center gap-[8px] py-[48px]">
+      <Icon name="Tasks" size="xl" color={token("on-surface-variant-actions")} />
+      <Text class="text-[15px] font-medium text-muted-foreground">{props.title}</Text>
+      <If when={props.subtitle != null}>
+        <Text class="max-w-[320px] text-center text-[12px] text-[var(--on-surface-variant-actions)]">
+          {props.subtitle ?? ""}
+        </Text>
+      </If>
+      <If when={props.actionLabel != null}>
+        <Button variant="primary" onPress={() => props.onAction?.()}>
+          {props.actionLabel}
+        </Button>
+      </If>
     </View>
   );
 }
@@ -1433,12 +1598,12 @@ function TaskRow(props: { task: Task }) {
       role="button"
       accessibilityLabel={props.task.title}
       class={
-        `${listRowHeightClass()} w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border ` +
+        `${listRowHeightClass()} relative w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border/40 ` +
         (selectedTaskId() === props.task.id
           ? "bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
           : selected()
-            ? "bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-            : "hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50")
+            ? "bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            : "hover:bg-muted active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50")
       }
       style={rowStyle()}
       onMouseEnter={() => hovered.set(true)}
@@ -1455,6 +1620,12 @@ function TaskRow(props: { task: Task }) {
         });
       }}
     >
+      <If when={batchMode()}>
+        <View
+          class="absolute left-0 top-[10px] bottom-[10px] w-[4px] rounded-full"
+          style={{ backgroundColor: priorityColor(props.task.priority) }}
+        />
+      </If>
       <View class="w-[32px] shrink-0 items-center justify-center">
         <If when={batchMode()} else={<CheckboxHost task={props.task} />}>
           <Checkbox
@@ -1484,9 +1655,12 @@ function TaskRow(props: { task: Task }) {
             {(label) => (
               <View
                 class="h-[18px] shrink min-w-[36px] max-w-[96px] flex-row items-center rounded-[4px] px-[6px]"
-                style={{ backgroundColor: token("muted") }}
+                style={{ backgroundColor: tagBg(label().hex_color) }}
               >
-                <Text class="text-[11px] line-clamp-1" style={{ color: label().hex_color }}>
+                <Text
+                  class="text-[11px] font-medium line-clamp-1"
+                  style={{ color: tagFg(label().hex_color) }}
+                >
                   {label().title}
                 </Text>
               </View>
@@ -1512,11 +1686,11 @@ function TaskRow(props: { task: Task }) {
                   : undefined
               }
             >
-              <Icon name="Notes" size="xs" />
+              <Icon name="Wrap" size="xs" />
             </View>
           </If>
           <If when={props.task.repeat_mode > 0}>
-            <Icon name="Refresh" size="xs" />
+            <Icon name="Repeat" size="xs" />
           </If>
           <If when={taskHasFlag("dependencies", props.task.id)}>
             <Icon name="Link" size="xs" />
@@ -1530,7 +1704,7 @@ function TaskRow(props: { task: Task }) {
           <If when={reminder() != null}>
             <View class="shrink-0 flex-row items-center gap-[2px]">
               <Icon
-                name="Schedule"
+                name={reminder()!.remind_at <= Date.now() && props.task.done === 0 ? "BellRing" : "Bell"}
                 size="xs"
                 color={
                   reminder()!.remind_at <= Date.now() && props.task.done === 0
@@ -1578,7 +1752,7 @@ function TaskRow(props: { task: Task }) {
           </If>
           <If when={(props.task.percent_done ?? 0) > 0 && (props.task.percent_done ?? 0) < 100}>
             <View class="shrink-0 flex-row items-center gap-[2px]">
-              <Icon name="Tasks" size="xs" />
+              <Icon name="ListChecks" size="xs" />
               <Text class="text-[12px] text-muted-foreground tabular-nums">
                 {Math.round(props.task.percent_done ?? 0)}%
               </Text>
@@ -1586,7 +1760,7 @@ function TaskRow(props: { task: Task }) {
           </If>
           <If when={(props.task.duration_minutes ?? 0) > 0}>
             <View class="shrink-0 flex-row items-center gap-[2px]">
-              <Icon name="Schedule" size="xs" />
+              <Icon name="Timer" size="xs" />
               <Text class="text-[12px] text-muted-foreground tabular-nums">
                 {formatMinutesShort(props.task.duration_minutes!)}
               </Text>
@@ -1601,7 +1775,7 @@ function TaskRow(props: { task: Task }) {
         <View
           class="w-[24px] h-[24px] items-center justify-center rounded-[8px] hover:bg-muted"
           role="button"
-          accessibilityLabel="我的一天"
+          accessibilityLabel={myDay() ? "移出我的一天" : "加入我的一天"}
           onPress={() => void setMyDay(props.task)}
         >
           <Icon
@@ -1613,7 +1787,7 @@ function TaskRow(props: { task: Task }) {
         <View
           class="w-[24px] h-[24px] items-center justify-center rounded-[8px] hover:bg-muted"
           role="button"
-          accessibilityLabel="收藏"
+          accessibilityLabel={favorite() ? "取消收藏" : "收藏"}
           onPress={() => void toggleFavorite(props.task)}
         >
           <Icon
@@ -1657,14 +1831,17 @@ function TagChips(props: { taskId: number }) {
   );
 }
 
-/** 分组头：Argus 30 高、accent 8% 底、下边线、chevron + 7px 点 + 计数。 */
+/** 分组头（GPUI `group_header` 同口径）：30 高、accent 8% 底、下边线、
+ *  chevron-down + 7px 点 + 12 semibold + 11px faint 计数；与行同用 16 内距。 */
 function GroupHeader(props: { label: string; count: number }) {
   return (
-    <View class="h-[30px] w-full shrink-0 flex-row items-center gap-[6px] px-[10px] bg-accent border-b border-border">
-      <Icon name="ChevronRight" size="xs" />
+    <View class="h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] bg-accent border-b border-border">
+      <Icon name="ChevronDown" size="xs" color={token("primary")} />
       <View class="w-[7px] h-[7px] rounded-full bg-primary" />
-      <Text class="flex-1 text-[12px] font-semibold text-primary">{props.label}</Text>
-      <Text class="text-[12px] text-muted-foreground">{props.count}</Text>
+      <Text class="flex-1 min-w-0 text-[12px] font-semibold text-primary line-clamp-1">
+        {props.label}
+      </Text>
+      <Text class="text-[11px] text-[var(--on-surface-variant-actions)]">{props.count}</Text>
     </View>
   );
 }
@@ -1674,30 +1851,39 @@ function GroupHeaderCell(props: { row: () => ListRow }) {
   return <GroupHeader label={props.row().label} count={props.row().count} />;
 }
 
-/** 逾期处置条（对齐 Tauri 列表逾期条）：计数 + 收起/展开 + 顺延到今天/明天。 */
+/** 逾期处置头（GPUI `group_header(overdue)` 同口径）：danger 8% 底、警示三角、
+ *  12 semibold「已逾期」+ 11px 计数 + 右侧 24 高「顺延」；保留展开/收起交互。 */
 function OverdueBarCell(props: { row: () => ListRow }) {
   return (
     <View
       testID="overdue-bar"
-      class="h-[30px] w-full flex-row items-center gap-[6px] px-[10px] rounded-[12px] bg-destructive/5"
+      class="h-[30px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border bg-destructive/10"
     >
+      <Icon name="TriangleAlert" size="sm" color={token("destructive")} />
       <View
         testID="overdue-bar-toggle"
         role="button"
-        class="flex-1 min-w-0 h-full flex-row items-center gap-[6px]"
+        class="flex-1 min-w-0 h-full flex-row items-center gap-[8px]"
         accessibilityLabel={`已逾期 ${props.row().count} 条`}
         accessibilityState={{ expanded: !overdueBarCollapsed() }}
         onPress={() => setOverdueBarCollapsed(!overdueBarCollapsed())}
       >
-        <Text class="text-[12px] font-medium text-destructive">已逾期</Text>
-        <Text class="text-[12px] text-muted-foreground tabular-nums">{props.row().count}</Text>
+        <Text class="text-[12px] font-semibold text-destructive">已逾期</Text>
+        <Text class="text-[11px] text-[var(--on-surface-variant-actions)] tabular-nums">
+          {props.row().count}
+        </Text>
         <Text class="text-[11px] text-muted-foreground">
           {overdueBarCollapsed() ? "展开" : "收起"}
         </Text>
       </View>
       <DropdownMenu
         trigger={
-          <Button size="xs" accessibilityLabel="顺延逾期任务">
+          <Button
+            size="xs"
+            variant="ghost"
+            class="h-[24px] px-[8px] text-destructive"
+            accessibilityLabel="顺延逾期任务"
+          >
             顺延
           </Button>
         }
@@ -2044,7 +2230,6 @@ export function QuickAddBar() {
 export function TaskList() {
   // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
   const taskRows = computed(() => listRows().filter((row) => row.kind === "task"));
-  const taskCount = () => taskRows().length;
   let listNode: ListRef | null = null;
 
   // 性能探针滚动采样：仅在 ORBIT_PERF_PROBE=1 激活后执行（rAF 帧间隔 p50/p95/max）。
@@ -2190,159 +2375,10 @@ export function TaskList() {
   });
 
   return (
-    <View class="flex-1 min-h-0 px-[16px] py-[12px] flex-col">
-      <View class="flex-1 min-h-0 flex-col rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)] overflow-hidden">
-        <View class="h-[40px] w-full shrink-0 flex-row items-center gap-[6px] px-[12px] border-b border-border">
-          <Text class="flex-1 text-[17px] font-semibold text-foreground">{viewTitle()}</Text>
-          <DropdownMenu
-            trigger={
-              <Button size="xs" variant={sortKey() !== "manual" ? "primary" : "default"}>
-                排序
-              </Button>
-            }
-          >
-            <Each
-              of={[
-                { key: "manual", label: "手工顺序" },
-                { key: "due", label: "截止日期" },
-                { key: "start", label: "开始时间" },
-                { key: "priority", label: "优先级" },
-                { key: "title", label: "标题" },
-                { key: "created", label: "创建时间" },
-                { key: "done_at", label: "完成时间" },
-              ]}
-              key={(item) => item.key}
-            >
-              {(item) => (
-                <DropdownMenuItem
-                  checked={sortKey() === item().key}
-                  onSelect={() => setSortKey(item().key as never)}
-                >
-                  {item().label}
-                </DropdownMenuItem>
-              )}
-            </Each>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              checked={sortDir() === "asc"}
-              onSelect={() => setSortDir("asc")}
-            >
-              升序
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              checked={sortDir() === "desc"}
-              onSelect={() => setSortDir("desc")}
-            >
-              降序
-            </DropdownMenuItem>
-          </DropdownMenu>
-          <DropdownMenu
-            trigger={
-              <Button
-                size="xs"
-                variant={
-                  statusFilters().length > 0 || priorityFilter() != null ? "primary" : "default"
-                }
-                accessibilityLabel="列表过滤"
-              >
-                过滤
-              </Button>
-            }
-          >
-            <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">状态（可多选）</Text>
-            <Each
-              of={[
-                { key: "pending", label: "待办" },
-                { key: "doing", label: "进行中" },
-                { key: "done", label: "已完成" },
-              ]}
-              key={(item) => item.key}
-            >
-              {(item) => (
-                <DropdownMenuItem
-                  checked={statusFilters().includes(item().key as never)}
-                  closeOnSelect={false}
-                  onSelect={() => toggleStatusFilter(item().key as never)}
-                >
-                  {item().label}
-                </DropdownMenuItem>
-              )}
-            </Each>
-            <DropdownMenuItem
-              disabled={statusFilters().length === 0}
-              onSelect={() => clearStatusFilters()}
-            >
-              全部状态
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <Text class="px-[10px] pb-[2px] text-[12px] text-muted-foreground">优先级</Text>
-            <DropdownMenuItem
-              checked={priorityFilter() == null}
-              role="menuitemradio"
-              onSelect={() => setPriorityFilter(null)}
-            >
-              全部优先级
-            </DropdownMenuItem>
-            <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
-              {(level) => (
-                <DropdownMenuItem
-                  checked={priorityFilter() === level()}
-                  role="menuitemradio"
-                  onSelect={() => setPriorityFilter(level())}
-                >
-                  {PRIORITY_LABEL[level()]}
-                </DropdownMenuItem>
-              )}
-            </Each>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={statusFilters().length === 0 && priorityFilter() == null}
-              onSelect={() => clearListFilters()}
-            >
-              清除过滤
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() =>
-                openSavedFilterEditor({
-                  conditions: toolbarToFilterConditions({
-                    statusFilters: statusFilters(),
-                    priorityFilter: priorityFilter(),
-                    favoriteOnly: view() === "favorite",
-                  }),
-                })
-              }
-            >
-              保存当前筛选…
-            </DropdownMenuItem>
-          </DropdownMenu>
-          <Button
-            size="xs"
-            variant={batchMode() ? "primary" : "default"}
-            onPress={() => {
-              if (batchMode()) clearSelection();
-              else batchMode.set(true);
-            }}
-          >
-            批量
-          </Button>
-          <Text class="text-[15px] text-muted-foreground">{taskCount()} 项</Text>
-        </View>
-        <If when={listDoneProgress() != null}>
-          <View
-            testID="list-done-progress"
-            class="w-full h-[2px] shrink-0 bg-muted"
-            tooltip={
-              <Text class="text-[12px] text-foreground">
-                已完成 {listDoneProgress()!.done} / {listDoneProgress()!.total}
-              </Text>
-            }
-          >
-            <View
-              class="h-full bg-primary"
-              style={{ width: `${Math.round((listDoneProgress()?.ratio ?? 0) * 100)}%` }}
-            />
-          </View>
+    <View class="flex-1 min-h-0 px-[12px] py-[12px] flex-col">
+      <View class="flex-1 min-h-0 flex-col overflow-hidden">
+        <If when={!shortLayout(windowSize().height)}>
+          <TodayStrip />
         </If>
         <If when={tasksTruncated()}>
           <View
@@ -2357,8 +2393,14 @@ export function TaskList() {
         <BatchActionBar />
         <If when={listRows().length === 0}>
           <EmptyState
-            title={searchQuery().trim() ? "没有匹配的任务" : "这里还没有任务"}
-            subtitle={searchQuery().trim() ? "换个关键词试试" : "按 + 新建一个任务"}
+            title={searchQuery().trim() ? "没有符合条件的任务" : "暂无任务"}
+            subtitle={
+              searchQuery().trim()
+                ? "换个关键词，或清空搜索后再看看。"
+                : "点击底部「＋」输入标题，回车即可创建。"
+            }
+            actionLabel={searchQuery().trim() ? undefined : "新建任务"}
+            onAction={() => newTaskOpen.set(true)}
           />
         </If>
         <If when={listRows().length > 0}>
@@ -2427,15 +2469,15 @@ export function TodayStrip() {
   return (
     <View
       testID="today-strip"
-      class="shrink-0 mx-[16px] mt-[8px] h-[34px] flex-row items-center gap-[14px] px-[12px] rounded-[14px] bg-muted/50 border border-border"
+      class="shrink-0 mx-[8px] my-[6px] min-h-[32px] flex-row items-center gap-[10px] px-[12px] py-[6px] rounded-[8px] bg-accent"
       style={{ display: hasContent() ? "flex" : "none" }}
     >
-      <View class="flex-row items-center gap-[5px]">
-        <Icon
-          name="Check"
-          size="xs"
-          color={doneCount() > 0 ? token("success") : token("muted-foreground")}
-        />
+      <Icon name="Info" size="md" color={token("primary")} />
+      <View
+        class="flex-row items-center gap-[4px]"
+        tooltip={<Text class="text-[12px] text-foreground">今天完成的任务数（本地日界）</Text>}
+      >
+        <Icon name="Check" size="sm" color={token("success")} />
         <Text class="text-[12px] text-muted-foreground">今日已达成</Text>
         <Text
           class="text-[12px] font-semibold"
@@ -2445,31 +2487,29 @@ export function TodayStrip() {
         </Text>
         <Text class="text-[12px] text-muted-foreground">项</Text>
       </View>
-      <View class="w-[1px] h-[12px] bg-border" />
-      <View class="flex-row items-center gap-[5px]">
-        <Icon name="Schedule" size="xs" color={capacityColor()} />
+      <View class="w-[1px] h-[12px]" style={{ backgroundColor: token("primary"), opacity: 0.2 }} />
+      <View class="flex-row items-center gap-[4px]">
+        <Icon name="Schedule" size="sm" color={capacityColor()} />
         <Text class="text-[12px]" style={{ color: capacityColor() }}>
           {capacityHint(loadMinutes(), capacityBudget())}
         </Text>
       </View>
       <View class="flex-1" />
-      <View class="flex-row items-center gap-[6px]">
-        <Text class="text-[12px] text-muted-foreground">每日容量</Text>
-        <View class="w-[68px]">
-          <TextField
-            size="sm"
-            placeholder="480"
-            accessibilityLabel="每日容量预算（分钟）"
-            value={budgetText()}
-            onChange={(e) => {
-              const raw = e.value.replace(/[^0-9]/g, "");
-              budgetText.set(raw);
-              setCapacityBudget(parseCapacityBudget(raw));
-            }}
-          />
-        </View>
-        <Text class="text-[12px] text-muted-foreground">min</Text>
+      <Text class="text-[12px] text-muted-foreground">每日容量</Text>
+      <View class="w-[64px]">
+        <TextField
+          size="inline"
+          placeholder="480"
+          accessibilityLabel="每日容量预算（分钟）"
+          value={budgetText()}
+          onChange={(e) => {
+            const raw = e.value.replace(/[^0-9]/g, "");
+            budgetText.set(raw);
+            setCapacityBudget(parseCapacityBudget(raw));
+          }}
+        />
       </View>
+      <Text class="text-[12px] text-muted-foreground">min</Text>
     </View>
   );
 }
