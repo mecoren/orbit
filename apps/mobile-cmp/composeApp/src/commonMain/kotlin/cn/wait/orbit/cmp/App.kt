@@ -40,6 +40,7 @@ import cn.wait.orbit.cmp.data.model.ThemeMode
 import cn.wait.orbit.cmp.core.platform.BadgePlatform
 import cn.wait.orbit.cmp.core.platform.BiometricVault
 import cn.wait.orbit.cmp.core.platform.DigestPlatform
+import cn.wait.orbit.cmp.core.platform.createSyncPasswordVault
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
 import cn.wait.orbit.cmp.navigation.AppShortcut
@@ -102,7 +103,14 @@ fun OrbitApp(repository: OrbitRepository? = null, storageOverride: cn.wait.orbit
             if (OrbitRepository.isEncrypted(raw)) {
                 BootState.Locked(raw)
             } else {
-                runCatching { OrbitRepository(storage, initialRaw = raw, asyncPersist = true) }
+                runCatching {
+                    OrbitRepository(
+                        storage,
+                        initialRaw = raw,
+                        asyncPersist = true,
+                        syncPasswordVault = createSyncPasswordVault(),
+                    )
+                }
                     .fold({ BootState.Ready(it) }, { BootState.Failed(it.message ?: "数据加载失败") })
             }
         }
@@ -153,6 +161,7 @@ private fun LockedGate(
                             password,
                             initialRaw = raw,
                             asyncPersist = true,
+                            syncPasswordVault = createSyncPasswordVault(),
                         )
                     }
                 }

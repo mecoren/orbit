@@ -250,7 +250,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         OrbitSettingsDesc(
                             when {
                                 !configured -> "尚未设置。v2 密钥方案：同一密码在任何设备派生同一把密钥，无需密钥包分发；设置后云端数据以该密码端到端加密。"
-                                unlocked -> "已解锁 · v2 确定性派生（无需密钥包），云端同步与加密备份均使用该密码加密（仅进程内缓存）"
+                                unlocked -> "已解锁 · v2 确定性派生（无需密钥包），云端同步与加密备份均使用该密码加密（已加密保存在本机安全存储，冷启动自动解锁）"
                                 else -> "已设置（v2 确定性派生，无需密钥包；本机未解锁）。同步与加密备份前需先解锁。"
                             },
                             faint = !unlocked,
@@ -344,6 +344,19 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                                     },
                                     modifier = Modifier.weight(1f),
                                     enabled = unlocked,
+                                )
+                            }
+                        }
+                        if (configured) {
+                            OrbitSettingsDivider()
+                            OrbitSettingsActions {
+                                OrbitTonalButton(
+                                    "忘记本机同步密码缓存",
+                                    onClick = {
+                                        state.repo.forgetCachedSyncPassword()
+                                        state.showToast("已清除本机同步密码缓存（当前会话仍保持解锁，下次启动需重新输入）")
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }

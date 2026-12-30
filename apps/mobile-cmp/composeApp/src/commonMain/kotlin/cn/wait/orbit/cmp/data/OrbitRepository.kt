@@ -9,6 +9,7 @@ import cn.wait.orbit.cmp.core.crypto.OrbitCrypto
 import cn.wait.orbit.cmp.core.crypto.b64
 import cn.wait.orbit.cmp.core.platform.ReminderPlatform
 import cn.wait.orbit.cmp.core.platform.ReminderSchedule
+import cn.wait.orbit.cmp.core.platform.SyncPasswordVault
 import cn.wait.orbit.cmp.core.pinyin.Pinyin
 import cn.wait.orbit.cmp.core.crypto.unb64
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -110,6 +111,8 @@ class OrbitRepository(
     private val initialRaw: String? = null,
     /** 生产传 true：mutation 只更新内存快照，后台合并落盘。 */
     private val asyncPersist: Boolean = false,
+    /** 本机安全存储（桌面 / 移动平台实现）；null = 纯内存（单测默认）。 */
+    private val syncPasswordVault: SyncPasswordVault? = null,
 ) {
 
     private val json = Json {
@@ -300,6 +303,10 @@ class OrbitRepository(
         if (legacy.isNotBlank() && !data.settings.syncCrypto.configured) {
             writeSyncMeta(legacy)
             updateSettings { it.copy(syncConfig = it.syncConfig.copy(syncPassword = "")) }
+        }
+        // 冷启动自动恢复同步会话：本机安全缓存里有密码且本机元数据已配置时静默解锁。
+        if (data.settings.syncCrypto.configured && syncPasswordCache == null) {
+            restoreSyncSession()
         }
         // 过期墓碑回收：只在加载期做一次，避免每次写路径重复扫描。
         val pruned = Tombstones.prune(data, todayLocal().epochDay())
@@ -630,6 +637,7 @@ class OrbitRepository(
                 ),
             )
         }
+        rememberSyncPassword(password)
     }
 
     /** 首次设置同步密码（≥6 位）；成功后即处于解锁态。 */
@@ -639,19 +647,48 @@ class OrbitRepository(
         return true
     }
 
-    fun unlockSyncPassword(password: String): Boolean {
+    /** 校验密码并写入内存会话（不触碰持久缓存）。 */
+    private fun verifyAndCacheSyncPassword(password: String): Boolean {
         val meta = settings.syncCrypto
         if (!meta.configured) return false
-        val key = runCatching {
-            if (meta.iterations != OrbitCrypto.SYNC_ITERATIONS) return false
-            OrbitCrypto.syncKey(password)
-        }.getOrNull() ?: return false
+        if (meta.iterations != OrbitCrypto.SYNC_ITERATIONS) return false
+        val key = runCatching { OrbitCrypto.syncKey(password) }.getOrNull() ?: return false
         val ok = runCatching { OrbitCrypto.sha256(key).b64() == meta.verifierBase64 }.getOrDefault(false)
-        if (ok) {
-            syncPasswordCache = password
-            syncKeyCache = key
-        }
-        return ok
+        if (!ok) return false
+        syncPasswordCache = password
+        syncKeyCache = key
+        return true
+    }
+
+    fun unlockSyncPassword(password: String): Boolean {
+        if (!verifyAndCacheSyncPassword(password)) return false
+        rememberSyncPassword(password)
+        return true
+    }
+
+    /**
+     * 冷启动自动恢复同步会话（本机安全缓存 → 校验器比对）。
+     *
+     * 无缓存返回 false；缓存密码失效（其他设备改密 / 换机恢复备份）时清掉损坏缓存，
+     * 退化为手动解锁；成功时保持既有内存会话与缓存不变。
+     */
+    fun restoreSyncSession(): Boolean {
+        if (syncPasswordCache != null) return true
+        if (!settings.syncCrypto.configured) return false
+        val cached = runCatching { syncPasswordVault?.read() }.getOrNull() ?: return false
+        if (verifyAndCacheSyncPassword(cached)) return true
+        runCatching { syncPasswordVault?.clear() }
+        return false
+    }
+
+    /** 把同步密码写入本机安全缓存（失败不影响当前会话）。 */
+    private fun rememberSyncPassword(password: String) {
+        runCatching { syncPasswordVault?.save(password) }
+    }
+
+    /** 忘记本机缓存的同步密码：只删持久缓存，不锁定当前内存会话（与桌面口径一致）。 */
+    fun forgetCachedSyncPassword() {
+        runCatching { syncPasswordVault?.clear() }
     }
 
     fun lockSyncPassword() {
@@ -681,6 +718,7 @@ class OrbitRepository(
         syncPasswordCache = password
         syncKeyCache = key
         updateSettings { it.copy(syncCrypto = meta) }
+        rememberSyncPassword(password)
     }
 
     /** 追加一条同步历史（最新在前，上限 20 条；本地留档不进云同步）。 */
@@ -4902,6 +4940,8 @@ class OrbitRepository(
     fun resetToSeed() {
         val previous = data
         data = SeedData.build()
+        lockSyncPassword()
+        forgetCachedSyncPassword()
         bumpRevisions(previous)
         persistSync()
     }
