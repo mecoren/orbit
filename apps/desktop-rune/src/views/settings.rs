@@ -3560,7 +3560,24 @@ fn shortcut_card(s: &State, p: &Palette) -> El {
                 ),
         );
         for (keys, label) in *rows {
-            children.push(setting_row(s, p, label, Some(widgets::kbd(p, keys))));
+            children.push(
+                row()
+                    .key(format!("setting-{label}"))
+                    .w_full()
+                    .min_h(38.0)
+                    .px(SPACE_XL)
+                    .gap(SPACE_LG)
+                    .center_y()
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
+                    .child(row().w(128.0).shrink().child(widgets::kbd(p, keys)))
+                    .child(
+                        text(*label)
+                            .font(theme::style(theme::TEXT_UI))
+                            .color(p.ink)
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
         }
     }
     settings_card(p, "键盘操作一览", children)

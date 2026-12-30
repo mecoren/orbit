@@ -924,6 +924,18 @@ ok(
     read("app/kit.tsx").includes('props.size === "bare"'),
 );
 
+ok(
+  "W5 片四 NSH 测试数据 3s 冷静期 + 快捷键键帽分片对齐 GPUI",
+  read("app/settings_advanced.tsx").includes("devSeedHold") &&
+    read("app/settings_advanced.tsx").includes("请阅读后果（${devSeedHold()}s）") &&
+    read("app/settings_advanced.tsx").includes("startDevSeedHold();") &&
+    read("app/settings_advanced.tsx").includes("confirmDisabled={devSeedConfirm()?.step === 2 && devSeedHold() > 0}") &&
+    read("app/kit.tsx").includes("confirmDisabled?: boolean") &&
+    read("app/settings.tsx").includes(".keys.split(\"+\")") &&
+    read("app/settings.tsx").includes("min-w-[128px] shrink-0 flex-row items-center gap-[4px]") &&
+    read("app/settings.tsx").includes("rounded-[4px] border border-b-2 border-border bg-muted"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

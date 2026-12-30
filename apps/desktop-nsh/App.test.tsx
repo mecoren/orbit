@@ -3748,6 +3748,8 @@ test("supports dev test data seeding, clearing and the idle maintenance routine"
   await app.waitFor("text:清除示例数据（第 1 步 / 共 2 步）", { timeout: 15000 });
   await app.press("text:继续");
   await app.waitFor("text:再次确认清除（第 2 步 / 共 2 步）", { timeout: 15000 });
+  await app.waitFor("text:请阅读后果（3s）", { timeout: 15000 });
+  await app.waitFor("text:确认清除", { timeout: 6000 });
   await app.press("text:确认清除");
   await app.waitUntil(
     () => app.texts().some((text) => text.includes("已清除")),
