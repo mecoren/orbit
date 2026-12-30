@@ -434,7 +434,7 @@ ok(
     store.includes("TITLE_COLLATOR") &&
     store.includes("const reminderTaskIds = computed") &&
     store.includes("export const taskById = computed") &&
-    actions.includes("const recent = computed") &&
+    actions.includes("const recentTasks = computed") &&
     actions.includes("let searchSeq = 0") &&
     moreViews.includes("const buckets = new Map"),
 );
@@ -905,6 +905,23 @@ ok(
     read("app/stats.tsx").includes("w-[11px] h-[11px] rounded-[2px]") &&
     read("app/stats.tsx").includes("function WeekdayBars(") &&
     read("app/stats.tsx").includes("function CardHeader("),
+);
+
+ok(
+  "W4 片二 NSH 搜索 2.0 与命令面板 2.0 顶置浮层",
+  read("app/actions.tsx").includes("最近搜索") &&
+    read("app/actions.tsx").includes("清空搜索历史") &&
+    read("app/actions.tsx").includes("在列表中查看") &&
+    read("app/actions.tsx").includes("SEARCH_FILTERS") &&
+    read("app/actions.tsx").includes("function fuzzyMatch(") &&
+    read("app/actions.tsx").includes("highlightSegments(") &&
+    read("app/actions.tsx").includes("orbit_recent_commands") &&
+    read("app/actions.tsx").includes("top: 84") &&
+    read("app/actions.tsx").includes("top: 96") &&
+    read("app/actions.tsx").includes("h-[44px]") &&
+    read("app/actions.tsx").includes("max-h-[380px]") &&
+    read("app/actions.tsx").includes("↑↓ 选择") &&
+    read("app/kit.tsx").includes('props.size === "bare"'),
 );
 
 const failed = checks.filter((check) => !check.ok);

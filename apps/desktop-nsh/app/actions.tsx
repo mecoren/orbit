@@ -1,5 +1,5 @@
 // 分诊 / 周回顾 / 项目回顾中心 / 全局搜索 / 命令面板：与 Tauri 同名功能对齐的对话框与视图。
-import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, Storage, Text, token, untracked, View, windowSize } from "nsh";
 import {
   Button,
   Card,
@@ -43,6 +43,19 @@ import {
   weeklyReviewOpen,
   weeklyReviewProjectId,
   deleteTask,
+  detailPaneOpen,
+  labels,
+  newProjectOpen,
+  openSavedFilterEditor,
+  searchQuery,
+  setDensity,
+  setShowDone,
+  setSidebarCollapsed,
+  setWindowPinned,
+  showDone,
+  sidebarCollapsed,
+  density,
+  windowPinned,
 } from "./store";
 import type { SettingsSectionKey } from "./store";
 import type { Project, Task } from "./types";
@@ -753,35 +766,296 @@ interface GlobalSearchResult {
   comments: CommentHit[];
 }
 
+type SearchFilterKey = "all" | "task" | "project" | "comment" | "label";
+
+const SEARCH_FILTERS: { key: SearchFilterKey; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "task", label: "任务" },
+  { key: "project", label: "项目" },
+  { key: "comment", label: "评论" },
+  { key: "label", label: "标签" },
+];
+
+function groupLabel(kind: string): string {
+  if (kind === "project") return "项目";
+  if (kind === "comment") return "评论";
+  if (kind === "label") return "标签";
+  return "任务";
+}
+
+const recentSearches = signal<string[]>([]);
+const recentCommandIds = signal<string[]>([]);
+let historyLoaded = false;
+
+function ensureHistoryLoaded() {
+  if (historyLoaded) return;
+  historyLoaded = true;
+  try {
+    void Storage.getItem("orbit_recent_searches").then((raw) => {
+      if (raw == null || raw === "") return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          recentSearches.set(parsed.filter((item) => typeof item === "string").slice(0, 8));
+        }
+      } catch {
+        // 损坏历史忽略
+      }
+    });
+    void Storage.getItem("orbit_recent_commands").then((raw) => {
+      if (raw == null || raw === "") return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          recentCommandIds.set(parsed.filter((item) => typeof item === "string").slice(0, 5));
+        }
+      } catch {
+        // 损坏历史忽略
+      }
+    });
+  } catch {
+    // 无存储环境（无头测试壳）
+  }
+}
+
+function rememberSearchTerm(term: string) {
+  const trimmed = term.trim();
+  if (trimmed === "") return;
+  const next = [trimmed, ...recentSearches().filter((item) => item !== trimmed)].slice(0, 8);
+  recentSearches.set(next);
+  try {
+    void Storage.setItem("orbit_recent_searches", JSON.stringify(next));
+  } catch {
+    // 忽略
+  }
+}
+
+function clearSearchHistory() {
+  recentSearches.set([]);
+  try {
+    void Storage.setItem("orbit_recent_searches", "[]");
+  } catch {
+    // 忽略
+  }
+}
+
+function rememberCommandId(id: string) {
+  const next = [id, ...recentCommandIds().filter((item) => item !== id)].slice(0, 5);
+  recentCommandIds.set(next);
+  try {
+    void Storage.setItem("orbit_recent_commands", JSON.stringify(next));
+  } catch {
+    // 忽略
+  }
+}
+
+interface FuzzyResult {
+  score: number;
+  ranges: [number, number][];
+}
+
+function matchSubsequence(needle: string, text: string): FuzzyResult | null {
+  const needleChars = Array.from(needle.toLowerCase());
+  const chars = Array.from(text);
+  if (needleChars.length === 0) return { score: 0, ranges: [] };
+  const lowers = chars.map((char) => char.toLowerCase());
+  let cursor = 0;
+  let score = 0;
+  let previous = -2;
+  const positions: number[] = [];
+  for (let ni = 0; ni < needleChars.length; ni += 1) {
+    const target = needleChars[ni];
+    let found = -1;
+    while (cursor < lowers.length) {
+      if (lowers[cursor] === target) {
+        found = cursor;
+        cursor += 1;
+        break;
+      }
+      cursor += 1;
+    }
+    if (found < 0) return null;
+    positions.push(found);
+    if (found === previous + 1) score += 40;
+    if (found === 0 || [" ", "-", "_", "/"].includes(lowers[found - 1] ?? "")) score += 24;
+    previous = found;
+  }
+  if (positions[0] === 0) score += 30;
+  const span = positions[positions.length - 1] - positions[0] + 1;
+  score -= Math.min(20, Math.max(0, span - positions.length)) * 2;
+  const ranges: [number, number][] = [];
+  for (const pos of positions) {
+    const last = ranges[ranges.length - 1];
+    if (last != null && last[1] === pos) last[1] = pos + 1;
+    else ranges.push([pos, pos + 1]);
+  }
+  return { score, ranges };
+}
+
+function fuzzyMatch(query: string, label: string, keywords: string): FuzzyResult | null {
+  const needle = query.trim();
+  if (needle === "") return { score: 0, ranges: [] };
+  const labelMatch = matchSubsequence(needle, label);
+  if (labelMatch != null) return { score: 1000 + labelMatch.score, ranges: labelMatch.ranges };
+  const keywordMatch = matchSubsequence(needle, keywords);
+  if (keywordMatch != null) return { score: 400 + keywordMatch.score, ranges: [] };
+  return null;
+}
+
+function highlightSegments(
+  text: string,
+  query: string,
+  _active: boolean,
+): { text: string; hit: boolean }[] {
+  const chars = Array.from(text);
+  const trimmed = query.trim();
+  if (trimmed === "") return [{ text, hit: false }];
+  let ranges = matchSubsequence(trimmed, text)?.ranges ?? [];
+  if (ranges.length === 0) {
+    const lowers = chars.map((char) => char.toLowerCase());
+    const needleChars = Array.from(trimmed.toLowerCase());
+    outer: for (let i = 0; i <= lowers.length - needleChars.length; i += 1) {
+      for (let j = 0; j < needleChars.length; j += 1) {
+        if (lowers[i + j] !== needleChars[j]) continue outer;
+      }
+      ranges = [[i, i + needleChars.length]];
+      break;
+    }
+  }
+  if (ranges.length === 0) return [{ text, hit: false }];
+  const hitSet = new Set<number>();
+  for (const [start, end] of ranges) {
+    for (let i = start; i < end; i += 1) hitSet.add(i);
+  }
+  const segments: { text: string; hit: boolean }[] = [];
+  let current = "";
+  let currentHit = hitSet.has(0);
+  for (let i = 0; i < chars.length; i += 1) {
+    const hit = hitSet.has(i);
+    if (hit !== currentHit && current !== "") {
+      segments.push({ text: current, hit: currentHit });
+      current = "";
+    }
+    currentHit = hit;
+    current += chars[i];
+  }
+  if (current !== "") segments.push({ text: current, hit: currentHit });
+  return segments;
+}
+
 export function GlobalSearchDialog() {
   const keyword = signal("");
   const results = signal<GlobalSearchResult | null>(null);
   const loading = signal(false);
   const error = signal("");
   const active = signal(0);
+  const filter = signal<SearchFilterKey>("all");
   let searchSeq = 0;
+  ensureHistoryLoaded();
 
   type Hit =
-    | { kind: "project"; id: number; key: string }
-    | { kind: "task"; id: number; key: string }
-    | { kind: "comment"; taskId: number; key: string };
-  const flatResults = computed<Hit[]>(() => {
+    | { kind: "task"; id: number; key: string; title: string; subtitle?: string }
+    | { kind: "project"; id: number; key: string; title: string; subtitle?: string }
+    | { kind: "comment"; taskId: number; key: string; title: string; subtitle?: string }
+    | { kind: "label"; id: number; key: string; title: string; subtitle?: string };
+
+  const allHits = computed<Hit[]>(() => {
     const r = results();
     if (r == null) return [];
-    return [
-      ...r.projects.map<Hit>((p) => ({ kind: "project", id: p.id, key: `p:${p.id}` })),
-      ...r.tasks.map<Hit>((t) => ({ kind: "task", id: t.id, key: `t:${t.id}` })),
-      ...r.comments.map<Hit>((c) => ({
+    const q = keyword().trim().toLowerCase();
+    const out: Hit[] = [];
+    for (const task of r.tasks) {
+      out.push({
+        kind: "task",
+        id: task.id,
+        key: `t:${task.id}`,
+        title: task.title,
+        subtitle: projectTitle(task.project_id),
+      });
+    }
+    for (const project of r.projects) {
+      out.push({ kind: "project", id: project.id, key: `p:${project.id}`, title: project.title });
+    }
+    for (const comment of r.comments) {
+      out.push({
         kind: "comment",
-        taskId: c.task_id,
-        key: `c:${c.comment_id}`,
-      })),
-    ];
+        taskId: comment.task_id,
+        key: `c:${comment.comment_id}`,
+        title: comment.task_title,
+        subtitle: comment.content,
+      });
+    }
+    if (q !== "") {
+      for (const label of labels()
+        .filter((item) => item.title.toLowerCase().includes(q))
+        .slice(0, 6)) {
+        out.push({ kind: "label", id: label.id, key: `l:${label.id}`, title: label.title });
+      }
+    }
+    return out;
   });
+  const filterCount = (key: SearchFilterKey) => {
+    if (key === "all") return allHits().length;
+    return allHits().filter((hit) => hit.kind === key).length;
+  };
+  const visibleHits = computed<Hit[]>(() => {
+    const key = filter();
+    if (key === "all") return allHits();
+    return allHits().filter((hit) => hit.kind === key);
+  });
+  const history = () => recentSearches();
+
+  const close = () => {
+    globalSearchOpen.set(false);
+    keyword.set("");
+    results.set(null);
+    error.set("");
+    filter.set("all");
+  };
+  const openTask = (id: number) => {
+    close();
+    selectView("all");
+    void selectTask(id);
+  };
+  const openProject = (id: number) => {
+    close();
+    selectView("project", id);
+  };
+  const openLabel = (id: number) => {
+    close();
+    selectView("label", null, id);
+  };
+  const remember = (term: string) => {
+    rememberSearchTerm(term);
+  };
+  const activateHit = (hit: Hit | undefined) => {
+    if (hit == null) return;
+    remember(keyword());
+    if (hit.kind === "project") openProject(hit.id);
+    else if (hit.kind === "task") openTask(hit.id);
+    else if (hit.kind === "comment") openTask(hit.taskId);
+    else openLabel(hit.id);
+  };
+  const runActive = () => {
+    if (keyword().trim() === "") {
+      const term = history()[Math.min(active(), history().length - 1)];
+      if (term != null) keyword.set(term);
+      return;
+    }
+    activateHit(visibleHits()[active()]);
+  };
   const moveActive = (delta: number) => {
-    const items = flatResults();
-    if (items.length === 0) return;
-    active.update((index) => Math.min(items.length - 1, Math.max(0, index + delta)));
+    const len = keyword().trim() === "" ? history().length : visibleHits().length;
+    if (len === 0) return;
+    active.update((index) => Math.min(len - 1, Math.max(0, index + delta)));
+  };
+  const showAllInList = () => {
+    const term = keyword().trim();
+    if (term === "") return;
+    remember(term);
+    close();
+    selectView("all");
+    searchQuery.set(term);
   };
 
   effect(() => {
@@ -803,7 +1077,7 @@ export function GlobalSearchDialog() {
       try {
         const hit = await request<GlobalSearchResult>("search", {
           keyword: query,
-          limit: 20,
+          limit: 30,
         });
         if (seq !== searchSeq) return;
         results.set(hit);
@@ -821,31 +1095,9 @@ export function GlobalSearchDialog() {
     };
   });
 
-  const close = () => globalSearchOpen.set(false);
-  const openTask = (id: number) => {
-    globalSearchOpen.set(false);
-    selectView("all");
-    void selectTask(id);
-  };
-  const openProject = (id: number) => {
-    globalSearchOpen.set(false);
-    selectView("project", id);
-  };
-
-  const runActive = () => {
-    const item = flatResults()[active()];
-    if (item == null) return;
-    if (item.kind === "project") openProject(item.id);
-    else if (item.kind === "task") openTask(item.id);
-    else openTask(item.taskId);
-  };
-
-  const activeKey = () => flatResults()[active()]?.key;
-  const hitClass = (key: string, base: string) =>
-    activeKey() === key ? `${base} bg-accent active:bg-accent` : `${base} hover:bg-muted active:bg-accent`;
-
   effect(() => {
     keyword();
+    filter();
     results();
     untracked(() => active.set(0));
   });
@@ -853,9 +1105,15 @@ export function GlobalSearchDialog() {
   effect(() => {
     if (!globalSearchOpen()) return;
     const offs = [
+      keymap.bind("escape", () => close(), { when: "always", overFocused: true }),
       keymap.bind("arrowdown", () => moveActive(1), { when: "always", overFocused: true }),
       keymap.bind("arrowup", () => moveActive(-1), { when: "always", overFocused: true }),
-      keymap.bind("enter", () => runActive(), { when: "always", overFocused: true }),
+      keymap.bind("mod+enter", () => showAllInList(), { when: "always", overFocused: true }),
+      keymap.bind("mod+1", () => filter.set("all"), { when: "always", overFocused: true }),
+      keymap.bind("mod+2", () => filter.set("task"), { when: "always", overFocused: true }),
+      keymap.bind("mod+3", () => filter.set("project"), { when: "always", overFocused: true }),
+      keymap.bind("mod+4", () => filter.set("comment"), { when: "always", overFocused: true }),
+      keymap.bind("mod+5", () => filter.set("label"), { when: "always", overFocused: true }),
     ];
     return () => {
       for (const off of offs) off();
@@ -863,198 +1121,420 @@ export function GlobalSearchDialog() {
   });
 
   return (
-    <Dialog
-      open={globalSearchOpen()}
-      title="全局搜索"
-      summary="跨项目、任务与评论检索（FTS + 拼音）"
-      cancelText="关闭"
-      onOpenChange={(e) => {
-        globalSearchOpen.set(e.open);
-        if (!e.open) {
-          keyword.set("");
-          results.set(null);
-        }
-      }}
-    >
-      <View class="flex-col gap-[8px]">
-        <TextField
-          placeholder="搜索任务 / 项目 / 评论…"
-          accessibilityLabel="全局搜索关键词"
-          autoFocus
-          value={keyword()}
-          onChange={(e) => keyword.set(e.value)}
+    <If when={globalSearchOpen()}>
+      <View class="absolute inset-0" style={{ zIndex: 95 }}>
+        <View
+          class="absolute inset-0"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.32)" }}
+          onPress={close}
         />
-        <If when={loading()}>
-          <View class="flex-row items-center gap-[8px]">
-            <Spinner size={14} />
-            <UiText textType="body2" tone="muted">
-              搜索中…
-            </UiText>
-          </View>
-        </If>
-        <If when={error() !== ""}>
-          <Text class="text-[12px] text-destructive">搜索失败：{error()}</Text>
-        </If>
-        <If when={results() != null && keyword().trim() !== ""}>
-          <ScrollArea class="max-h-[360px] w-full">
-            <View class="flex-col gap-[8px]">
-              <If when={(results()?.projects.length ?? 0) > 0}>
-                <SmallTitle text="项目" />
-                <Each of={results()!.projects} key={(project) => `p:${project.id}`}>
-                  {(project) => (
-                    <View
-                      class={hitClass(
-                        `p:${project().id}`,
-                        "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px]",
-                      )}
-                      role="button"
-                      accessibilityLabel={`项目 ${project().title}`}
-                      onPress={() => openProject(project().id)}
-                    >
-                      <Icon name="Folder" size="sm" />
-                      <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
-                        {project().title}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </If>
-              <If when={(results()?.tasks.length ?? 0) > 0}>
-                <SmallTitle text="任务" />
-                <Each of={results()!.tasks} key={(task) => `t:${task.id}`}>
-                  {(task) => (
-                    <View
-                      class={hitClass(
-                        `t:${task().id}`,
-                        "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px]",
-                      )}
-                      role="button"
-                      accessibilityLabel={`任务 ${task().title}`}
-                      onPress={() => openTask(task().id)}
-                    >
-                      <Icon name="Tasks" size="sm" />
-                      <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
-                        {task().title}
-                      </Text>
-                      <Text class="text-[12px] text-muted-foreground line-clamp-1">
-                        {projectTitle(task().project_id)}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </If>
-              <If when={(results()?.comments.length ?? 0) > 0}>
-                <SmallTitle text="评论" />
-                <Each of={results()!.comments} key={(hit) => `c:${hit.comment_id}`}>
-                  {(hit) => (
-                    <View
-                      class={hitClass(
-                        `c:${hit().comment_id}`,
-                        "min-h-[32px] flex-row items-center gap-[8px] px-[8px] py-[4px] rounded-[10px]",
-                      )}
-                      role="button"
-                      accessibilityLabel={`评论 ${hit().task_title}`}
-                      onPress={() => openTask(hit().task_id)}
-                    >
-                      <Icon name="Notes" size="sm" />
-                      <View class="flex-1 min-w-0 flex-col">
-                        <Text class="text-[13px] text-foreground line-clamp-1">
-                          {hit().task_title}
-                        </Text>
-                        <Text class="text-[12px] text-muted-foreground line-clamp-1">
-                          {hit().content}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </If>
-              <If
-                when={
-                  (results()?.projects.length ?? 0) === 0 &&
-                  (results()?.tasks.length ?? 0) === 0 &&
-                  (results()?.comments.length ?? 0) === 0
-                }
-              >
-                <Text class="py-[12px] text-[13px] text-muted-foreground">没有匹配结果</Text>
-              </If>
+        <View
+          class="absolute flex-col rounded-[8px] border border-border overflow-hidden shadow-[0_18px_40px_rgba(17,17,20,0.18)]"
+          style={{
+            backgroundColor: token("menu-background"),
+            left: Math.max(8, Math.round((windowSize().width - 560) / 2)),
+            top: 84,
+            width: Math.min(560, windowSize().width - 16),
+          }}
+        >
+          <View class="h-[44px] flex-row items-center gap-[8px] px-[16px] border-b border-border">
+            <Icon name="Search" size="md" color={token("muted-foreground")} />
+            <TextField
+              class="flex-1 min-w-0"
+              size="bare"
+              placeholder="搜索任务 / 项目 / 评论 / 标签…"
+              accessibilityLabel="全局搜索关键词"
+              autoFocus
+              value={keyword()}
+              onChange={(e) => keyword.set(e.value)}
+              onSubmit={() => runActive()}
+            />
+            <View class="h-[20px] px-[6px] rounded-[4px] border border-border items-center justify-center">
+              <Text class="text-[11px] text-muted-foreground">Esc</Text>
             </View>
-          </ScrollArea>
-        </If>
+          </View>
+
+          <If when={keyword().trim() === ""}>
+            <If when={history().length === 0}>
+              <View class="py-[48px] items-center gap-[6px]">
+                <Icon name="Search" size="xl" color={token("muted-foreground")} />
+                <Text class="text-[15px] font-medium text-muted-foreground">
+                  输入关键词开始搜索
+                </Text>
+                <Text class="text-[12px] text-muted-foreground">支持任务 / 项目 / 评论 / 标签</Text>
+              </View>
+            </If>
+            <If when={history().length > 0}>
+              <View class="flex-col">
+                <View class="h-[30px] flex-row items-center justify-between px-[16px]">
+                  <Text class="text-[11px] font-semibold text-muted-foreground">最近搜索</Text>
+                  <View
+                    class="px-[6px] py-[2px] rounded-[4px] hover:bg-muted"
+                    role="button"
+                    accessibilityLabel="清空搜索历史"
+                    onPress={() => clearSearchHistory()}
+                  >
+                    <Text class="text-[11px] text-muted-foreground">清空</Text>
+                  </View>
+                </View>
+                <ScrollArea class="max-h-[360px] w-full">
+                  <View class="flex-col">
+                    <Each of={history()} key={(term) => term}>
+                      {(term) => (
+                        <View
+                          class={
+                            active() === history().indexOf(term())
+                              ? "relative h-[40px] flex-row items-center gap-[8px] px-[16px] bg-accent"
+                              : "relative h-[40px] flex-row items-center gap-[8px] px-[16px] hover:bg-muted"
+                          }
+                          role="button"
+                          accessibilityLabel={`最近搜索 ${term()}`}
+                          onPress={() => {
+                            keyword.set(term());
+                          }}
+                        >
+                          <Icon name="Schedule" size="sm" color={token("muted-foreground")} />
+                          <Text class="flex-1 text-[14px] text-foreground line-clamp-1">
+                            {term()}
+                          </Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </ScrollArea>
+              </View>
+            </If>
+          </If>
+
+          <If when={keyword().trim() !== ""}>
+            <View class="h-[1px] w-full bg-border" />
+            <View class="flex-row items-center gap-[4px] px-[16px] py-[6px] border-b border-border">
+              <Each of={SEARCH_FILTERS} key={(item) => item.key}>
+                {(item) => (
+                  <View
+                    class={
+                      filter() === item().key
+                        ? "h-[22px] px-[8px] rounded-[4px] bg-accent items-center justify-center"
+                        : "h-[22px] px-[8px] rounded-[4px] items-center justify-center hover:bg-muted"
+                    }
+                    role="button"
+                    accessibilityLabel={`${item().label}（${filterCount(item().key)} 条）`}
+                    onPress={() => filter.set(item().key)}
+                  >
+                    <Text
+                      class={
+                        filter() === item().key
+                          ? "text-[11px] font-semibold text-primary"
+                          : "text-[11px] text-muted-foreground"
+                      }
+                    >
+                      {item().label}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+            <If when={loading() && results() == null}>
+              <View class="h-[40px] flex-row items-center gap-[8px] px-[16px]">
+                <Spinner size={14} />
+                <Text class="text-[12px] text-muted-foreground">搜索中…</Text>
+              </View>
+            </If>
+            <If when={error() !== ""}>
+              <Text class="px-[16px] py-[10px] text-[12px] text-destructive">
+                搜索失败：{error()}
+              </Text>
+            </If>
+            <If when={results() != null}>
+              <ScrollArea class="max-h-[360px] w-full">
+                <View class="flex-col">
+                  <If when={visibleHits().length === 0}>
+                    <View class="py-[32px] items-center gap-[6px]">
+                      <Icon name="Search" size="xl" color={token("muted-foreground")} />
+                      <Text class="text-[15px] font-medium text-muted-foreground">
+                        {filter() === "all" ? "没有匹配结果" : "该分类下没有匹配结果"}
+                      </Text>
+                    </View>
+                  </If>
+                  <Each of={visibleHits()} key={(hit) => hit.key}>
+                    {(hit) => (
+                      <View class="flex-col">
+                        <If when={active() === visibleHits().indexOf(hit())}>
+                          <View class="h-[30px] flex-row items-center px-[16px]">
+                            <Text class="text-[11px] font-semibold text-muted-foreground">
+                              {groupLabel(hit().kind)} · {visibleHits().filter((h) => h.kind === hit().kind).length}
+                            </Text>
+                          </View>
+                        </If>
+                        <View
+                          class={
+                            active() === visibleHits().indexOf(hit())
+                              ? "relative h-[40px] flex-row items-center gap-[8px] px-[16px] bg-accent"
+                              : "relative h-[40px] flex-row items-center gap-[8px] px-[16px] hover:bg-muted"
+                          }
+                          role="button"
+                          accessibilityLabel={`${groupLabel(hit().kind)} ${hit().title}`}
+                          onPress={() => activateHit(hit())}
+                        >
+                          <Icon
+                            name={
+                              hit().kind === "project"
+                                ? "Folder"
+                                : hit().kind === "comment"
+                                  ? "Notes"
+                                  : hit().kind === "label"
+                                    ? "Favorites"
+                                    : "Tasks"
+                            }
+                            size="sm"
+                            color={token("muted-foreground")}
+                          />
+                          <View class="flex-1 min-w-0 flex-row items-center overflow-hidden">
+                            {highlightSegments(hit().title, keyword(), active() === visibleHits().indexOf(hit())).map(
+                              (segment) => (
+                                <Text
+                                  class={
+                                    segment.hit
+                                      ? "text-[14px] font-semibold text-primary"
+                                      : active() === visibleHits().indexOf(hit())
+                                        ? "text-[14px] text-primary"
+                                        : "text-[14px] text-foreground"
+                                  }
+                                >
+                                  {segment.text}
+                                </Text>
+                              ),
+                            )}
+                          </View>
+                          <If when={hit().subtitle != null && hit().subtitle !== ""}>
+                            <Text class="max-w-[180px] text-[11px] text-muted-foreground line-clamp-1">
+                              {hit().subtitle}
+                            </Text>
+                          </If>
+                        </View>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </ScrollArea>
+              <View class="border-t border-border">
+                <View
+                  class="h-[32px] flex-row items-center justify-between px-[16px] hover:bg-muted"
+                  role="button"
+                  accessibilityLabel={`在列表中查看「${keyword().trim()}」的全部结果`}
+                  onPress={showAllInList}
+                >
+                  <Text class="text-[12px] text-foreground line-clamp-1">
+                    在列表中查看「{keyword().trim()}」的全部结果
+                  </Text>
+                  <View class="h-[20px] px-[6px] rounded-[4px] border border-border items-center justify-center">
+                    <Text class="text-[11px] text-muted-foreground">Ctrl+Enter</Text>
+                  </View>
+                </View>
+              </View>
+            </If>
+          </If>
+
+          <View class="h-[1px] w-full bg-border" />
+          <View class="h-[32px] flex-row items-center justify-between px-[16px]">
+            <Text class="text-[11px] text-muted-foreground">
+              ↑↓ 选择 · Enter 打开 · Ctrl+1–5 分类 · Esc 关闭
+            </Text>
+            <If when={results() != null && allHits().length > 0}>
+              <Text class="text-[11px] text-muted-foreground">
+                {visibleHits().length === allHits().length
+                  ? `${allHits().length} 个结果`
+                  : `${visibleHits().length} / ${allHits().length} 个结果`}
+              </Text>
+            </If>
+          </View>
+        </View>
       </View>
-    </Dialog>
+    </If>
   );
 }
 
 // ══════════════ 命令面板（Ctrl+P）══════════════
 
-interface PaletteItem {
+interface PaletteCommand {
   key: string;
+  group: string;
   label: string;
-  hint?: string;
+  keywords: string;
+  shortcut?: string;
   icon: string;
   run: () => void;
 }
 
-export function CommandPaletteDialog() {
-  const query = signal("");
-  const active = signal(0);
+const PALETTE_ICON_ROUTES: Record<string, string> = {
+  myday: "HomeScreen",
+  today: "Schedule",
+  week: "Date",
+  inbox: "Email",
+  planned: "Calendar",
+  all: "All",
+  undone: "ListTodo",
+  done: "Logbook",
+  favorite: "Favorites",
+  review: "Review",
+  stats: "DigitalStatistics",
+  trash: "Delete",
+  about: "Info",
+};
 
-  const routes: PaletteItem[] = [
-    { key: "r:myday", label: "我的一天", icon: "HomeScreen", run: () => selectView("myday") },
-    { key: "r:today", label: "今天", icon: "Schedule", run: () => selectView("today") },
-    { key: "r:week", label: "最近 7 天", icon: "Date", run: () => selectView("week") },
-    { key: "r:inbox", label: "收件箱", icon: "Email", run: () => selectView("inbox") },
-    { key: "r:planned", label: "计划内", icon: "Calendar", run: () => selectView("planned") },
-    { key: "r:all", label: "全部任务", icon: "All", run: () => selectView("all") },
-    { key: "r:undone", label: "未完成", icon: "ListTodo", run: () => selectView("undone") },
-    { key: "r:done", label: "已完成", icon: "Logbook", run: () => selectView("done") },
-    { key: "r:fav", label: "收藏", icon: "Favorites", run: () => selectView("favorite") },
-    { key: "r:review", label: "项目回顾", icon: "Review", run: () => selectView("review") },
-    { key: "r:stats", label: "统计", icon: "DigitalStatistics", run: () => selectView("stats") },
-    { key: "r:trash", label: "回收站", icon: "Delete", run: () => selectView("trash") },
-    { key: "r:settings", label: "设置", icon: "Settings", run: () => openSettings("appearance") },
-    { key: "r:about", label: "关于", icon: "Info", run: () => selectView("about") },
-  ];
-
-  const commands: PaletteItem[] = [
-    { key: "c:new", label: "新建任务", hint: "Ctrl+N", icon: "Add", run: () => newTaskOpen.set(true) },
+function paletteCommands(): PaletteCommand[] {
+  const views: PaletteCommand[] = [
     {
-      key: "c:theme",
-      label: "切换主题（跟随系统 → 浅色 → 深色）",
-      icon: "Palette",
-      run: () => {
-        const current = appearanceMode();
-        setAppearance(current === "system" ? "light" : current === "light" ? "dark" : "system");
-      },
+      key: "v:list",
+      group: "视图",
+      label: "视图：列表",
+      keywords: "view list 切换到列表视图",
+      icon: "Columns",
+      run: () => setLayoutMode("list"),
     },
-    { key: "c:list", label: "视图：列表", icon: "Columns", run: () => setLayoutMode("list") },
-    { key: "c:table", label: "视图：表格", icon: "Columns", run: () => setLayoutMode("table") },
-    { key: "c:board", label: "视图：看板", icon: "Columns", run: () => setLayoutMode("board") },
-    { key: "c:calendar", label: "视图：日历", icon: "Calendar", run: () => setLayoutMode("calendar") },
-    { key: "c:matrix", label: "视图：四象限", icon: "Columns", run: () => setLayoutMode("matrix") },
-    { key: "c:plan", label: "规划今天", icon: "Schedule", run: () => planDayOpen.set(true) },
-    { key: "c:triage", label: "分诊未分组", icon: "Email", run: () => triageOpen.set(true) },
+    {
+      key: "v:table",
+      group: "视图",
+      label: "视图：表格",
+      keywords: "view table 切换到表格视图",
+      icon: "Columns",
+      run: () => setLayoutMode("table"),
+    },
+    {
+      key: "v:board",
+      group: "视图",
+      label: "视图：看板",
+      keywords: "view kanban board 切换到看板视图",
+      icon: "Columns",
+      run: () => setLayoutMode("board"),
+    },
+    {
+      key: "v:calendar",
+      group: "视图",
+      label: "视图：日历",
+      keywords: "view calendar 切换到日历视图",
+      icon: "Calendar",
+      run: () => setLayoutMode("calendar"),
+    },
+    {
+      key: "v:matrix",
+      group: "视图",
+      label: "视图：四象限",
+      keywords: "view matrix quadrant 切换到四象限",
+      icon: "Columns",
+      run: () => setLayoutMode("matrix"),
+    },
+  ];
+  const pages: PaletteCommand[] = [
+    { key: "p:todo", group: "页面", label: "打开待办", keywords: "todo page", icon: "All", run: () => selectView("all") },
+    { key: "p:stats", group: "页面", label: "打开统计", keywords: "stats statistics", icon: "DigitalStatistics", run: () => selectView("stats") },
+    { key: "p:trash", group: "页面", label: "打开回收站", keywords: "trash page", icon: "Trash", run: () => selectView("trash") },
+    { key: "p:settings", group: "页面", label: "打开设置", keywords: "settings page", shortcut: "Ctrl+,", icon: "Settings", run: () => openSettings("appearance") },
+    { key: "p:about", group: "页面", label: "打开关于", keywords: "about page 更新 版本", icon: "Info", run: () => selectView("about") },
+  ];
+  const routeItems: PaletteCommand[] = (
+    [
+      ["myday", "我的一天"],
+      ["today", "今天"],
+      ["week", "最近 7 天"],
+      ["inbox", "收件箱"],
+      ["planned", "计划内"],
+      ["all", "全部任务"],
+      ["undone", "未完成"],
+      ["done", "已完成"],
+      ["favorite", "收藏"],
+      ["review", "项目回顾"],
+      ["stats", "统计"],
+      ["trash", "回收站"],
+    ] as const
+  ).map(([key, label]) => ({
+    key: `r:${key}`,
+    group: "跳转",
+    label,
+    keywords: `route view ${key}`,
+    icon: PALETTE_ICON_ROUTES[key] ?? "All",
+    run: () => selectView(key as Parameters<typeof selectView>[0]),
+  }));
+  const actions: PaletteCommand[] = [
+    { key: "c:new", group: "动作", label: "新建任务", keywords: "new task create", shortcut: "Ctrl+N", icon: "Add", run: () => newTaskOpen.set(true) },
+    { key: "c:newproject", group: "动作", label: "新建项目", keywords: "new project create project 项目", icon: "Folder", run: () => newProjectOpen.set(true) },
+    { key: "c:plan", group: "动作", label: "规划今天", keywords: "plan day schedule", icon: "Schedule", run: () => planDayOpen.set(true) },
+    { key: "c:labels", group: "动作", label: "标签管理", keywords: "label labels 标签", icon: "Favorites", run: () => openSettings("todo") },
+    { key: "c:filter", group: "动作", label: "保存为筛选器", keywords: "saved filter filters", icon: "FileText", run: () => openSavedFilterEditor() },
     {
       key: "c:review",
+      group: "动作",
       label: "周回顾",
+      keywords: "weekly review",
       icon: "Review",
       run: () => {
         weeklyReviewProjectId.set(null);
         weeklyReviewOpen.set(true);
       },
     },
-    { key: "c:search", label: "全局搜索", hint: "Ctrl+K", icon: "Search", run: () => globalSearchOpen.set(true) },
-    ...OPEN_SETTINGS_SECTIONS.map((section) => ({
-      key: `s:${section.key}`,
-      label: `设置：${section.label}`,
-      icon: section.icon,
-      run: () => openSettings(section.key as SettingsSectionKey),
-    })),
+    { key: "c:triage", group: "动作", label: "分诊收件箱", keywords: "triage inbox 分诊未分组", icon: "Email", run: () => triageOpen.set(true) },
+    { key: "c:reload", group: "动作", label: "重新载入数据", keywords: "reload refresh", shortcut: "Ctrl+R", icon: "Refresh", run: () => void refresh() },
   ];
+  const toggles: PaletteCommand[] = [
+    {
+      key: "c:theme",
+      group: "设置与导航",
+      label: "切换亮暗主题",
+      keywords: "theme light dark system 切换主题",
+      icon: "Palette",
+      run: () => {
+        const current = appearanceMode();
+        setAppearance(current === "system" ? "light" : current === "light" ? "dark" : "system");
+      },
+    },
+    { key: "c:ontop", group: "设置与导航", label: "切换窗口置顶", keywords: "pin always on top window 置顶", icon: "Pin", run: () => setWindowPinned(!windowPinned()) },
+    { key: "c:sidebar", group: "设置与导航", label: "折叠 / 展开侧栏", keywords: "sidebar toggle", icon: "Columns", run: () => setSidebarCollapsed(!sidebarCollapsed()) },
+    { key: "c:details", group: "设置与导航", label: "显示 / 隐藏详情面板", keywords: "details toggle panel", icon: "Notes", run: () => detailPaneOpen.set(!detailPaneOpen()) },
+    { key: "c:hidedone", group: "设置与导航", label: "隐藏 / 显示已完成", keywords: "hide done completed", icon: "Check", run: () => setShowDone(!showDone()) },
+    {
+      key: "c:density",
+      group: "设置与导航",
+      label: "切换界面密度",
+      keywords: "density compact standard spacious 密度 紧凑 标准 宽松",
+      icon: "Columns",
+      run: () => {
+        const current = density();
+        setDensity(current === "compact" ? "standard" : current === "standard" ? "comfortable" : "compact");
+      },
+    },
+    { key: "c:search", group: "设置与导航", label: "全局搜索", keywords: "focus search 聚焦搜索框", shortcut: "Ctrl+K", icon: "Search", run: () => globalSearchOpen.set(true) },
+  ];
+  const sections: PaletteCommand[] = OPEN_SETTINGS_SECTIONS.map((section) => ({
+    key: `s:${section.key}`,
+    group: "设置分区",
+    label: `设置：${section.label}`,
+    keywords: `settings ${section.key} ${section.label} 设置`,
+    icon: section.icon,
+    run: () => openSettings(section.key as SettingsSectionKey),
+  }));
+  return [...actions, ...views, ...pages, ...toggles, ...sections, ...routeItems];
+}
 
-  // 最近任务只保留 updated_at 前 5：单遍 top-k 插入，避免每次重排全库。
-  const recent = computed<PaletteItem[]>(() => {
+export function CommandPaletteDialog() {
+  const query = signal("");
+  const active = signal(0);
+  ensureHistoryLoaded();
+
+  const recentCommands = computed<PaletteCommand[]>(() => {
+    const commands = paletteCommands();
+    const ids = recentCommandIds();
+    const out: PaletteCommand[] = [];
+    for (const id of ids) {
+      const hit = commands.find((item) => item.key === id);
+      if (hit != null && !out.includes(hit)) out.push(hit);
+    }
+    for (const item of commands) {
+      if (!out.includes(item)) out.push(item);
+    }
+    return out;
+  });
+
+  const recentTasks = computed<PaletteCommand[]>(() => {
     const top: ReturnType<typeof tasks>[number][] = [];
     for (const task of tasks()) {
       let index = top.length;
@@ -1063,10 +1543,11 @@ export function CommandPaletteDialog() {
       top.splice(index, 0, task);
       if (top.length > 5) top.pop();
     }
-    return top.map<PaletteItem>((task) => ({
+    return top.map<PaletteCommand>((task) => ({
       key: `t:${task.id}`,
+      group: "最近任务",
       label: task.title,
-      hint: "最近任务",
+      keywords: "",
       icon: "Tasks",
       run: () => {
         selectView("all");
@@ -1075,47 +1556,57 @@ export function CommandPaletteDialog() {
     }));
   });
 
-  const filter = (items: PaletteItem[]) => {
-    const text = query().trim().toLowerCase();
-    if (text === "") return items;
-    return items.filter(
-      (item) =>
-        item.label.toLowerCase().includes(text) ||
-        (item.hint ?? "").toLowerCase().includes(text) ||
-        item.key.toLowerCase().includes(text),
-    );
-  };
+  const filteredCommands = computed<{ item: PaletteCommand; score: number }[]>(() => {
+    const text = query().trim();
+    const source = recentCommands();
+    if (text === "") {
+      return source.map((item) => ({ item, score: item.key === recentCommandIds()[0] ? 1 : 0 }));
+    }
+    const out: { item: PaletteCommand; score: number }[] = [];
+    for (const item of source) {
+      const matched = fuzzyMatch(text, item.label, item.keywords);
+      if (matched != null) out.push({ item, score: matched.score });
+    }
+    out.sort((a, b) => b.score - a.score);
+    return out;
+  });
 
-  const runItem = (item: PaletteItem) => {
+  const filteredTasks = computed<{ item: PaletteCommand; score: number }[]>(() => {
+    const text = query().trim();
+    if (text === "") return recentTasks().map((item) => ({ item, score: 0 }));
+    const out: { item: PaletteCommand; score: number }[] = [];
+    for (const item of recentTasks()) {
+      const matched = fuzzyMatch(text, item.label, "");
+      if (matched != null) out.push({ item, score: matched.score });
+    }
+    out.sort((a, b) => b.score - a.score);
+    return out;
+  });
+
+  const flatItems = computed<PaletteCommand[]>(() => [
+    ...filteredTasks().map((entry) => entry.item),
+    ...filteredCommands().map((entry) => entry.item),
+  ]);
+
+  const runItem = (item: PaletteCommand) => {
+    rememberCommandId(item.key);
     commandPaletteOpen.set(false);
     query.set("");
     item.run();
   };
-
-  const groups = computed(() => [
-    { title: "命令", items: filter(commands) },
-    { title: "跳转", items: filter(routes) },
-    { title: "最近任务", items: filter(recent()) },
-  ]);
-
-  const flatItems = computed(() => groups().flatMap((group) => group.items));
-
-  const moveActive = (delta: number) => {
-    const items = flatItems();
-    if (items.length === 0) return;
-    active.update((index) => Math.min(items.length - 1, Math.max(0, index + delta)));
+  const close = () => {
+    commandPaletteOpen.set(false);
+    query.set("");
   };
-
+  const moveActive = (delta: number) => {
+    const len = flatItems().length;
+    if (len === 0) return;
+    active.update((index) => Math.min(len - 1, Math.max(0, index + delta)));
+  };
   const runActive = () => {
     const item = flatItems()[active()];
     if (item != null) runItem(item);
   };
-
-  const activeKey = () => flatItems()[active()]?.key;
-  const paletteRowClass = (key: string) =>
-    activeKey() === key
-      ? "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] bg-accent active:bg-accent"
-      : "h-[32px] flex-row items-center gap-[8px] px-[8px] rounded-[10px] hover:bg-muted active:bg-accent";
 
   effect(() => {
     query();
@@ -1126,6 +1617,7 @@ export function CommandPaletteDialog() {
   effect(() => {
     if (!commandPaletteOpen()) return;
     const offs = [
+      keymap.bind("escape", () => close(), { when: "always", overFocused: true }),
       keymap.bind("arrowdown", () => moveActive(1), { when: "always", overFocused: true }),
       keymap.bind("arrowup", () => moveActive(-1), { when: "always", overFocused: true }),
       keymap.bind("enter", () => runActive(), { when: "always", overFocused: true }),
@@ -1135,57 +1627,127 @@ export function CommandPaletteDialog() {
     };
   });
 
+  const orderedGroups = computed<{ title: string; entries: { item: PaletteCommand; score: number }[] }[]>(() => {
+    const tasksEntries = filteredTasks();
+    const commandEntries = filteredCommands();
+    const groups: { title: string; entries: { item: PaletteCommand; score: number }[] }[] = [];
+    if (tasksEntries.length > 0) groups.push({ title: "最近任务", entries: tasksEntries });
+    for (const entry of commandEntries) {
+      const last = groups[groups.length - 1];
+      if (last != null && last.title === entry.item.group) last.entries.push(entry);
+      else {
+        const existing = groups.find((group) => group.title === entry.item.group);
+        if (existing != null) existing.entries.push(entry);
+        else groups.push({ title: entry.item.group, entries: [entry] });
+      }
+    }
+    return groups;
+  });
+
   return (
-    <Dialog
-      open={commandPaletteOpen()}
-      title="命令面板"
-      summary="搜索页面、命令或最近任务 · ↑↓ 选择 / Enter 执行"
-      cancelText="关闭"
-      onOpenChange={(e) => {
-        commandPaletteOpen.set(e.open);
-        if (!e.open) query.set("");
-      }}
-    >
-      <View class="flex-col gap-[8px]">
-        <TextField
-          placeholder="输入命令或页面…"
-          accessibilityLabel="命令面板搜索"
-          autoFocus
-          value={query()}
-          onChange={(e) => query.set(e.value)}
+    <If when={commandPaletteOpen()}>
+      <View class="absolute inset-0" style={{ zIndex: 95 }}>
+        <View
+          class="absolute inset-0"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.32)" }}
+          onPress={close}
         />
-        <ScrollArea class="max-h-[360px] w-full">
-          <View class="flex-col gap-[8px]">
-            <Each of={groups()} key={(group) => group.title}>
-              {(group) => (
-                <If when={group().items.length > 0}>
-                  <View class="flex-col gap-[2px]">
-                    <SmallTitle text={group().title} />
-                    <Each of={group().items} key={(item) => item.key}>
-                      {(item) => (
+        <View
+          class="absolute flex-col rounded-[8px] border border-border overflow-hidden shadow-[0_18px_40px_rgba(17,17,20,0.18)]"
+          style={{
+            backgroundColor: token("menu-background"),
+            left: Math.max(8, Math.round((windowSize().width - 560) / 2)),
+            top: 96,
+            width: Math.min(560, windowSize().width - 16),
+          }}
+        >
+          <View class="h-[44px] flex-row items-center gap-[8px] px-[12px] border-b border-border">
+            <Icon name="Search" size="md" color={token("muted-foreground")} />
+            <TextField
+              class="flex-1 min-w-0"
+              size="bare"
+              placeholder="输入命令或页面…"
+              accessibilityLabel="命令面板搜索"
+              autoFocus
+              value={query()}
+              onChange={(e) => query.set(e.value)}
+            />
+            <View class="h-[20px] px-[6px] rounded-[4px] border border-border items-center justify-center">
+              <Text class="text-[11px] text-muted-foreground">Esc</Text>
+            </View>
+          </View>
+          <ScrollArea class="max-h-[380px] w-full" testID="palette-list">
+            <If when={flatItems().length === 0}>
+              <View class="py-[32px] items-center gap-[6px]">
+                <Icon name="Search" size="xl" color={token("muted-foreground")} />
+                <Text class="text-[15px] font-medium text-muted-foreground">没有匹配的命令</Text>
+                <Text class="text-[12px] text-muted-foreground">试试输入动作、视图或设置名称</Text>
+              </View>
+            </If>
+            <View class="flex-col py-[2px]">
+              <Each of={orderedGroups()} key={(group) => group.title}>
+                {(group) => (
+                  <View class="flex-col">
+                    <View class="px-[12px] pt-[8px] pb-[6px]">
+                      <Text class="text-[11px] text-muted-foreground">{group().title}</Text>
+                    </View>
+                    <Each of={group().entries} key={(entry) => entry.item.key}>
+                      {(entry) => (
                         <View
-                          class={paletteRowClass(item().key)}
+                          class={
+                            active() === flatItems().indexOf(entry().item)
+                              ? "relative h-[36px] flex-row items-center gap-[8px] px-[12px] rounded-[8px] bg-accent"
+                              : "relative h-[36px] flex-row items-center gap-[8px] px-[12px] rounded-[8px] hover:bg-muted"
+                          }
                           role="button"
-                          accessibilityLabel={item().label}
-                          onPress={() => runItem(item())}
+                          accessibilityLabel={entry().item.label}
+                          onPress={() => runItem(entry().item)}
                         >
-                          <Icon name={item().icon} size="sm" />
-                          <Text class="flex-1 text-[13px] text-foreground line-clamp-1">
-                            {item().label}
-                          </Text>
-                          <If when={item().hint != null}>
-                            <Text class="text-[12px] text-muted-foreground">{item().hint}</Text>
+                          <If when={active() === flatItems().indexOf(entry().item)}>
+                            <View class="absolute left-0 top-[8px] bottom-[8px] w-[2px] rounded-full bg-primary" />
+                          </If>
+                          <View class="flex-1 min-w-0 flex-row items-center overflow-hidden">
+                            {highlightSegments(entry().item.label, query(), active() === flatItems().indexOf(entry().item)).map(
+                              (segment) => (
+                                <Text
+                                  class={
+                                    segment.hit
+                                      ? "text-[14px] font-semibold text-primary"
+                                      : active() === flatItems().indexOf(entry().item)
+                                        ? "text-[14px] text-primary"
+                                        : "text-[14px] text-foreground"
+                                  }
+                                >
+                                  {segment.text}
+                                </Text>
+                              ),
+                            )}
+                          </View>
+                          <If when={entry().item.shortcut != null}>
+                            <View class="h-[20px] px-[6px] rounded-[4px] border border-border items-center justify-center">
+                              <Text class="text-[11px] text-muted-foreground">
+                                {entry().item.shortcut}
+                              </Text>
+                            </View>
+                          </If>
+                          <If when={entry().item.group === "最近任务"}>
+                            <Text class="text-[11px] text-muted-foreground">任务</Text>
                           </If>
                         </View>
                       )}
                     </Each>
                   </View>
-                </If>
-              )}
-            </Each>
+                )}
+              </Each>
+            </View>
+          </ScrollArea>
+          <View class="h-[30px] flex-row items-center gap-[12px] px-[12px] border-t border-border">
+            <Text class="text-[11px] text-muted-foreground">↑↓ 选择</Text>
+            <Text class="text-[11px] text-muted-foreground">Enter 执行</Text>
+            <Text class="text-[11px] text-muted-foreground">Esc 关闭</Text>
           </View>
-        </ScrollArea>
+        </View>
       </View>
-    </Dialog>
+    </If>
   );
 }
