@@ -744,7 +744,9 @@ ok(
 ok(
   "第 80 轮 U3 关于/诊断信息层级（分组小标题/许可证行/复制路径无障碍标签）",
   read("app/about_view.tsx").includes("border-b border-border") &&
-    read("app/about_view.tsx").includes('title="许可证"') &&
+    read("app/about_view.tsx").includes("LICENSE_ROWS") &&
+    read("app/about_view.tsx").includes("应用策略") === false &&
+    read("app/about_view.tsx").includes("界面框架") &&
     settingsAdvanced.includes("运行时与日志") &&
     settingsAdvanced.includes("本地存储与维护") &&
     settingsAdvanced.includes('accessibilityLabel="复制数据目录路径"') &&
@@ -830,6 +832,21 @@ ok(
     settings.includes('accessibilityLabel="搜索设置"') &&
     settings.includes("没有找到匹配的设置") &&
     settings.includes("openResult(entry().section)"),
+);
+
+ok(
+  "W5 片二 NSH 关于内容对齐（品牌头/信息行/更新运行时/产品能力/许可清单/组件筛选展开）",
+  read("app/about.ts").includes("export const LICENSE_ROWS") &&
+    read("app/about.ts").includes("export function formatChangelogCategory") &&
+    read("app/about_view.tsx").includes("appIcon") &&
+    read("app/about_view.tsx").includes("桌面优先 · 本地优先 · 端到端加密") &&
+    read("app/about_view.tsx").includes("更新与运行时") &&
+    read("app/about_view.tsx").includes("产品能力") &&
+    read("app/about_view.tsx").includes("LICENSE_ROWS") &&
+    read("app/about_view.tsx").includes("筛选开源组件") &&
+    read("app/about_view.tsx").includes("打开主页") &&
+    read("app/about_view.tsx").includes("复制链接") &&
+    read("nsh.json").includes('"openUrl": true'),
 );
 
 const failed = checks.filter((check) => !check.ok);

@@ -3036,12 +3036,12 @@ test("shows shell, database and runtime diagnostics in about and diagnostics", a
   await app.waitFor("label:命令面板搜索", { timeout: 15000 });
   await app.type("label:命令面板搜索", "关于");
   await app.keyboard.press("enter");
-  await app.waitFor(`text:${NSH_SHELL_LABEL} · 本地优先 · 无账号 · 无遥测`, {
+  await app.waitFor("text:桌面优先 · 本地优先 · 端到端加密", {
     timeout: 15000,
   });
   await app.waitFor("text:数据库模式", { timeout: 15000 });
   await app.waitFor("text:技术栈", { timeout: 15000 });
-  await app.waitFor("text:MIT", { timeout: 15000 });
+  await app.waitFor("text:MIT License · © 2026 Orbit Authors", { timeout: 15000 });
 
   await app.keyboard.press("mod+p");
   await app.waitFor("label:命令面板搜索", { timeout: 15000 });
