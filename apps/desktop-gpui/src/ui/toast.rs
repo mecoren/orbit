@@ -425,7 +425,7 @@ pub fn card(
     let panel = if entry.leaving {
         card.with_animation(
             ("toast-out", id),
-            Animation::new(motion::duration(motion::BASE)).with_easing(motion::ease_in()),
+            Animation::new(motion::duration(motion::EXIT)).with_easing(motion::ease_in()),
             |toast, delta| toast.left(px(delta * 24.)).opacity(1. - delta),
         )
     } else {

@@ -481,6 +481,22 @@ ok(
     /pub fn switch_reveal/.test(read("ui/motion.rs")) &&
     /switch_reveal_light_transition_primitive/.test(pureLogic),
 );
+ok(
+  "UI 收口 R73（表格横向滚动/页头截断/键盘可达/动效契约）",
+  /pub const TABLE_MIN_WIDTH: f32 = 860\./.test(read("views/table.rs")) &&
+    /overflow_x_scroll\(\)/.test(read("views/table.rs")) &&
+    /scrolled_horizontal\(/.test(read("views/table.rs")) &&
+    /flex_shrink_1\(\)[\s\S]{0,200}min_w_0\(\)/.test(read("app/todo_page.rs")) &&
+    /aria_label\("清除筛选"\)/.test(read("app/todo_page.rs")) &&
+    /aria_label\("详情栏宽度"\)/.test(read("app/detail_pane.rs")) &&
+    /details_resize_focus[\s\S]{0,200}tab_index\(0\)[\s\S]{0,300}focus_ring/.test(read("app/detail_pane.rs")) &&
+    /sidebar_resize_focus[\s\S]{0,200}tab_index\(0\)[\s\S]{0,300}focus_ring/.test(app) &&
+    /activate_project\(id, cx\)/.test(read("app/sidebar.rs")) &&
+    /pub const BASE: Duration = Duration::from_millis\(MOTION_SLOW\)/.test(read("ui/motion.rs")) &&
+    /motion::duration\(motion::EXIT\)/.test(read("ui/toast.rs")) &&
+    /keyboard_focus\([\s\S]{0,600}role\(Role::Button\)/.test(read("ui/widgets.rs")) &&
+    /motion_arke_scale_constants_match_design/.test(pureLogic),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

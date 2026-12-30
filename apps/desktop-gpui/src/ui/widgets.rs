@@ -721,18 +721,25 @@ pub fn link_button(
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .h(px(CONTROL_SMALL))
-        .px(px(SPACE_SM))
-        .rounded(px(crate::theme::radius_control()))
-        .text_color(palette.accent)
-        .text_size(crate::theme::font(FONT_SM))
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.accent_soft()))
-        .child(label)
+    let accessible = label.clone();
+    keyboard_focus(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .h(px(CONTROL_SMALL))
+            .px(px(SPACE_SM))
+            .rounded(px(crate::theme::radius_control()))
+            .text_color(palette.accent)
+            .text_size(crate::theme::font(FONT_SM))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(accessible)
+            .hover(|style| style.bg(palette.accent_soft()))
+            .active(|style| style.bg(palette.accent.opacity(0.16)))
+            .child(label),
+        palette.accent,
+    )
 }
 
 /// 详情面板的字段标签（10px CAPTION）。

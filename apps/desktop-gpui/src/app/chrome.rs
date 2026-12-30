@@ -765,6 +765,7 @@ impl OrbitApp {
             bar = bar.child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(px(SPACE_XS))
                     .children(trailing),

@@ -28,6 +28,9 @@ use crate::ui::widgets;
 
 /// 表头高度（Argus 表格表头 30）。
 const HEADER_HEIGHT: f32 = 34.;
+/// 表格内容最小宽度：对齐 Tauri `min-w-[860px]`，窄内容区/打开详情栏时改为横向滚动，
+/// 不再压缩标题列导致列间叠字。
+pub const TABLE_MIN_WIDTH: f32 = 860.;
 /// 勾选框边长（与列表/看板同款方角框；Argus 通用 18）。
 const CHECKBOX_SIZE: f32 = 18.;
 
@@ -215,6 +218,8 @@ pub struct TableView {
     /// id → 行索引（j/k 滚动定位 O(1)；随 set_data 重建）。
     row_index: HashMap<i64, usize>,
     scroll: VirtualListScrollHandle,
+    /// 横向滚动（内容宽 < [`TABLE_MIN_WIDTH`] 时整表横向滚动；表头与表体共用）。
+    h_scroll: ScrollHandle,
     /// 表级键盘焦点：整张表只有一个 Tab 停靠点，方向键由宿主根路由移动光标
     /// （Argus `tables/view.rs`：行不是 Tab 停靠，选择键在表级）。
     focus: FocusHandle,
@@ -274,6 +279,7 @@ impl TableView {
             content_height: 0.,
             row_index: HashMap::new(),
             scroll: VirtualListScrollHandle::new(),
+            h_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             sort_key: SortKey::Manual,
             sort_dir: SortDir::Asc,
@@ -1562,6 +1568,33 @@ impl Render for TableView {
         let drop_view = drag_view.clone();
         let root_focus = self.focus.clone();
         let header = self.table_header(&p, cx);
+        // 横向滚动（对齐 Tauri `min-w-[860px] + overflow-x-auto`）：窄内容区或打开
+        // 详情栏时列宽总和不再挤压标题列，改为整表横向滚动，避免列间叠字。
+        let h_glide = crate::ui::smooth_scroll::glide_key("table-h");
+        let scroller = crate::ui::scrollbar::scrolled_horizontal(
+            &self.h_scroll,
+            h_glide,
+            p.dark,
+            cx.entity().entity_id(),
+            "table-scrollbar-h",
+            div()
+                .id("table-h-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(TABLE_MIN_WIDTH))
+                .h_full()
+                .track_scroll(&self.h_scroll)
+                .overflow_x_scroll()
+                // 普通纵向滚轮只滚行列表；Shift+滚轮/触控板横向才滚表格。
+                .restrict_scroll_to_axis()
+                .child(header)
+                .child(body),
+        )
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .min_w_0();
         div()
             .id("table-root")
             .relative()
@@ -1596,8 +1629,7 @@ impl Render for TableView {
             .on_drop(move |_drag: &ColumnDrag, _window, cx| {
                 let _ = drop_view.update(cx, |this, cx| this.end_column_drag(cx));
             })
-            .child(header)
-            .child(body)
+            .child(scroller)
             .when_some(wash, |table, wash| table.child(wash))
             .when_some(strip, |table, strip| table.child(strip))
             .when_some(resize_line, |table, line| table.child(line))
@@ -2070,7 +2102,8 @@ impl TableView {
             });
         match width {
             Some(width) => cell.w(px(width)).flex_shrink_0(),
-            None => cell.flex_1().min_w_0(),
+            // 标题列表头在最小内容宽下仍可截断，不向项目列叠字。
+            None => cell.flex_1().min_w_0().truncate(),
         }
         .into_any_element()
     }

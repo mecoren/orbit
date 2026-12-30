@@ -344,10 +344,15 @@ impl OrbitApp {
             .flex()
             .items_center()
             .gap(px(8.))
-            .flex_shrink_0()
-            .child(widgets::icon(icon_path, 18., icon_color))
+            // 窄窗/打开详情栏时标题组让位给尾部动作组：标题与 pill 先收缩截断。
+            .flex_shrink_1()
+            .min_w_0()
+            .child(widgets::icon(icon_path, 18., icon_color).flex_shrink_0())
             .child(
                 div()
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .truncate()
                     .text_size(crate::theme::font(FONT_MD))
                     .font_weight(FontWeight(WEIGHT_SEMIBOLD))
                     .text_color(p.ink)
@@ -394,10 +399,8 @@ impl OrbitApp {
             );
 
         if !self.keyword.is_empty() {
-            header = header.child(widgets::pill(
-                format!("搜索：{}", self.keyword),
-                p.accent_soft(),
-                p.accent,
+            header = header.child(div().min_w_0().flex_shrink_1().overflow_hidden().child(
+                widgets::pill(format!("搜索：{}", self.keyword), p.accent_soft(), p.accent),
             ));
         }
 
@@ -427,10 +430,18 @@ impl OrbitApp {
             filter_parts.push(format!("标签 {name}"));
         }
         if !filter_parts.is_empty() {
-            header = header.child(
+            header = header.child(widgets::keyboard_focus(
                 div()
                     .id("clear-task-filters")
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .flex_shrink_1()
                     .cursor_pointer()
+                    .rounded(px(crate::theme::radius_chip()))
+                    .role(Role::Button)
+                    .aria_label("清除筛选")
+                    .hover(move |style| style.opacity(0.82))
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.status_filter = 0;
                         this.priority_filter = None;
@@ -438,12 +449,13 @@ impl OrbitApp {
                         this.sync_views(cx);
                         cx.notify();
                     }))
-                    .child(widgets::pill(
+                    .child(div().min_w_0().overflow_hidden().child(widgets::pill(
                         format!("筛选：{} ×", filter_parts.join(" · ")),
                         p.accent.opacity(0.12),
                         p.accent,
-                    )),
-            );
+                    ))),
+                p.accent,
+            ));
         }
 
         header

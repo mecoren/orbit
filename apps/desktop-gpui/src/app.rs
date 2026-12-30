@@ -4933,8 +4933,10 @@ impl Render for OrbitApp {
                             // （松手后焦点残留会让握把一直亮着），热区本身不整条染色。
                             .w(px(8.))
                             .track_focus(&self.sidebar_resize_focus)
+                            .tab_index(0)
                             .role(Role::Splitter)
                             .aria_label("侧栏宽度")
+                            .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
                             .cursor(CursorStyle::ResizeLeftRight)
                             .child(
                                 div()

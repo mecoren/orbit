@@ -23,7 +23,7 @@ pub const INSTANT: Duration = Duration::ZERO;
 /// 悬停/按下（120ms，Arke `FAST`）。
 pub const FAST: Duration = Duration::from_millis(MOTION_FAST);
 /// 面板/浮层/页面进入（180ms，Arke `BASE`）。
-pub const BASE: Duration = Duration::from_millis(MOTION_FAST);
+pub const BASE: Duration = Duration::from_millis(MOTION_SLOW);
 /// 页面切换、面板展开（180ms）。
 pub const SLOW: Duration = Duration::from_millis(MOTION_SLOW);
 /// 菜单/浮层取消退出（120ms，Arke `EXIT`）。

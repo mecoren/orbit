@@ -228,6 +228,10 @@ impl OrbitApp {
                     .items_center()
                     .justify_center()
                     .track_focus(&self.details_resize_focus)
+                    .tab_index(0)
+                    .role(Role::Splitter)
+                    .aria_label("详情栏宽度")
+                    .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
                     .cursor(CursorStyle::ResizeLeftRight)
                     .child(grip)
                     // 拖拽跟踪挂全局鼠标监听（见 ui::splitter）：指针离开 12px 热区

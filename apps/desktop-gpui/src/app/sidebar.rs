@@ -596,6 +596,7 @@ impl OrbitApp {
         expanded: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = *p;
         let id = project.id;
         let selected = self.selection == Selection::Project(id);
         let color = project_color(&project.hex_color);
@@ -632,7 +633,7 @@ impl OrbitApp {
             )))
             .aria_selected(selected)
             .tab_index(0)
-            .focus_visible(move |style| style.opacity(0.7))
+            .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
             .hover(move |style| {
                 style
                     .bg(if selected { p.accent_soft() } else { p.hover })
@@ -652,7 +653,8 @@ impl OrbitApp {
             row = row.child(
                 div()
                     .id(("project-toggle", id as usize))
-                    .size(px(16.))
+                    // 24×24 热区（图标仍 12px）：原 16×16 命中面过小。
+                    .size(px(24.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -665,7 +667,7 @@ impl OrbitApp {
                     )))
                     .aria_expanded(expanded)
                     .tab_index(0)
-                    .focus_visible(move |style| style.bg(p.hover_strong))
+                    .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
                     .hover(move |style| style.bg(p.hover_strong))
                     .text_color(if selected { p.accent } else { p.faint })
                     .child(widgets::glyph(
@@ -723,14 +725,24 @@ impl OrbitApp {
             row = row.child(
                 div()
                     .id(("review-dot", id as usize))
-                    .size(px(6.))
-                    .rounded(px(crate::theme::radius_pill()))
+                    // 20×20 热区包 6px 圆点（原 6px 命中面几乎不可点）。
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::theme::radius_control()))
                     .role(Role::Button)
                     .aria_label(SharedString::from(format!("{} 待回顾", project.title)))
                     .tab_index(0)
-                    .focus_visible(move |style| style.bg(p.hover_strong))
-                    .bg(p.accent)
+                    .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
+                    .hover(move |style| style.bg(p.hover_strong))
                     .cursor_pointer()
+                    .child(
+                        div()
+                            .size(px(6.))
+                            .rounded(px(crate::theme::radius_pill()))
+                            .bg(p.accent),
+                    )
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                             cx.stop_propagation();
@@ -976,23 +988,31 @@ impl OrbitApp {
         project: &TodoProject,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = *p;
         let id = project.id;
         let selected = self.selection == Selection::Project(id);
         let color = project_color(&project.hex_color);
         let title = project.title.clone();
+        let confirming = self.pending_restore_project == Some(id);
         let entity = cx.entity().downgrade();
-        div()
+        let mut row = div()
             .id(("archived-project", id as usize))
             .flex_shrink_0()
             .mx(px(theme::NAV_INSET))
             .h(px(30.))
-            .pl(px(22.))
+            // 确认态左侧不留 22px 图标位，给「恢复？」+ 取消/确认钮让出宽度。
+            .pl(px(if confirming { 10. } else { 22. }))
             .pr(px(4.))
             .rounded(px(crate::theme::radius_control()))
             .flex()
             .items_center()
             .gap(px(6.))
             .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!("已归档项目 {}", project.title)))
+            .aria_selected(selected)
+            .tab_index(0)
+            .focus_visible(move |style| style.shadow(motion::focus_ring(p.accent)))
             .when(selected, |style| style.bg(p.accent_soft()))
             .hover(move |style| {
                 style
@@ -1000,15 +1020,16 @@ impl OrbitApp {
                     .text_color(if selected { p.accent } else { p.ink })
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.selection = Selection::Project(id);
-                this.remember_selection();
-                this.active_filter = None;
-                this.page = Page::Todo;
-                this.dismiss_details(cx);
-                this.sync_views(cx);
-                cx.notify();
+                this.activate_project(id, cx);
             }))
-            .child(
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.activate_project(id, cx);
+                }
+            }));
+        if !confirming {
+            row = row.child(
                 div()
                     .flex()
                     .items_center()
@@ -1025,26 +1046,32 @@ impl OrbitApp {
                         14.,
                         if selected { p.accent } else { color },
                     )),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(if selected { p.accent } else { p.muted })
-                    .child(title.clone()),
-            )
-            .child(if self.pending_restore_project == Some(id) {
-                // 取消归档是改变项目可见性的操作：与 Tauri ConfirmPopover 同语义，
-                // 先出「确认恢复 / 取消」，不一点就恢复。
+            );
+        }
+        row = row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(crate::theme::font(FONT_XS))
+                .text_color(if selected { p.accent } else { p.muted })
+                .child(if confirming {
+                    "恢复？".to_string()
+                } else {
+                    title.clone()
+                }),
+        );
+        if confirming {
+            // 取消归档是改变项目可见性的操作：与 Tauri ConfirmPopover 同语义，
+            // 先出「确认恢复 / 取消」，不一点就恢复。
+            row = row.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(4.))
                     .child(
                         widgets::button_small(
-                            p,
+                            &p,
                             ("archived-confirm", id as usize),
                             "确认恢复",
                             ButtonKind::Primary,
@@ -1059,7 +1086,7 @@ impl OrbitApp {
                     )
                     .child(
                         widgets::button_small(
-                            p,
+                            &p,
                             ("archived-cancel", id as usize),
                             "取消",
                             ButtonKind::Ghost,
@@ -1071,11 +1098,12 @@ impl OrbitApp {
                                 cx.notify();
                             },
                         )),
-                    )
-                    .into_any_element()
-            } else {
+                    ),
+            );
+        } else {
+            row = row.child(
                 widgets::icon_button(
-                    p,
+                    &p,
                     ("archived-restore", id as usize),
                     icons::ARCHIVE_RESTORE,
                     22.,
@@ -1085,29 +1113,27 @@ impl OrbitApp {
                     cx.stop_propagation();
                     this.pending_restore_project = Some(id);
                     cx.notify();
-                }))
-                .into_any_element()
-            })
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    let restore = entity.clone();
-                    let mut menu = MenuItems::default();
-                    menu =
-                        menu.item(OrbitMenuItem::new("恢复项目").on_click(move |_window, cx| {
-                            let _ =
-                                restore.update(cx, |this, cx| this.archive_project(id, false, cx));
-                        }));
-                    this.open_menu_at(
-                        MenuAnchor::Point(event.position),
-                        menu.into_vec(),
-                        window,
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element()
+                })),
+            );
+        }
+        row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                let restore = entity.clone();
+                let mut menu = MenuItems::default();
+                menu = menu.item(OrbitMenuItem::new("恢复项目").on_click(move |_window, cx| {
+                    let _ = restore.update(cx, |this, cx| this.archive_project(id, false, cx));
+                }));
+                this.open_menu_at(
+                    MenuAnchor::Point(event.position),
+                    menu.into_vec(),
+                    window,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element()
     }
 
     pub(super) fn sidebar_rail(&self, cx: &mut Context<Self>) -> AnyElement {

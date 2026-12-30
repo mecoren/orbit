@@ -4626,6 +4626,20 @@ fn drawer_slide_in_offset_respects_reduced_motion() {
 }
 
 #[test]
+fn motion_arke_scale_constants_match_design() {
+    use orbit_gpui::ui::motion::{BASE, EXIT, FAST, MENU, SLOW};
+    assert_eq!(FAST.as_millis(), 120, "Arke FAST 120ms（悬停/按下）");
+    assert_eq!(
+        BASE.as_millis(),
+        180,
+        "Arke BASE 180ms（面板/浮层/页面进入）"
+    );
+    assert_eq!(SLOW.as_millis(), 180, "Arke SLOW 180ms（页面/面板展开）");
+    assert_eq!(EXIT.as_millis(), 120, "Arke EXIT 120ms（浮层退出）");
+    assert_eq!(MENU.as_millis(), 80, "Arke MENU 80ms（菜单淡入）");
+}
+
+#[test]
 fn motion_count_and_skeleton_math() {
     use orbit_gpui::ui::motion::{count_display, count_text, count_value, skeleton_opacity};
     assert_eq!(count_value(0.0, 42.0), 0.0);
