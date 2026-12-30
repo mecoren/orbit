@@ -239,7 +239,7 @@ ok(
   "Dialog 语义 role/accessibilityLabel + 菜单/控件动效降级钩子（入退场 + 减少动效）",
   kit.includes('role={props.destructive ? "alertdialog" : "dialog"}') &&
     kit.includes("accessibilityLabel={props.title}") &&
-    kit.includes('animation="fade"') &&
+    kit.includes('animation={appReduceMotion() ? "none" : "fade"}') &&
     kit.includes("popupStartingClass=") &&
     kit.includes("popupEndingClass=") &&
     kit.includes("motion-reduce:transition-none"),
