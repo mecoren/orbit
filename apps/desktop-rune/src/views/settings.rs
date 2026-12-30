@@ -4518,11 +4518,12 @@ fn changelog_counts_text(changes: &[orbit_core::models::changelog::ChangelogEntr
 /// 独立「关于」页（GPUI `app/about_view.rs`）：208 左导航 + 内容列 max 1000 / px24 /
 /// pt24 pb24 / H1 24 置顶；四页签 32 高行、选中中性导航底。
 pub fn about_page(s: &State, p: &Palette) -> El {
-    const TABS: [(&str, &rune::Icon); 4] = [
-        ("应用信息", &icons::INFO),
-        ("更新日志", &icons::SCROLL_TEXT),
-        ("开源许可", &icons::BOOK_OPEN),
-        ("开源组件", &icons::CODE),
+    const TABS: [&str; 4] = ["应用信息", "更新日志", "开源许可", "开源组件"];
+    const TAB_ICONS: [&rune::Icon; 4] = [
+        &icons::INFO,
+        &icons::SCROLL_TEXT,
+        &icons::BOOK_OPEN,
+        &icons::CODE,
     ];
     let tab = s.about_tab.min(3) as usize;
     let mut nav = col()
@@ -4533,7 +4534,8 @@ pub fn about_page(s: &State, p: &Palette) -> El {
         .padding(SPACE_MD)
         .gap(2.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke);
-    for (index, (label, ic)) in TABS.iter().enumerate() {
+    for (index, label) in TABS.iter().enumerate() {
+        let ic = TAB_ICONS[index];
         let selected = index == tab;
         nav = nav.child(
             row()
@@ -4580,7 +4582,7 @@ pub fn about_page(s: &State, p: &Palette) -> El {
                     .pb(SPACE_XXXL)
                     .gap(SPACE_MD)
                     .child(
-                        text(TABS[tab].0)
+                        text(TABS[tab])
                             .font(theme::style(theme::TEXT_PAGE_TITLE))
                             .color(p.ink),
                     )

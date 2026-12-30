@@ -345,7 +345,8 @@ ok(
 
 ok(
   "W5 片一 Rune 关于页 208 左导航 + max1000 内容列（GPUI about_view 口径）",
-  /const TABS: \[\(&str, &rune::Icon\); 4\]/.test(read("views/settings.rs")) &&
+  /const TABS: \[&str; 4\] = \["应用信息", "更新日志", "开源许可", "开源组件"\];/.test(read("views/settings.rs")) &&
+    /const TAB_ICONS: \[&rune::Icon; 4\]/.test(read("views/settings.rs")) &&
     /about-nav/.test(read("views/settings.rs")) &&
     read("views/settings.rs").includes("about-tab-{index}") &&
     /\.max_w\(1000\.0\)/.test(read("views/settings.rs")) &&

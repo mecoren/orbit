@@ -23,7 +23,8 @@
     "notifications": true,
     "picker": true,
     "clipboard": true,
-    "application": true
+    "application": true,
+    "openUrl": true
   },
   "window": {
     "title": "Orbit",
