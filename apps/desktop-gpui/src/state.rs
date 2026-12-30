@@ -130,6 +130,30 @@ impl Selection {
             _ => None,
         }
     }
+
+    /// 退出前选中项的持久化键（`quick:<key>` / `project:<id>` / `ungrouped`）。
+    pub fn key(self) -> String {
+        match self {
+            Selection::QuickView(view) => format!("quick:{}", view.key()),
+            Selection::Project(id) => format!("project:{id}"),
+            Selection::Ungrouped => "ungrouped".to_string(),
+        }
+    }
+
+    /// 解析持久化键；无法识别返回 None（由调用方回落默认选中项）。
+    pub fn from_key(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        if raw == "ungrouped" {
+            return Some(Selection::Ungrouped);
+        }
+        if let Some(key) = raw.strip_prefix("quick:") {
+            return QuickView::from_key(key).map(Selection::QuickView);
+        }
+        if let Some(id) = raw.strip_prefix("project:") {
+            return id.parse::<i64>().ok().map(Selection::Project);
+        }
+        None
+    }
 }
 
 /// 五种内容视图（工具栏单钮循环；M2 只落列表，其余在 M4）。
@@ -318,6 +342,8 @@ pub struct Prefs {
     pub table_column_order: Option<Vec<String>>,
     /// 表格隐藏列（None = 全显示）。
     pub table_hidden_columns: Option<Vec<String>>,
+    /// 退出前侧栏选中的位置（`Selection::key`；空串 = 未记录，默认「全部任务」）。
+    pub last_selection: String,
 }
 
 impl Default for Prefs {
@@ -334,6 +360,7 @@ impl Default for Prefs {
             table_column_widths: None,
             table_column_order: None,
             table_hidden_columns: None,
+            last_selection: String::new(),
         }
     }
 }
@@ -352,6 +379,7 @@ impl Prefs {
             table_column_widths: settings.table_column_widths.clone(),
             table_column_order: settings.table_column_order.clone(),
             table_hidden_columns: settings.table_hidden_columns.clone(),
+            last_selection: settings.last_selection.clone(),
         }
     }
 
@@ -367,6 +395,7 @@ impl Prefs {
         settings.table_column_widths = self.table_column_widths.clone();
         settings.table_column_order = self.table_column_order.clone();
         settings.table_hidden_columns = self.table_hidden_columns.clone();
+        settings.last_selection = self.last_selection.clone();
     }
 
     /// 持久化：只改偏好字段，保留外观字段。
@@ -398,6 +427,40 @@ mod tests {
         for view in QuickView::ALL {
             assert_eq!(QuickView::from_key(view.key()), Some(view));
         }
+    }
+
+    #[test]
+    fn selection_keys_roundtrip() {
+        for view in QuickView::ALL {
+            let selection = Selection::QuickView(view);
+            assert_eq!(Selection::from_key(&selection.key()), Some(selection));
+        }
+        assert_eq!(
+            Selection::from_key(&Selection::Project(42).key()),
+            Some(Selection::Project(42))
+        );
+        assert_eq!(
+            Selection::from_key(&Selection::Ungrouped.key()),
+            Some(Selection::Ungrouped)
+        );
+        assert_eq!(Selection::from_key(""), None);
+        assert_eq!(Selection::from_key("project:abc"), None);
+    }
+
+    #[test]
+    fn last_selection_roundtrips_through_settings() {
+        let mut settings = Settings::default();
+        let prefs = Prefs {
+            last_selection: Selection::Project(7).key(),
+            ..Prefs::default()
+        };
+        prefs.write_to(&mut settings);
+        let parsed = Prefs::from_settings(&settings);
+        assert_eq!(parsed.last_selection, "project:7");
+        assert_eq!(
+            Selection::from_key(&parsed.last_selection),
+            Some(Selection::Project(7))
+        );
     }
 
     #[test]

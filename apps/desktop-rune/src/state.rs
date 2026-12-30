@@ -1348,6 +1348,8 @@ pub struct State {
     pub attachment_failed: std::collections::HashSet<String>,
 
     pub project_filter: Option<Option<i64>>,
+    /// 启动待恢复的侧栏选中项（`settings.last_selection`；首个快照到达后校验并应用一次）。
+    pub pending_restore_selection: Option<String>,
     pub hide_completed: bool,
     pub calendar_cell_w: f32,
     pub calendar_cell_h: f32,
@@ -1835,6 +1837,7 @@ impl Default for State {
             attachment_failed: std::collections::HashSet::new(),
             attachment_failed_order: std::collections::VecDeque::new(),
             project_filter: None,
+            pending_restore_selection: None,
             hide_completed: false,
             calendar_cell_w: 96.0,
             calendar_cell_h: 90.0,
@@ -2871,9 +2874,25 @@ impl State {
         self.project_scope = None;
         self.active_filter = None;
         self.rebuild_rows();
+        self.persist_selection();
     }
 
-    pub fn set_project(&mut self, project: Option<i64>) {
+    /// 侧栏选中项的持久化键（`quick:<key>` / `project:<id>` / `ungrouped`）。
+    pub fn selection_key(&self) -> String {
+        match self.project_filter {
+            Some(Some(id)) => format!("project:{id}"),
+            Some(None) => "ungrouped".to_string(),
+            None => format!("quick:{}", self.quick.key()),
+        }
+    }
+
+    /// 记住当前侧栏选中项：退出后重启回到对应位置。
+    fn persist_selection(&self) {
+        save_prefs(self);
+    }
+
+    /// 写入项目视图字段（不重建行表；调用方按需 rebuild_rows）。
+    fn apply_project_filter_fields(&mut self, project: Option<i64>) {
         self.page = Page::Todo;
         self.project_filter = Some(project);
         self.project_scope = Some(match project {
@@ -2912,7 +2931,54 @@ impl State {
         });
         self.quick = QuickView::All;
         self.active_filter = None;
+    }
+
+    pub fn set_project(&mut self, project: Option<i64>) {
+        self.apply_project_filter_fields(project);
         self.rebuild_rows();
+        self.persist_selection();
+    }
+
+    /// 首个快照到达后恢复上次选中的项目/快捷视图；项目已删除/归档回落全部任务。
+    fn restore_pending_selection(&mut self) {
+        let Some(raw) = self.pending_restore_selection.take() else {
+            return;
+        };
+        let raw = raw.trim();
+        if let Some(key) = raw.strip_prefix("quick:") {
+            if let Some(quick) = QuickView::ALL.iter().find(|quick| quick.key() == key) {
+                self.page = Page::Todo;
+                self.quick = *quick;
+                self.project_filter = None;
+                self.project_scope = None;
+                self.active_filter = None;
+            }
+            return;
+        }
+        if raw == "ungrouped" {
+            self.apply_project_filter_fields(None);
+            return;
+        }
+        let Some(id) = raw
+            .strip_prefix("project:")
+            .and_then(|value| value.parse::<i64>().ok())
+        else {
+            return;
+        };
+        let exists = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snap| snap.projects.iter().any(|project| project.id == id));
+        if exists {
+            self.apply_project_filter_fields(Some(id));
+        } else {
+            self.page = Page::Todo;
+            self.quick = QuickView::All;
+            self.project_filter = None;
+            self.project_scope = None;
+            self.active_filter = None;
+            self.persist_selection();
+        }
     }
 
     pub fn toggle_group(&mut self, key: &str) {
@@ -2994,6 +3060,8 @@ impl State {
     /// 装入快照并推进代际（派生缓存由此失效）。
     fn install_snapshot(&mut self, snapshot: Snapshot) {
         self.snapshot = Some(snapshot);
+        // 首个快照到达后恢复上次选中的项目/快捷视图（项目已删/归档则回落全部任务）。
+        self.restore_pending_selection();
         self.snapshot_gen = self.snapshot_gen.wrapping_add(1);
         self.base_needs_full = true;
         self.base_dirty_ids.clear();
@@ -4725,6 +4793,7 @@ impl State {
         if self.project_filter == Some(Some(id)) {
             self.project_filter = None;
             self.project_scope = None;
+            self.persist_selection();
         }
         // 乐观摘行：窗口内只改 UI，DB 仍是原样；撤销走 reload 恢复。
         if let Some(snap) = &mut self.snapshot {
@@ -4855,6 +4924,7 @@ impl State {
             self.project_scope = None;
             self.page = Page::Todo;
             self.rebuild_rows();
+            self.persist_selection();
         }
         let Some(pool) = self.pool.clone() else {
             return;
@@ -8534,6 +8604,7 @@ impl State {
         self.label_filter = None;
         self.keyword_pending = None;
         self.rebuild_rows();
+        self.persist_selection();
         self.close_search();
     }
 
@@ -8636,6 +8707,7 @@ impl State {
                 self.project_filter = None;
                 self.project_scope = None;
                 self.rebuild_rows();
+                self.persist_selection();
                 self.open_detail(id);
                 self.close_search();
             }
@@ -8653,6 +8725,7 @@ impl State {
                 self.priority_filter = None;
                 self.label_filter = Some(id);
                 self.rebuild_rows();
+                self.persist_selection();
                 self.close_search();
             }
         }
@@ -10952,6 +11025,7 @@ impl State {
                 self.project_scope = None;
                 self.active_filter = Some((id, filter.name.clone(), conditions));
                 self.rebuild_rows();
+                self.persist_selection();
                 self.push_toast(
                     format!("已应用筛选器「{}」", filter.name),
                     None,
@@ -15559,6 +15633,8 @@ pub fn setup(s: &mut State, waker: Waker) {
         s.sync_ledger = Some(ledger);
     }
     let prefs = crate::settings::load_synced(&dir);
+    // 上次选中的项目/快捷视图：等首个快照到达后在 install_snapshot 里校验恢复。
+    s.pending_restore_selection = prefs.last_selection.clone();
     s.theme_mode = ThemeMode::from_pref(prefs.theme_mode.as_deref());
     s.theme_preset = prefs
         .theme_preset
@@ -16214,6 +16290,7 @@ pub fn save_prefs(s: &State) {
     prefs.hide_completed = Some(s.hide_completed);
     prefs.sidebar_collapsed = s.sidebar_manual_collapsed;
     prefs.sidebar_ungrouped_after = s.ungrouped_after;
+    prefs.last_selection = Some(s.selection_key());
     prefs.capacity_budget = logic::parse_capacity_budget(&s.capacity_input.text);
     prefs.desc_preview_enabled = Some(s.desc_preview_enabled);
     prefs.desc_preview_delay_ms = Some(s.desc_preview_delay_ms);

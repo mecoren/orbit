@@ -530,6 +530,7 @@ impl OrbitApp {
                             this.selection = next
                                 .map(Selection::Project)
                                 .unwrap_or(Selection::QuickView(QuickView::All));
+                            this.remember_selection();
                             this.dismiss_details(cx);
                         }
                         this.apply_local_project_updated(project, cx);
@@ -696,6 +697,7 @@ impl OrbitApp {
         let name = project.title.clone();
         if self.selection == Selection::Project(id) {
             self.selection = Selection::QuickView(QuickView::All);
+            self.remember_selection();
         }
         self.delete_entity_seq = self.delete_entity_seq.wrapping_add(1);
         let seq = self.delete_entity_seq;

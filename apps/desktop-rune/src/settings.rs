@@ -119,6 +119,10 @@ pub struct Prefs {
     pub view_mode: Option<String>,
     #[serde(default)]
     pub quick_view: Option<String>,
+    /// 退出前侧栏选中的位置（`quick:<key>` / `project:<id>` / `ungrouped`）；
+    /// 启动首个快照到达后恢复，项目已删除/归档则回落「全部任务」。
+    #[serde(default)]
+    pub last_selection: Option<String>,
     #[serde(default)]
     pub board_group: Option<String>,
     #[serde(default)]

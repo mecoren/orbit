@@ -38,6 +38,7 @@ impl OrbitApp {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.selection = Selection::QuickView(*view);
+                    this.remember_selection();
                     this.active_filter = None;
                     this.page = Page::Todo;
                     this.dismiss_details(cx);
@@ -472,6 +473,7 @@ impl OrbitApp {
         .group("nav-ungrouped-group")
         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.selection = Selection::Ungrouped;
+            this.remember_selection();
             this.active_filter = None;
             this.page = Page::Todo;
             this.dismiss_details(cx);
@@ -566,6 +568,7 @@ impl OrbitApp {
     /// 选中项目视图（行点击与键盘 Enter/Space 共用）。
     fn activate_project(&mut self, id: i64, cx: &mut Context<Self>) {
         self.selection = Selection::Project(id);
+        self.remember_selection();
         self.active_filter = None;
         self.page = Page::Todo;
         self.dismiss_details(cx);
@@ -998,6 +1001,7 @@ impl OrbitApp {
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.selection = Selection::Project(id);
+                this.remember_selection();
                 this.active_filter = None;
                 this.page = Page::Todo;
                 this.dismiss_details(cx);
@@ -1114,6 +1118,7 @@ impl OrbitApp {
             let button = widgets::rail_item(&p, ("rail-view", index), view.icon(), selected)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.selection = Selection::QuickView(*view);
+                    this.remember_selection();
                     this.page = Page::Todo;
                     this.sync_views(cx);
                     cx.notify();
@@ -1143,6 +1148,7 @@ impl OrbitApp {
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     this.selection = Selection::Ungrouped;
+                    this.remember_selection();
                     this.active_filter = None;
                     this.page = Page::Todo;
                     this.sync_views(cx);
@@ -1220,6 +1226,7 @@ impl OrbitApp {
                         .text_color(color)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.selection = Selection::Project(id);
+                            this.remember_selection();
                             this.active_filter = None;
                             this.page = Page::Todo;
                             this.dismiss_details(cx);

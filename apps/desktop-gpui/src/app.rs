@@ -1397,7 +1397,8 @@ impl OrbitApp {
         };
         let selection = match std::env::var("ORBIT_START_QUICK_VIEW").as_deref() {
             Ok("done") => Selection::QuickView(QuickView::Done),
-            _ => Selection::QuickView(QuickView::All),
+            // 退出前选中的项目/快捷视图/未分组：重启后回到对应位置（无记录回落全部任务）。
+            _ => Selection::from_key(&prefs.last_selection).unwrap_or_default(),
         };
         let archived_open = std::env::var_os("ORBIT_START_ARCHIVED_OPEN").is_some();
         let focus = cx.focus_handle();
@@ -2236,6 +2237,8 @@ impl OrbitApp {
                 self.snapshot_rev = self.snapshot_rev.wrapping_add(1);
                 self.phase = Phase::Ready;
                 crate::startup_trace("phase_ready");
+                // 恢复的选中项目可能已被删除/归档：先校验再建视图。
+                self.validate_selection();
                 self.ensure_task_views(window, cx);
                 // 首屏即把数据推给独立视图（表格虚拟列表）；漏这一步时
                 // 以表格视图启动会看到「暂无任务」，直到下一次 sync_views。
@@ -2861,6 +2864,7 @@ impl OrbitApp {
                     SearchEvent::OpenTask(id) => this.reveal_task(*id, window, cx),
                     SearchEvent::OpenProject(id) => {
                         this.selection = Selection::Project(*id);
+                        this.remember_selection();
                         this.active_filter = None;
                         this.status_filter = 0;
                         this.priority_filter = None;
@@ -2874,6 +2878,7 @@ impl OrbitApp {
                         // 标签结果落到列表的标签筛选；选中态回到「全部任务」，
                         // 与 Tauri 全局搜索选中标签后的落点同语义。
                         this.selection = Selection::QuickView(QuickView::All);
+                        this.remember_selection();
                         this.active_filter = None;
                         this.status_filter = 0;
                         this.priority_filter = None;
@@ -2905,6 +2910,7 @@ impl OrbitApp {
                         // （与列表页头搜索框同一份 `keyword` 状态，搜索索引/投影自动生效）。
                         this.page = Page::Todo;
                         this.selection = Selection::QuickView(QuickView::All);
+                        this.remember_selection();
                         this.active_filter = None;
                         this.status_filter = 0;
                         this.priority_filter = None;
@@ -3182,6 +3188,30 @@ impl OrbitApp {
         cx.notify();
     }
 
+    /// 记住侧栏选中项（项目/快捷视图/未分组）：退出后重启回到对应位置。
+    pub(super) fn remember_selection(&mut self) {
+        let key = self.selection.key();
+        if self.prefs.last_selection != key {
+            self.prefs.last_selection = key;
+            self.prefs.save();
+        }
+    }
+
+    /// 快照就绪后校验恢复的选中项目：已删除/归档则回落「全部任务」并清掉旧记录。
+    pub(super) fn validate_selection(&mut self) {
+        let Selection::Project(id) = self.selection else {
+            return;
+        };
+        let exists = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.projects.iter().any(|project| project.id == id));
+        if !exists {
+            self.selection = Selection::QuickView(QuickView::All);
+            self.remember_selection();
+        }
+    }
+
     /// 应用保存筛选器（侧栏行点击 / 右键菜单共用）。
     fn apply_saved_filter(
         &mut self,
@@ -3192,6 +3222,7 @@ impl OrbitApp {
     ) {
         self.active_filter = Some((id, name, conditions));
         self.selection = Selection::QuickView(QuickView::All);
+        self.remember_selection();
         self.page = Page::Todo;
         self.dismiss_details(cx);
         self.filter_delete_confirm = None;
@@ -3438,6 +3469,7 @@ impl OrbitApp {
                         snapshot.remove_label_local(pending.id);
                     }
                     this.snapshot_rev = this.snapshot_rev.wrapping_add(1);
+                    this.validate_selection();
                     // 释放所有持有旧任务 Rc 的派生缓存，避免下次乐观 patch 因
                     // 强引用仍 >1 而整表深拷贝，也避免旧快照被缓存长期钉住。
                     this.release_task_view_caches();

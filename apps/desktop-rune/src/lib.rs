@@ -3262,6 +3262,7 @@ mod tests {
         let mut prefs = crate::settings::Prefs {
             view_mode: Some("table".to_string()),
             quick_view: Some("week".to_string()),
+            last_selection: Some("project:2".to_string()),
             board_group: Some("按标签".to_string()),
             table_sort: Some("优先级".to_string()),
             table_widths: Some(vec![96.0, 104.0, 96.0, 96.0, 58.0]),
@@ -3275,6 +3276,7 @@ mod tests {
         let loaded = crate::settings::load(&dir);
         assert_eq!(loaded.view_mode.as_deref(), Some("table"));
         assert_eq!(loaded.quick_view.as_deref(), Some("week"));
+        assert_eq!(loaded.last_selection.as_deref(), Some("project:2"));
         assert_eq!(loaded.board_group.as_deref(), Some("按标签"));
         assert_eq!(loaded.table_sort.as_deref(), Some("优先级"));
         assert_eq!(loaded.table_hidden.as_ref().map(|v| v[1]), Some(true));
@@ -3284,6 +3286,35 @@ mod tests {
         crate::settings::save(&dir, &prefs);
         assert_eq!(crate::settings::load(&dir).autostart, Some(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 退出前选中的项目：首个快照后恢复对应项目视图；项目已删/归档回落全部任务。
+    #[test]
+    fn last_selection_restores_project_and_falls_back_when_missing() {
+        let mut state = State::default();
+        state.pending_restore_selection = Some("project:2".to_string());
+        state.apply(crate::service::Msg::Snapshot(Box::new(snapshot_with_projects(3))));
+        assert_eq!(state.project_filter, Some(Some(2)));
+        assert_eq!(state.selection_key(), "project:2");
+        assert!(
+            state
+                .project_scope
+                .as_ref()
+                .is_some_and(|scope| scope.contains(&2))
+        );
+        assert_eq!(state.page, crate::state::Page::Todo);
+
+        let mut state = State::default();
+        state.pending_restore_selection = Some("project:99".to_string());
+        state.apply(crate::service::Msg::Snapshot(Box::new(snapshot_with_projects(3))));
+        assert_eq!(state.project_filter, None);
+        assert_eq!(state.selection_key(), "quick:all");
+
+        let mut state = State::default();
+        state.pending_restore_selection = Some("ungrouped".to_string());
+        state.apply(crate::service::Msg::Snapshot(Box::new(snapshot_with_projects(3))));
+        assert_eq!(state.project_filter, Some(None));
+        assert_eq!(state.selection_key(), "ungrouped");
     }
 
     /// 日历时间轴档：跨度档、24 小时网格与带时刻任务块。

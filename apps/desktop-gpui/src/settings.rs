@@ -100,6 +100,8 @@ pub struct Settings {
     pub recent_commands: Vec<String>,
     /// 全局搜索跨会话最近搜索词（本机设置，最多 8 条；载入/写入时清洗）。
     pub recent_searches: Vec<String>,
+    /// 退出前侧栏选中的位置（`Selection::key`；空串 = 未记录，启动默认「全部任务」）。
+    pub last_selection: String,
 }
 
 /// 自定义主题：单强调色 + 明暗基底（对齐 Tauri `color-theme.ts::CustomTheme`）。
@@ -152,6 +154,7 @@ impl Default for Settings {
             density: crate::theme::Density::Standard,
             recent_commands: Vec::new(),
             recent_searches: Vec::new(),
+            last_selection: String::new(),
         }
     }
 }

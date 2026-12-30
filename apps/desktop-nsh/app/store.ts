@@ -668,6 +668,7 @@ export async function boot() {
     bootRequestMs = Math.round((fetchedAt - startedAt) * 100) / 100;
     bootApplyMs = Math.round((appliedAt - fetchedAt) * 100) / 100;
     bootReadyAtMs = Math.round(appliedAt * 100) / 100;
+    await restoreLastSelection();
     phase.set("ready");
     primeReadyServices();
   } catch (err) {
@@ -700,6 +701,7 @@ export async function unlock() {
     bootRequestMs = Math.round((fetchedAt - startedAt) * 100) / 100;
     bootApplyMs = Math.round((appliedAt - fetchedAt) * 100) / 100;
     bootReadyAtMs = Math.round(appliedAt * 100) / 100;
+    await restoreLastSelection();
     phase.set("ready");
     primeReadyServices();
   } catch (err) {
@@ -804,6 +806,70 @@ export function refresh(options?: { detail?: boolean }): Promise<void> {
   return coalescedRefresh(options?.detail !== false);
 }
 
+/** 退出前侧栏选中位置（项目/标签/快捷视图）；重启首个快照后恢复对应视图。 */
+const LAST_SELECTION_KEY = "orbit_last_selection";
+const QUICK_SELECTION_VIEWS: ReadonlySet<ViewKey> = new Set<ViewKey>([
+  "myday",
+  "today",
+  "week",
+  "inbox",
+  "all",
+  "undone",
+  "done",
+  "planned",
+  "favorite",
+]);
+
+/** 记住侧栏选中位置（设置/统计/回收站等页面不覆盖上次的任务视图选中）。 */
+function rememberSelection(next: ViewKey, projectId: number | null, labelId: number | null) {
+  let key: string | null = null;
+  if (next === "project") key = projectId != null ? `project:${projectId}` : null;
+  else if (next === "label") key = labelId != null ? `label:${labelId}` : null;
+  else if (QUICK_SELECTION_VIEWS.has(next)) key = `quick:${next}`;
+  if (key != null) void Storage.setItem(LAST_SELECTION_KEY, key);
+}
+
+let lastSelectionRestored = false;
+let selectionTouchedBeforeRestore = false;
+
+/** 启动首个快照后恢复上次选中的项目/快捷视图；目标已删/归档则回落默认视图。 */
+async function restoreLastSelection() {
+  if (lastSelectionRestored) return;
+  lastSelectionRestored = true;
+  let raw: string | null = null;
+  try {
+    raw = await Storage.getItem(LAST_SELECTION_KEY);
+  } catch {
+    return;
+  }
+  const key = raw?.trim() ?? "";
+  if (!key) return;
+  // 启动期用户已主动切换过视图时不覆盖
+  if (selectionTouchedBeforeRestore) return;
+  if (key.startsWith("project:")) {
+    const id = Number(key.slice("project:".length));
+    if (Number.isInteger(id) && projects().some((project) => project.id === id)) {
+      selectView("project", id);
+    } else {
+      void Storage.setItem(LAST_SELECTION_KEY, "");
+    }
+    return;
+  }
+  if (key.startsWith("label:")) {
+    const id = Number(key.slice("label:".length));
+    if (Number.isInteger(id) && labels().some((label) => label.id === id)) {
+      selectView("label", null, id);
+    } else {
+      void Storage.setItem(LAST_SELECTION_KEY, "");
+    }
+    return;
+  }
+  if (key.startsWith("quick:")) {
+    const next = key.slice("quick:".length) as ViewKey;
+    if (QUICK_SELECTION_VIEWS.has(next)) selectView(next);
+  }
+}
+
 export function selectView(
   next: ViewKey,
   projectId: number | null = null,
@@ -813,6 +879,8 @@ export function selectView(
   activeProjectId.set(projectId);
   activeLabelId.set(labelId);
   activeFilterId.set(null);
+  if (!lastSelectionRestored) selectionTouchedBeforeRestore = true;
+  rememberSelection(next, projectId, labelId);
   searchQuery.set("");
   searchOpen.set(false);
   selectedIds.set(new Set());
