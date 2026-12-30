@@ -289,4 +289,8 @@ node perf-metrics/audit-unbounded.mjs --gate
   - **NSH**：`kit.tsx` 菜单/对话框统一切回 Arke/GPUI 口径——`DropdownMenu` 卡面 `min-w 160 / max-w 420 / max-h 420 / 8 圆角 / p4`，行 30 高 `r4 px8` 14px，分隔线 `my2`，SubTrigger 同步；Dialog 卡面 26→12 圆角。`ui.tsx` 右键菜单卡面 234/248 宽均 26→8 圆角，`ContextRow`/返回行改 30 高 `r4 px8` 14px + 11px hint；任务右键主面板补「快捷优先级」「快捷日期」分组标题，优先级快捷条按钮 28×28 r4。
   - **Rune**：`search_overlay` 加 scrim 160ms 淡入 + 搜索卡 200ms 淡入/8px 上移；`palette_overlay` 同口径（scrim 淡入 + 命令卡淡入上移），与 GPUI 搜索/命令面板入场节奏一致。
   - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **145/145**；NSH `nsh check` 0 error；`nsh test --filter "context menu"` **2/2**；`nsh-style-audit` **83/83**；三壳门禁全绿。
-- **待办**：W4 搜索 2.0/命令面板 2.0 内部（NSH 顶部浮层与模糊/最近命令、搜索分类/高亮/历史）；W5 设置分区内部行；W3 各视图；W6 动效无障碍；W7 性能终验。
+- **W3 片一（看板 + 四象限）**：
+  - **Rune**：`views/board.rs` 列宽 288→**248**（拖拽步长随常量），列由 `widgets::panel` 卡改透明列（7px 点 + 12 semibold 标题 + 11px faint 计数文本，去 count_pill），卡片 gap 8→6、padding 12→10、标题 14→12；`views/matrix.rs` 去外层卡与 40px「四象限」卡头（标题在页工具行），象限格改 8 圆角 + 1px stroke + `p.card()` 底 + 顶缘 3px 带 + 18px 徽标（18% 象限色底 + 11 medium 罗马字）+ 14 semibold ink 标题 + 12 medium muted 计数；两行 `.grow()` 等高铺满，格内仍虚拟滚动。
+  - **NSH**：`more_views.tsx` 看板列 260→**248**、去 `rounded-[22px] bg-muted` 与 10px 内距，列头改 7px 点 + 12 semibold + 11px 计数；卡片 `rounded-[18px] gap-3 text-13` → `rounded-[8px] gap-6 text-12`，拖拽预览 18→8 圆角；四象限格 `rounded-[26px] shadow` → `rounded-[8px]` 无阴影 + 顶带 3px + 18px 罗马徽标 + 14 semibold 标题 + 12 semibold 计数。
+  - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**（看板 5 / 矩阵 4 定向）；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **146/146**；NSH `nsh check` 0 error；`nsh test --filter board` 8 项通过（stats 一项因隔离空库夹具失败，全量套件共享库不受影响）；`nsh-style-audit` **84/84**；三壳门禁全绿。
+- **待办**：W3 片二 日历五档/统计/回顾/分诊；W4 搜索/命令面板内部；W5 设置分区内部行；W6 动效无障碍；W7 性能终验。

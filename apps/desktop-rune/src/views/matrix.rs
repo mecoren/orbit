@@ -27,12 +27,16 @@ pub fn render(s: &State, p: &Palette) -> El {
     let mut grid = col()
         .key("matrix-grid")
         .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .gap(SPACE_TEN)
         .padding(SPACE_LG);
     for pair in [0usize, 2] {
         let mut line = row()
             .key(format!("matrix-row-{pair}"))
             .w_full()
+            .grow(1.0)
+            .min_h(0.0)
             .gap(SPACE_TEN);
         for &slot in &[pair, pair + 1] {
             let (label, roman) = QUADRANTS[slot];
@@ -62,15 +66,18 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .virtual_overscan(0.75, 0.35)
                 .virtual_rows_version(s.rows_gen);
             line = line.child(
-                widgets::panel(p)
+                col()
                     .key(format!("matrix-cell-{slot}"))
-                    .clip_rounded(RADIUS_PANEL)
+                    .clip_rounded(RADIUS_CARD_INNER)
                     .grow(1.0)
                     .min_w(0.0)
-                    .h(320.0)
+                    .min_h(0.0)
+                    .radius(RADIUS_CARD_INNER)
+                    .border(1.0, p.stroke)
+                    .fill(p.card())
                     .gap(0.0)
                     .child(
-                        // 象限识别色带：顶缘 3px（只做识别信号，不整格铺色；同 Tauri）。
+                        // 象限识别色带：顶缘 3px（只做识别信号，不整格铺色）。
                         el().key(format!("matrix-band-{slot}"))
                             .w_full()
                             .h(3.0)
@@ -83,35 +90,41 @@ pub fn render(s: &State, p: &Palette) -> El {
                             .w_full()
                             .grow(1.0)
                             .min_h(0.0)
-                            .gap(SPACE_SM)
-                            .padding(SPACE_LG)
+                            .gap(SPACE_MD)
+                            .px(SPACE_LG)
+                            .pt(SPACE_MD)
+                            .pb(SPACE_LG)
                             .child(
                                 row()
                                     .key(format!("matrix-head-{slot}"))
                                     .w_full()
-                                    .gap(SPACE_SM)
+                                    .gap(SPACE_MD)
                                     .center_y()
                                     .child(
                                         el().key(format!("matrix-badge-{slot}"))
-                                            .size(16.0, 16.0)
+                                            .size(18.0, 18.0)
                                             .radius(RADIUS_PILL)
                                             .center()
-                                            .fill(color)
+                                            .fill(Color { a: 0.18, ..color })
                                             .a11y_hidden()
                                             .child(
                                                 text(roman)
-                                                    .font(theme::style(theme::TEXT_MICRO))
-                                                    .color(theme::text_on(color)),
+                                                    .font(theme::style(theme::TEXT_CAPTION_MEDIUM))
+                                                    .color(color),
                                             ),
                                     )
                                     .child(
                                         text(label)
-                                            .font(theme::style(theme::TEXT_MD_SEMIBOLD))
-                                            .color(color)
+                                            .font(theme::style(theme::TEXT_UI_SEMIBOLD))
+                                            .color(p.ink)
                                             .grow(1.0)
                                             .truncate(),
                                     )
-                                    .child(widgets::count_pill(p, items.len())),
+                                    .child(
+                                        text(items.len().to_string())
+                                            .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                                            .color(p.muted),
+                                    ),
                             )
                             .child(if count == 0 {
                                 col()
@@ -141,36 +154,12 @@ pub fn render(s: &State, p: &Palette) -> El {
         grid = grid.child(line);
     }
 
-    widgets::card(p)
+    col()
         .key("matrix-card")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(
-            row()
-                .key("matrix-header")
-                .w_full()
-                .h(40.0)
-                .px(SPACE_LG)
-                .gap(SPACE_MD)
-                .center_y()
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.stroke)
-                .child(el().size(8.0, 8.0).radius(4.0).fill(p.accent))
-                .child(
-                    text("四象限")
-                        .font(theme::style(theme::TEXT_UI_SEMIBOLD))
-                        .color(p.ink),
-                ),
-        )
-        .child(
-            col()
-                .key("matrix-body")
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec::default())
-                .child(grid)
-                .scroll_with_bar(p),
-        )
+        .child(grid)
 }
 
 /// 矩阵行（Argus h-50 两行版式）：上行 checkbox + 标题，下行标签/项目/提醒/截止/进度；

@@ -361,6 +361,17 @@ ok(
     /"palette-card"[\s\S]*?Transition::offset\(0\.0, 8\.0\)/.test(app),
 );
 
+ok(
+  "W3 片一 Rune 看板/四象限对齐（列宽 248/透明列/卡片 8 圆角/象限格头）",
+  /const COLUMN_WIDTH: f32 = 248\.0;/.test(read("views/board.rs")) &&
+    /board-col-head-/.test(read("views/board.rs")) &&
+    !read("views/board.rs").includes("widgets::count_pill(p, group.items.len())") &&
+    /COLUMN_WIDTH/.test(read("views/board.rs")) &&
+    /matrix-badge-/.test(read("views/matrix.rs")) &&
+    read("views/matrix.rs").includes("RADIUS_CARD_INNER") &&
+    !read("views/matrix.rs").includes("matrix-header"),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,
