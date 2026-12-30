@@ -285,4 +285,8 @@ node perf-metrics/audit-unbounded.mjs --gate
 - **W5 片二（NSH 关于页内容对齐）**：
   - **NSH**：`nsh.json` 增 `capabilities.openUrl`；`app/about.ts` 补 `LICENSE_ROWS`（10 项）与 `formatChangelogCategory`；`about_view.tsx` 应用信息重排为 GPUI 口径——64px 品牌图标 + 「循迹」+ 定位/版本行 + LICENSE/源码仓库/开源许可链接，信息卡 6 行（应用名称/版本号/数据库模式/技术栈/界面框架/数据策略，均带 20px 图标列）、「更新与运行时」组（检查更新 + 运行时平台/构建态）、「产品能力」4 行；更新日志每个版本显示分类计数、每条变更加分类胶囊（新增/修复/优化/其他）；开源许可改为 `LICENSE_ROWS` 可点行（64 高、主页链接 + 许可 pill、点击 `openUrl` 打开）；开源组件标签补 260 宽筛选框 + 名称 A→Z 排序 + 折叠详情（主页/复制链接按钮、空匹配提示）；新增 `Row` icon 槽。
   - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **144/144**；NSH `nsh check` 0 error；`nsh test` 关于两项（standalone about view / shell,database diagnostics）均通过；`nsh-style-audit` **82/82**；三壳门禁全绿。
-- **待办**：W5 设置 13 分区内部行（Rune 数据/备份倒置与待办/日历/摘要行、NSH 外观主题模式行/字体选择/待办缺项/诊断 Mica 等）；W3 各视图；W4 弹层菜单；W6 动效无障碍；W7 性能终验。
+- **W4 片一（NSH 统一菜单几何/右键分组 + Rune 搜索/命令面板动效）**：
+  - **NSH**：`kit.tsx` 菜单/对话框统一切回 Arke/GPUI 口径——`DropdownMenu` 卡面 `min-w 160 / max-w 420 / max-h 420 / 8 圆角 / p4`，行 30 高 `r4 px8` 14px，分隔线 `my2`，SubTrigger 同步；Dialog 卡面 26→12 圆角。`ui.tsx` 右键菜单卡面 234/248 宽均 26→8 圆角，`ContextRow`/返回行改 30 高 `r4 px8` 14px + 11px hint；任务右键主面板补「快捷优先级」「快捷日期」分组标题，优先级快捷条按钮 28×28 r4。
+  - **Rune**：`search_overlay` 加 scrim 160ms 淡入 + 搜索卡 200ms 淡入/8px 上移；`palette_overlay` 同口径（scrim 淡入 + 命令卡淡入上移），与 GPUI 搜索/命令面板入场节奏一致。
+  - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **145/145**；NSH `nsh check` 0 error；`nsh test --filter "context menu"` **2/2**；`nsh-style-audit` **83/83**；三壳门禁全绿。
+- **待办**：W4 搜索 2.0/命令面板 2.0 内部（NSH 顶部浮层与模糊/最近命令、搜索分类/高亮/历史）；W5 设置分区内部行；W3 各视图；W6 动效无障碍；W7 性能终验。

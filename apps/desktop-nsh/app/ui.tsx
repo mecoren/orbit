@@ -2986,7 +2986,7 @@ function ContextRow(props: {
 }) {
   return (
     <View
-      class="h-[30px] w-full flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      class="h-[30px] w-full flex-row items-center gap-[8px] px-[8px] rounded-[4px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
@@ -3001,14 +3001,14 @@ function ContextRow(props: {
       <Text
         class={
           props.destructive
-            ? "flex-1 min-w-0 text-[15px] text-destructive line-clamp-1"
-            : "flex-1 min-w-0 text-[15px] text-foreground line-clamp-1"
+            ? "flex-1 min-w-0 text-[14px] text-destructive line-clamp-1"
+            : "flex-1 min-w-0 text-[14px] text-foreground line-clamp-1"
         }
       >
         {props.label}
       </Text>
       <If when={props.hint != null}>
-        <Text class="shrink-0 text-[12px] text-muted-foreground">{props.hint}</Text>
+        <Text class="shrink-0 text-[11px] text-muted-foreground">{props.hint}</Text>
       </If>
     </View>
   );
@@ -3058,13 +3058,13 @@ export function TaskContextMenuOverlay() {
   const panelMaxHeight = () => Math.max(200, Math.min(panelHeight(), windowSize().height - 96));
   const backRow = (title: string) => (
     <View
-      class="h-[30px] flex-row items-center gap-[10px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      class="h-[30px] flex-row items-center gap-[8px] px-[8px] rounded-[4px] hover:bg-accent active:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       role="button"
       accessibilityLabel="返回主菜单"
       onPress={() => panel.set("main")}
     >
       <Icon name="Back" size="md" color={token("titanium")} />
-      <Text class="text-[15px] text-muted-foreground">{title}</Text>
+      <Text class="text-[14px] text-muted-foreground">{title}</Text>
     </View>
   );
   return (
@@ -3085,7 +3085,7 @@ export function TaskContextMenuOverlay() {
                 <View class="absolute inset-0" style={{ zIndex: 80 }}>
                   <View class="absolute inset-0" onPress={close} />
                   <View
-                    class="absolute w-[234px] flex-col rounded-[26px] border p-[4px] overflow-hidden"
+                    class="absolute w-[234px] flex-col rounded-[8px] border p-[4px] overflow-hidden"
                     style={{
                       backgroundColor: token("menu-background"),
                       borderColor: token("menu-border"),
@@ -3123,15 +3123,18 @@ export function TaskContextMenuOverlay() {
                         label={task().my_day_date != null ? "移出我的一天" : "加入我的一天"}
                         onPress={() => run(() => setMyDay(task()))}
                       />
-                      <View class="my-[4px] h-[1px] w-full bg-border" />
-                      <View class="h-[36px] flex-row items-center gap-[2px] px-[10px]">
+                      <View class="my-[2px] h-[1px] w-full bg-border" />
+                      <Text class="px-[8px] pt-[4px] pb-[2px] text-[11px] text-muted-foreground">
+                        快捷优先级
+                      </Text>
+                      <View class="h-[34px] flex-row items-center gap-[2px] px-[8px]">
                         <Each of={[0, 1, 2, 3, 4, 5]} key={(level) => level}>
                           {(level) => (
                             <View
                               class={
                                 task().priority === level()
-                                  ? "w-[32px] h-[32px] items-center justify-center rounded-[12px] bg-primary/15"
-                                  : "w-[32px] h-[32px] items-center justify-center rounded-[12px] hover:bg-accent active:bg-accent"
+                                  ? "w-[28px] h-[28px] items-center justify-center rounded-[4px] bg-primary/15"
+                                  : "w-[28px] h-[28px] items-center justify-center rounded-[4px] hover:bg-accent active:bg-accent"
                               }
                               role="button"
                               accessibilityLabel={`优先级 ${PRIORITY_LABEL[level()]}`}
@@ -3163,7 +3166,10 @@ export function TaskContextMenuOverlay() {
                           })
                         }
                       />
-                      <View class="my-[4px] h-[1px] w-full bg-border" />
+                      <View class="my-[2px] h-[1px] w-full bg-border" />
+                      <Text class="px-[8px] pt-[4px] pb-[2px] text-[11px] text-muted-foreground">
+                        快捷日期
+                      </Text>
                       <Each of={buildQuickDateTimeOptions()} key={(option) => option.key}>
                         {(option) => (
                           <ContextRow
@@ -3254,7 +3260,7 @@ export function TaskContextMenuOverlay() {
                               (labelsByTask()[task().id] ?? []).some((row) => row.id === label().id);
                             return (
                               <View
-                                class="h-[30px] w-full flex-row items-center gap-[8px] px-[10px] rounded-[12px] hover:bg-accent active:bg-accent"
+                                class="h-[30px] w-full flex-row items-center gap-[8px] px-[8px] rounded-[4px] hover:bg-accent active:bg-accent"
                                 role="button"
                                 accessibilityLabel={`标签 ${label().title}`}
                                 accessibilityState={{ selected: checked() }}
@@ -3439,7 +3445,7 @@ export function ProjectContextMenuOverlay() {
                 <View class="absolute inset-0" style={{ zIndex: 85 }}>
                   <View class="absolute inset-0" onPress={close} />
                   <View
-                    class="absolute w-[248px] flex-col rounded-[26px] border p-[4px] overflow-hidden"
+                    class="absolute w-[248px] flex-col rounded-[8px] border p-[4px] overflow-hidden"
                     style={{
                       backgroundColor: token("menu-background"),
                       borderColor: token("menu-border"),

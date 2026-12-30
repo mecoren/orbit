@@ -678,7 +678,7 @@ export function Dialog(props: {
       onOpenChange={(e) => props.onOpenChange?.({ open: e.open })}
       onCancel={() => props.onCancel?.()}
     >
-      <View testID={props.testID} class="w-[420px] max-w-full flex-col rounded-[26px] border border-border bg-card px-[24px] py-[20px] shadow-[0_18px_40px_rgba(17,17,20,0.12)]">
+      <View testID={props.testID} class="w-[420px] max-w-full flex-col rounded-[12px] border border-border bg-card px-[24px] py-[20px] shadow-[0_18px_40px_rgba(17,17,20,0.12)]">
         <If when={props.title != null}>
           <Text class="text-[20px] font-semibold text-foreground">{props.title}</Text>
         </If>
@@ -711,7 +711,7 @@ export function Dialog(props: {
 // ── 菜单 ──────────────────────────────────────────────────────────────────
 
 const MENU_POPUP =
-  "min-w-[220px] max-h-[420px] flex-col overflow-hidden rounded-[26px] border p-[4px] transition duration-150 ease-out motion-reduce:transition-none";
+  "min-w-[160px] max-w-[420px] max-h-[420px] flex-col overflow-hidden rounded-[8px] border p-[4px] transition duration-150 ease-out motion-reduce:transition-none";
 
 /** 下拉菜单：nsh/base Menu（定位/点外关闭/键盘导航全原生）。 */
 export function DropdownMenu(props: {
@@ -774,7 +774,7 @@ export function DropdownMenuItem(props: {
         ) : undefined
       }
       class={cn(
-        "h-[30px] w-full flex-row items-center gap-[10px] rounded-[12px] px-[10px] text-[15px]",
+        "h-[30px] w-full flex-row items-center gap-[8px] rounded-[4px] px-[8px] text-[14px]",
         props.destructive ? "text-destructive" : "text-foreground",
         "hover:bg-accent focus:bg-accent active:bg-accent",
         props.disabled && "opacity-40",
@@ -784,7 +784,7 @@ export function DropdownMenuItem(props: {
       <If when={props.icon != null}>
         <Icon name={props.icon!} size="md" color={props.destructive ? token("destructive") : token("titanium")} />
       </If>
-      <Text class={cn("flex-1 min-w-0 text-[15px]", props.destructive ? "text-destructive" : "text-foreground")}>
+      <Text class={cn("flex-1 min-w-0 text-[14px]", props.destructive ? "text-destructive" : "text-foreground")}>
         {props.children}
       </Text>
       <If when={props.hint != null}>
@@ -795,7 +795,7 @@ export function DropdownMenuItem(props: {
 }
 
 export function DropdownMenuSeparator() {
-  return <MenuSeparator class="my-[4px] h-[1px] w-full bg-border" />;
+  return <MenuSeparator class="my-[2px] h-[1px] w-full bg-border" />;
 }
 
 /** 子菜单触发行：与菜单项同几何，行尾 chevron。 */
@@ -805,7 +805,7 @@ export function DropdownMenuSubTrigger(props: {
 }) {
   return (
     <View
-      class="h-[30px] w-full flex-row items-center gap-[10px] rounded-[12px] px-[10px] hover:bg-accent focus:bg-accent"
+      class="h-[30px] w-full flex-row items-center gap-[8px] rounded-[4px] px-[8px] hover:bg-accent focus:bg-accent"
       accessible
       role="menuitem"
     >
@@ -815,7 +815,7 @@ export function DropdownMenuSubTrigger(props: {
       <If when={props.icon == null}>
         <View class="w-[16px]" />
       </If>
-      <Text class="flex-1 min-w-0 text-[15px] text-foreground">{props.children}</Text>
+      <Text class="flex-1 min-w-0 text-[14px] text-foreground">{props.children}</Text>
       <Icon name="ChevronRight" size="xs" />
     </View>
   );
