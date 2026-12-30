@@ -3399,6 +3399,7 @@ impl SettingsPage {
         }
         self.recovery_busy = true;
         let handle = self.service.clone();
+        let password_for_cache = password.clone();
         cx.spawn(async move |this, cx| {
             let result =
                 handle
@@ -3407,10 +3408,12 @@ impl SettingsPage {
                     })
                     .await
                     .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update(cx, move |this, cx| {
                 this.recovery_busy = false;
                 match result {
                     Ok(()) => {
+                        // 密钥包导入成功即完成解锁：写入钥匙串缓存，下次启动静默恢复。
+                        crate::keystore::cache_sync_password(&password_for_cache);
                         if let Some(crypto) = &this.crypto {
                             this.sync_status = service::sync_crypto_status(crypto);
                             this.crypto_version =
@@ -3499,11 +3502,16 @@ impl SettingsPage {
         self.confirm_hold_started = None;
         self.sync_message = Some("正在升级到 v2 并重加密云端…".into());
         cx.notify();
+        let password_for_cache = password.clone();
         cx.spawn(async move |this, cx| {
             let upgraded = handle
                 .spawn(async move { service::sync_upgrade_v2(&crypto, &password) })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
+            if upgraded.is_ok() {
+                // 升级解锁也走同一套持久会话缓存，避免下次启动钥匙串缓存缺失/过期。
+                crate::keystore::cache_sync_password(&password_for_cache);
+            }
             this.update(cx, |this, cx| {
                 if let Err(error) = &upgraded {
                     this.sync_message = Some(error.clone());

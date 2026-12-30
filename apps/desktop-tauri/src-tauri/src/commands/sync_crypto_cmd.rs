@@ -214,6 +214,8 @@ pub async fn sync_crypto_upgrade_v2(app: AppHandle, sync_password: String) -> Re
     // 验证密码并升级本机 meta 到 v2
     svc.upgrade_to_v2(&sync_password).map_err(err_tagged)?;
     attach_password_to_engine(&app, &sync_password);
+    // 升级即解锁：写入钥匙串缓存，下次启动静默恢复。
+    sync_runtime::cache_sync_password(&sync_password);
 
     let engine = sync_runtime::sync_engine(&app)?;
     let dir = crate::commands::data_dir::resolve_app_data_dir(&app)?;
@@ -264,6 +266,7 @@ pub async fn sync_crypto_import_bundle(
         .import_crypto_bundle(&bundle, &password, force)
         .map_err(err_tagged)?;
     attach_password_to_engine(&app, &password);
+    sync_runtime::cache_sync_password(&password);
     Ok(BASE64.encode(key))
 }
 

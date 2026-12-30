@@ -3036,7 +3036,9 @@ pub fn sync_import_bundle_json(
         serde_json::from_str(json).map_err(|error| format!("[bundle] 密钥包格式无效：{error}"))?;
     sync_crypto(data_dir)
         .import_crypto_bundle(&meta, password, force)
-        .map(|_| ())
+        .map(|_| {
+            crate::keystore::cache_sync_password(password);
+        })
         .map_err(|error| match error {
             orbit_core::sync_crypto::SyncCryptoError::LocalMetaExists => {
                 "[local_meta_exists] 本地已存在不同的同步密钥，覆盖会切换本机 Data Key".to_string()
@@ -3052,7 +3054,9 @@ pub fn sync_import_bundle_json(
 pub fn sync_upgrade_v2(data_dir: &Path, password: &str) -> Result<(), String> {
     sync_crypto(data_dir)
         .upgrade_to_v2(password)
-        .map(|_| ())
+        .map(|_| {
+            crate::keystore::cache_sync_password(password);
+        })
         .map_err(|error| format!("[sync_crypto] {error}"))
 }
 
