@@ -264,3 +264,124 @@ impl SyncConfigRepo {
         Ok(result.rows_affected() > 0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::sync_config::SyncConfigSaveInput;
+
+    async fn migrated_pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./src/db/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    fn sample_input() -> SyncConfigSaveInput {
+        SyncConfigSaveInput {
+            id: None,
+            protocol: "webdav".to_string(),
+            endpoint: "https://dav-a.example".to_string(),
+            bucket: "bucket-a".to_string(),
+            region: "region-a".to_string(),
+            path: "/path-a".to_string(),
+            device_id: "device-a".to_string(),
+            credential: "cred-a".to_string(),
+            encryption_key_id: "key-a".to_string(),
+            merge_strategy: "remote".to_string(),
+            sync_mode: "full".to_string(),
+            max_update_age_hours: 12,
+            is_encrypted: 1,
+            is_active: 1,
+            is_auto_sync: 1,
+            sync_interval: 30,
+            sync_on_change: 60,
+            concurrent_reqs: 3,
+            timeout: 45,
+            skip_tls_verify: 1,
+            session_token: "sts-a".to_string(),
+            targets: "todos,notes".to_string(),
+            local_path: Some("/local/a".to_string()),
+            schedule_type: "daily".to_string(),
+            schedule_time: Some("03:30".to_string()),
+            schedule_weekday: Some(2),
+            sync_scope: "all".to_string(),
+            full_sync_interval: 7,
+            history_keep_count: 5,
+            notify_progress: 1,
+        }
+    }
+
+    /// P0-3：INSERT 的 ?? 占位符与绑定值必须逐列对齐（曾因少一个占位符整体错位）
+    #[tokio::test]
+    async fn save_config_roundtrips_every_sql_field_on_insert_and_update() {
+        let pool = migrated_pool().await;
+        let repo = SyncConfigRepo::new(pool.clone());
+
+        let saved = repo.save_config(&sample_input()).await.unwrap();
+        assert_eq!(saved.protocol, "webdav");
+        assert_eq!(saved.endpoint, "https://dav-a.example");
+        assert_eq!(saved.bucket, "bucket-a");
+        assert_eq!(saved.region, "region-a");
+        assert_eq!(saved.path, "/path-a");
+        assert_eq!(saved.device_id, "device-a");
+        assert_eq!(saved.credential, "cred-a");
+        assert_eq!(saved.encryption_key_id, "key-a");
+        assert_eq!(saved.merge_strategy, "remote");
+        assert_eq!(saved.sync_mode, "full");
+        assert_eq!(saved.max_update_age_hours, 12);
+        assert_eq!(saved.is_encrypted, 1);
+        assert_eq!(saved.is_active, 1);
+        assert_eq!(saved.is_auto_sync, 1);
+        assert_eq!(saved.sync_interval, 30);
+        assert_eq!(saved.sync_on_change, 60);
+        assert_eq!(saved.concurrent_reqs, 3);
+        assert_eq!(saved.timeout, 45);
+        assert_eq!(saved.skip_tls_verify, 1);
+        assert_eq!(saved.session_token, "sts-a");
+        assert_eq!(saved.targets, "todos,notes");
+        assert_eq!(saved.local_path.as_deref(), Some("/local/a"));
+        assert_eq!(saved.schedule_type, "daily");
+        assert_eq!(saved.schedule_time.as_deref(), Some("03:30"));
+        assert_eq!(saved.schedule_weekday, Some(2));
+        assert_eq!(saved.sync_scope, "all");
+        assert_eq!(saved.full_sync_interval, 7);
+        assert_eq!(saved.history_keep_count, 5);
+        assert_eq!(saved.notify_progress, 1);
+        assert_eq!(saved.version, 1, "新建固定 version=1");
+
+        let mut updated_input = sample_input();
+        updated_input.id = Some(saved.id);
+        updated_input.endpoint = "https://dav-b.example".to_string();
+        updated_input.credential = "cred-b".to_string();
+        updated_input.session_token = "sts-b".to_string();
+        updated_input.timeout = 99;
+        updated_input.notify_progress = 0;
+        updated_input.local_path = None;
+        updated_input.schedule_time = None;
+        let updated = repo.save_config(&updated_input).await.unwrap();
+        assert_eq!(updated.endpoint, "https://dav-b.example");
+        assert_eq!(updated.credential, "cred-b");
+        assert_eq!(updated.session_token, "sts-b");
+        assert_eq!(updated.timeout, 99);
+        assert_eq!(updated.notify_progress, 0);
+        assert_eq!(updated.local_path, None);
+        assert_eq!(updated.schedule_time, None);
+        assert_eq!(updated.protocol, "webdav", "未改字段保持原值");
+        assert_eq!(updated.version, 2, "更新 version 自增");
+
+        let deleted = repo.soft_delete_config(saved.id).await.unwrap();
+        assert!(deleted);
+        let mut conn = pool.acquire().await.unwrap();
+        let (cred, token): (String, String) =
+            sqlx::query_as("SELECT credential, session_token FROM sync_configs WHERE id = ?")
+                .bind(saved.id)
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+        assert_eq!(cred, "", "软删除必须清空凭据");
+        assert_eq!(token, "", "软删除必须清空 STS 会话令牌");
+    }
+}

@@ -54,7 +54,7 @@ async fn cmp_exported_ofs2_backup_imports_into_core() {
     assert_eq!(meta.manifest.table_counts.get("todo_templates"), Some(&1));
 
     let pool = setup_db().await;
-    let result = import_v2_bytes(&pool, &bytes, PASSWORD, false)
+    let result = import_v2_bytes(&pool, &bytes, PASSWORD, true)
         .await
         .expect("core 导入 CMP OFS2 失败");
     assert_eq!(result.error_count, 0, "{:?}", result.errors);
@@ -185,7 +185,9 @@ async fn cmp_exported_ofs2_backup_imports_into_core() {
 async fn core_exported_fixture_roundtrips_through_core() {
     let bytes = fixture("core_v2_backup");
     let pool = setup_db().await;
-    let result = import_v2_bytes(&pool, &bytes, PASSWORD, false)
+    // 固定夹具 schema_version=3，而当前迁移已到 0004（仅新增复合索引、不改列）。
+    // 显式允许跨该纯索引版本导入，以继续验证跨壳字段/记录互通契约。
+    let result = import_v2_bytes(&pool, &bytes, PASSWORD, true)
         .await
         .expect("core 自身夹具导入失败");
     assert_eq!(result.error_count, 0);

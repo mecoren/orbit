@@ -59,7 +59,9 @@ fn classify_head_response(response: &reqwest::Response) -> Result<bool, SyncErro
         && (lower.contains("requesttimetooskewed") || lower.contains("requestexpired"))
     {
         return Err(SyncError::ClockSkew {
-            message: format!("服务器时间校验未通过({status})：本机时钟与服务器相差过大，请校准系统时间后重试"),
+            message: format!(
+                "服务器时间校验未通过({status})：本机时钟与服务器相差过大，请校准系统时间后重试"
+            ),
         });
     }
     if (status == 503 || status == 429)
@@ -1472,5 +1474,111 @@ mod oss_conditional_tests {
         assert!(reqs[0].starts_with("HEAD "));
         assert!(reqs[1].starts_with("PUT "));
         assert!(!reqs[1].to_ascii_lowercase().contains("if-match"));
+    }
+}
+
+/// CompleteMultipartUpload 返回 HTTP 200 但响应体是 `<Error>` 的协议回归
+#[cfg(test)]
+mod complete_body_error_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn local_cfg(endpoint: &str) -> S3Config {
+        S3Config {
+            endpoint: endpoint.to_string(),
+            bucket: "b".to_string(),
+            region: "us-east-1".to_string(),
+            access_key: "ak".to_string(),
+            secret_key: "sk".to_string(),
+            use_path_style: true,
+            timeout_secs: 5,
+            skip_tls_verify: false,
+            session_token: String::new(),
+        }
+    }
+
+    async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf))
+                .await
+                .unwrap_or(Ok(0))
+                .unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+            if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&data[..pos]).to_string();
+                let content_len = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if data.len() >= pos + 4 + content_len {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&data).to_string()
+    }
+
+    #[tokio::test]
+    async fn complete_http_200_error_body_is_treated_as_failure_and_aborts() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut reqs = Vec::new();
+            for round in 0..2 {
+                let accept =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                        .await;
+                let Ok(Ok((mut sock, _))) = accept else {
+                    break;
+                };
+                reqs.push(read_request(&mut sock).await);
+                if round == 0 {
+                    let body = "<Error><Code>InternalError</Code>\
+                                <Message>We encountered an internal error</Message></Error>";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                } else {
+                    sock.write_all(
+                        b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+                }
+                let _ = sock.shutdown().await;
+            }
+            reqs
+        });
+
+        let adapter = S3Adapter::new(local_cfg(&format!("http://{addr}"))).unwrap();
+        let err = adapter
+            .complete_multipart_upload("assets/x.orsync", "UP-1", &["\"etag\"".to_string()])
+            .await
+            .expect_err("HTTP 200 但响应体为 <Error> 时不得当上传成功");
+        assert!(
+            err.to_string().contains("InternalError") || err.to_string().contains("internal error"),
+            "错误信息应透出响应体错误: {err}"
+        );
+        let reqs = server.await.unwrap();
+        assert_eq!(reqs.len(), 2, "Complete 失败后必须发 Abort: {reqs:?}");
+        assert!(
+            reqs[1].starts_with("DELETE "),
+            "第二次请求应为 Abort: {:?}",
+            reqs[1]
+        );
     }
 }

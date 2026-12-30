@@ -348,10 +348,11 @@ pub struct V2Meta {
     pub schema_version_json: String,
 }
 
-/// 把一个 JSON 记录数组按记录切块写入帧（每条记录一帧，超大记录自行分帧）
+/// 把一个 JSON 记录数组按记录切块写入帧（常规记录一帧一条，超大记录允许跨帧）
 ///
 /// 这是 v2 的「表级流式」入口：调用方逐条产出记录，本函数负责分帧与落盘，
-/// 内存只保留当前记录。
+/// 内存只保留当前记录。读侧 `read_records` 以换行符聚合跨帧行（`carry` 缓冲），
+/// 因此超大单条记录可以跨多个有界帧传输，单帧密文长度仍受 `frame_plain_max` 约束。
 pub fn write_records<W: Write>(
     writer: &mut FrameWriter<W>,
     records: impl Iterator<Item = serde_json::Value>,
@@ -359,19 +360,9 @@ pub fn write_records<W: Write>(
     let mut n = 0usize;
     for rec in records {
         let line = serde_json::to_vec(&rec)?;
-        // 单条记录必须装进一帧：FrameWriter::write 在缓冲满时会自动落帧，
-        // 超大记录会被拆成多帧，而导入侧按帧独立解析 JSON 必然失败。
-        // 宁可在导出时明确报错，也不产出「导出成功但无法恢复」的备份。
-        if line.len() + 1 > writer.frame_plain_max {
-            return Err(FullSyncBackupError::InvalidFormat(format!(
-                "单条记录超过帧上限（{} + 1 > {}），无法写入 v2 备份",
-                line.len(),
-                writer.frame_plain_max
-            )));
-        }
         writer.write(&line)?;
         writer.write(b"\n")?;
-        writer.flush_frame()?; // 记录边界落帧：一条记录不跨帧
+        writer.flush_frame()?; // 常规记录边界落帧；超大记录已由 write 自动切成有界帧
         n += 1;
     }
     Ok(n)

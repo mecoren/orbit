@@ -460,4 +460,138 @@ mod tests {
             Some(CRYPTO_CONFIG_LEGACY_PATH)
         );
     }
+
+    struct MemAdapter {
+        files: std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    }
+
+    impl MemAdapter {
+        fn new() -> Self {
+            Self {
+                files: std::sync::Mutex::new(std::collections::HashMap::new()),
+            }
+        }
+
+        fn put(&self, path: &str, bytes: &[u8]) {
+            self.files
+                .lock()
+                .unwrap()
+                .insert(path.to_string(), bytes.to_vec());
+        }
+
+        fn get(&self, path: &str) -> Option<Vec<u8>> {
+            self.files.lock().unwrap().get(path).cloned()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SyncAdapter for MemAdapter {
+        async fn download(
+            &self,
+            path: &str,
+        ) -> Result<bytes::Bytes, crate::sync::error::SyncError> {
+            self.get(path).map(bytes::Bytes::from).ok_or_else(|| {
+                crate::sync::error::SyncError::NotFound {
+                    message: path.to_string(),
+                }
+            })
+        }
+
+        async fn upload(
+            &self,
+            path: &str,
+            data: &[u8],
+        ) -> Result<(), crate::sync::error::SyncError> {
+            self.put(path, data);
+            Ok(())
+        }
+
+        async fn delete(&self, path: &str) -> Result<(), crate::sync::error::SyncError> {
+            match self.files.lock().unwrap().remove(path) {
+                Some(_) => Ok(()),
+                None => Err(crate::sync::error::SyncError::NotFound {
+                    message: path.to_string(),
+                }),
+            }
+        }
+
+        async fn list_assets(
+            &self,
+            _assets_dir: &str,
+        ) -> Result<Vec<String>, crate::sync::error::SyncError> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn build_legacy_v1_meta(
+        password: &str,
+        data_key: &[u8; 32],
+        iterations: u32,
+    ) -> SyncCryptoMeta {
+        use crate::crypto::{aes_gcm_encrypt, derive_master_key};
+        use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+
+        let salt = vec![7u8; 16];
+        let nonce = vec![9u8; 12];
+        let master_key = derive_master_key(password, &salt, iterations, 32).unwrap();
+        let encrypted = aes_gcm_encrypt(&master_key, data_key, &nonce).unwrap();
+        SyncCryptoMeta {
+            salt: BASE64.encode(&salt),
+            encrypted_data_key: BASE64.encode(&encrypted),
+            data_key_nonce: BASE64.encode(&nonce),
+            iterations,
+            key_derivation: None,
+        }
+    }
+
+    /// P0-4：本机已是 600k 迭代的 v1 meta（Data Key 为某把随机 Key），云端仍
+    /// 是同一密码、同一 Data Key 的 200k 旧包装。同步不应被 F33 非降级守卫卡死，
+    /// 而应识别「同一 Data Key、仅元数据陈旧」并上传本地新 bundle 自愈云端。
+    #[tokio::test]
+    async fn upgrade_200k_iterations_self_heals_stale_cloud_bundle() {
+        use crate::sync_crypto::service::{ITERATIONS, SyncCryptoService};
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let service = SyncCryptoService::new(tmp.path());
+        let data_key = [0x11u8; 32];
+
+        // 本机已是升级后的 600k v1 meta；云端仍是同一 Data Key 的 200k 旧包装
+        service.init_with_data_key("pw", &data_key).unwrap();
+        let local_bundle = service.export_crypto_bundle().unwrap();
+        assert_eq!(local_bundle.iterations, ITERATIONS);
+        assert_eq!(local_bundle.key_derivation, None, "本机为 v1 600k 包装");
+        let legacy = build_legacy_v1_meta("pw", &data_key, 200_000);
+        assert_ne!(legacy, local_bundle);
+        let adapter = MemAdapter::new();
+        adapter.put("base/crypto/config", &serde_json::to_vec(&legacy).unwrap());
+
+        // 同步对账：云端旧包装解出同一 Data Key → 上传本地新 meta 自愈，而非卡死
+        let result =
+            download_and_import_crypto_bundle_with_base_path(&adapter, "base", &service, "pw")
+                .await
+                .expect("同 Data Key 的陈旧云端 bundle 必须自愈而非报错阻塞同步");
+        assert_eq!(result, None, "未导入新 Key，只是修复云端元数据");
+        assert_eq!(
+            service.get_data_key().unwrap(),
+            data_key.to_vec(),
+            "自愈过程不得替换本机 Data Key"
+        );
+
+        let cloud_after: SyncCryptoMeta =
+            serde_json::from_slice(&adapter.get("base/crypto/config").unwrap()).unwrap();
+        assert_eq!(
+            cloud_after.iterations, ITERATIONS,
+            "云端 bundle 应被本地 600k 迭代 meta 覆盖修复"
+        );
+        assert_eq!(cloud_after, local_bundle);
+        // 上传后的 bundle 仍能在新密码服务里解开同一 Data Key
+        let fresh_dir = tempfile::TempDir::new().unwrap();
+        let fresh = SyncCryptoService::new(fresh_dir.path());
+        let imported = fresh
+            .import_crypto_bundle(&cloud_after, "pw", true)
+            .expect("自愈后的 bundle 必须可用同密码导入");
+        assert_eq!(imported, data_key.to_vec());
+        assert!(fresh.is_unlocked(), "导入成功应同时解锁并缓存密码");
+        assert!(fresh.get_unlocked_password().is_some());
+    }
 }

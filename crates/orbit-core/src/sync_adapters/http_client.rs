@@ -1080,6 +1080,37 @@ mod tests {
         );
     }
 
+    /// GET 遇黑洞同样必须在预算内失败（响应头等待受总超时约束）
+    ///
+    /// 旧实现三处裸 `.send()` 无超时：服务端接受连接后不回响应头，
+    /// GET 会永久挂住同步锁。本用例与 HEAD 黑洞用例同口径，钉住修复。
+    #[tokio::test]
+    async fn get_request_header_wait_is_cut_off_when_server_never_responds() {
+        let url = spawn_blackhole_server();
+        let http = HttpClient::new(1, 0, false).expect("构造 HTTP 客户端");
+
+        let started = std::time::Instant::now();
+        let err = http
+            .get_with_retry(&url, reqwest::header::HeaderMap::new())
+            .await
+            .expect_err("服务端不回响应头时 GET 必须报错，绝不能无限等待");
+        assert!(
+            matches!(
+                &err,
+                SyncError::Network {
+                    retryable: true,
+                    ..
+                }
+            ),
+            "必须是可重试的网络类错误（超时或连接被切断），实际: {err:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "必须在超时预算附近失败，实耗 {:?}",
+            started.elapsed()
+        );
+    }
+
     /// 纯函数档位：预算必须严格等于配置值，不得被悄悄放大或缩小
     #[test]
     fn control_timeout_tracks_configured_value() {

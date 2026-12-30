@@ -2178,6 +2178,149 @@ mod tests {
         assert_eq!(entry_basename(&None, "/dav/wait-home/backups/"), "backups");
     }
 
+    /// PROPFIND 响应里的 href 已被 `parse_propfind_response` 解码一次；
+    /// 后续取 basename 不得再次解码（字面 `%20` 目录名会被破坏成空格）
+    #[test]
+    fn parse_propfind_then_basename_does_not_double_decode() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/a%2520b/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/a%2520b/file%2520name.orfullsync</d:href>
+    <d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat>
+  </d:response>
+</d:multistatus>"#;
+        let entries = parse_propfind_response(xml).expect("解析应成功");
+        assert_eq!(entries[0].href, "/dav/a%20b/", "解析层只解码一次");
+        assert_eq!(
+            entry_basename(&entries[0].display_name, &entries[0].href),
+            "a%20b",
+            "字面 %20 目录名不得被二次解码成空格"
+        );
+        assert_eq!(
+            entry_basename(&entries[1].display_name, &entries[1].href),
+            "file%20name.orfullsync"
+        );
+    }
+
+    /// 构造一次性脚本化 PROPFIND 服务：按请求目标路径返回 (状态码, 响应体)
+    fn spawn_webdav_script(
+        responder: impl Fn(&str) -> (u16, String) + Send + Sync + 'static,
+    ) -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let responder = std::sync::Arc::new(responder);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定空闲端口");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let responder = responder.clone();
+                std::thread::spawn(move || {
+                    let Ok(read_half) = stream.try_clone() else {
+                        return;
+                    };
+                    let mut reader = BufReader::new(read_half);
+                    let mut stream = stream;
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let target = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let mut body_len = 0usize;
+                    loop {
+                        let mut h = String::new();
+                        if reader.read_line(&mut h).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        if h.trim().is_empty() {
+                            break;
+                        }
+                        if let Some((k, v)) = h.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            body_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    if body_len > 0 {
+                        let mut body = vec![0u8; body_len];
+                        let _ = reader.read_exact(&mut body);
+                    }
+                    let path = target
+                        .strip_prefix("http://")
+                        .and_then(|rest| rest.find('/').map(|i| rest[i..].to_string()))
+                        .unwrap_or(target);
+                    let (status, body) = responder(&path);
+                    let resp = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// P1-12：PROPFIND 404 与 409 均归一为「不存在/空目录」（坚果云对缺失父路径回 409）
+    #[tokio::test]
+    async fn propfind_409_is_treated_as_absent_in_exists_and_list_assets() {
+        let endpoint = spawn_webdav_script(|_path| (409, String::new()));
+        let adapter = adapter_for(&endpoint);
+        assert!(
+            !adapter.exists("b/sync/not-there.orsync").await.unwrap(),
+            "PROPFIND 409 必须归一为不存在"
+        );
+        assert!(
+            adapter
+                .list_assets("b/sync/assets")
+                .await
+                .unwrap()
+                .is_empty(),
+            "assets/ 与 assets_parts/ 均 409 时必须返回空列表而非报错"
+        );
+    }
+
+    /// P0-1 同族：list_assets 的 display_name 若是整条路径，必须归一成单段 hash
+    #[tokio::test]
+    async fn list_assets_normalizes_full_path_display_name_and_409_parts() {
+        let hash = "d".repeat(64);
+        let endpoint = {
+            let hash = hash.clone();
+            spawn_webdav_script(move |path| {
+                if path.contains("assets_parts") {
+                    return (409, String::new());
+                }
+                let xml = format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/b/sync/assets/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/b/sync/assets/{hash}.orsync</d:href>
+    <d:displayname>/dav/b/sync/assets/{hash}.orsync</d:displayname>
+    <d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat>
+  </d:response>
+</d:multistatus>"#
+                );
+                (207, xml)
+            })
+        };
+        let hashes = adapter_for(&endpoint)
+            .list_assets("b/sync/assets")
+            .await
+            .expect("列举应成功");
+        assert_eq!(
+            hashes,
+            vec![hash],
+            "display_name 是整条路径时必须取末段并剥离 .orsync，且 assets_parts 409 归空"
+        );
+    }
+
     /// 自身条目必须被排除，且**百分号编码的 href 也必须认得出**（F83）
     ///
     /// 后半条是这轮自查抓到的真 bug：`href` 由服务端编码回传、`self_href`

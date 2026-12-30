@@ -1200,4 +1200,108 @@ mod tests {
             "raw 适配器与包装器必须指向同一实例（一 run 一 Client）"
         );
     }
+
+    /// P0-3：v1 crypto/config 上传接口必须把本机当前密码包装写到
+    /// `{base_path}/crypto/config`（v1 改密流程在改包装后调用它更新云端）。
+    #[tokio::test]
+    async fn upload_crypto_bundle_pushes_v1_password_wrapper() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut head_end = None;
+            let mut content_len = 0usize;
+            while head_end.is_none() || data.len() < head_end.unwrap() + 4 + content_len {
+                let n =
+                    tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf))
+                        .await
+                        .unwrap_or(Ok(0))
+                        .unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buf[..n]);
+                if head_end.is_none()
+                    && let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    head_end = Some(pos);
+                    let head = String::from_utf8_lossy(&data[..pos]);
+                    content_len = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                }
+                if data.len() > 4 * 1024 * 1024 {
+                    break;
+                }
+            }
+            let head_end = head_end.unwrap_or(0);
+            let head = String::from_utf8_lossy(&data[..head_end]).to_string();
+            let body = data[head_end + 4..].to_vec();
+            let _ = sock.write_all(
+                b"HTTP/1.1 200 OK\r\nETag: \"etag-1\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+            (head, body)
+        });
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./src/db/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        let crypto = SyncCryptoService::new(tmp.path());
+        crypto.init_with_data_key("new-pw", &[0x22u8; 32]).unwrap();
+        assert_eq!(crypto.meta_version().unwrap().as_deref(), Some("v1"));
+        let after = crypto.export_crypto_bundle().unwrap();
+
+        let engine = SyncEngine::new_noop_progress(pool, crypto, tmp.path());
+        let config = SyncConfig {
+            adapter_type: "s3".into(),
+            endpoint: format!("http://{addr}"),
+            bucket: "b".into(),
+            region: "us-east-1".into(),
+            access_key: "ak".into(),
+            secret_key: "sk".into(),
+            base_path: "base".into(),
+            device_id: "dev-1".into(),
+            device_name: "dev-1".into(),
+            timeout_secs: 5,
+            skip_tls_verify: false,
+            session_token: String::new(),
+        };
+        upload_crypto_bundle(&engine, &config)
+            .await
+            .expect("v1 改密后必须能上传新 crypto/config");
+
+        let (head, body) = tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .expect("服务端应收到上传请求")
+            .unwrap();
+        let request_line = head.lines().next().unwrap_or("");
+        assert!(
+            request_line.starts_with("PUT ") && request_line.contains("/b/base/crypto/config"),
+            "必须 PUT 到 {{base_path}}/crypto/config，实际请求行: {request_line}"
+        );
+        let uploaded: crate::sync_crypto::meta_store::SyncCryptoMeta =
+            serde_json::from_slice(&body).expect("上传体应为合法 SyncCryptoMeta JSON");
+        assert_eq!(uploaded, after, "云端必须收到本机当前的 v1 密码包装 bundle");
+        let fresh_dir = tempfile::TempDir::new().unwrap();
+        let fresh = SyncCryptoService::new(fresh_dir.path());
+        let key = fresh
+            .import_crypto_bundle(&uploaded, "new-pw", true)
+            .expect("新密码必须能解开上传的 bundle");
+        assert_eq!(key, vec![0x22u8; 32], "v1 改密不更换 Data Key");
+    }
 }

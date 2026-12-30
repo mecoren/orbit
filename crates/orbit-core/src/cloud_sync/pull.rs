@@ -350,7 +350,7 @@ async fn pull_single_table(
                 skipped_chunks += 1;
                 continue;
             }
-            let path = paths::table_bucket_path(table, *bucket);
+            let path = paths::table_bucket_path(table, *bucket, manifest.generation);
             let bytes = adapter.download(&path).await?;
             let plain = decrypt_bucket_payload(&bytes, data_key, &path)?;
             let payload: ChunkPayload = serde_json::from_slice(&plain)?;
@@ -374,7 +374,7 @@ async fn pull_single_table(
             if state.remote_tombstone_fp(table, bucket) == Some(entry.fp.as_str()) {
                 continue;
             }
-            let path = paths::tombstone_bucket_path(table, bucket);
+            let path = paths::tombstone_bucket_path(table, bucket, manifest.generation);
             let bytes = adapter.download(&path).await?;
             let plain = decrypt_bucket_payload(&bytes, data_key, &path)?;
             let payload: TombstoneBucketPayload = serde_json::from_slice(&plain)?;
@@ -518,7 +518,7 @@ mod tests {
         for chunk in &chunks {
             let bytes = chunk.to_payload_bytes().unwrap();
             adapter.put(
-                &paths::table_bucket_path("todo_projects", chunk.bucket),
+                &paths::table_bucket_path("todo_projects", chunk.bucket, 0),
                 encrypt_payload(&bytes, &KEY).unwrap(),
             );
             index.chunks.insert(
@@ -535,6 +535,69 @@ mod tests {
         let payload = encrypt_payload(&serde_json::to_vec(&manifest).unwrap(), &KEY).unwrap();
         adapter.put(paths::MANIFEST_PATH, payload);
         manifest
+    }
+
+    /// 代次命名空间：清单 generation > 0 时 pull 必须从 `gen/{g}/tables/...` 取桶
+    #[tokio::test]
+    async fn pull_reads_buckets_from_manifest_generation_namespace() {
+        let (pool, crypto, store, _tmp) = env().await;
+        let adapter = MemAdapter::new();
+        let mut manifest = Manifest::empty("dev-2");
+        manifest.epoch = 4;
+        manifest.generation = 4242;
+        let items = vec![serde_json::json!({
+            "uuid": "remote-gen", "title": "新代次标题", "is_deleted": 0, "deleted_at": 0,
+            "updated_at": 100, "version": 1
+        })];
+        let chunks = split_table_items("todo_projects", items);
+        let mut index = TableIndex::default();
+        for chunk in &chunks {
+            let bytes = chunk.to_payload_bytes().unwrap();
+            let gen_path = paths::table_bucket_path("todo_projects", chunk.bucket, 4242);
+            assert!(gen_path.starts_with("gen/4242/"));
+            adapter.put(&gen_path, encrypt_payload(&bytes, &KEY).unwrap());
+            index.chunks.insert(
+                chunk.bucket,
+                ChunkRef {
+                    fp: chunk.fingerprint().unwrap(),
+                    count: chunk.items.len() as u64,
+                    size: bytes.len() as u64,
+                },
+            );
+        }
+        manifest.tables.insert("todo_projects".to_string(), index);
+        adapter.put(
+            paths::MANIFEST_PATH,
+            encrypt_payload(&serde_json::to_vec(&manifest).unwrap(), &KEY).unwrap(),
+        );
+
+        let result = pull_all(
+            &pool,
+            &crypto,
+            &store,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+        )
+        .await
+        .unwrap();
+        assert!(result.downloaded_chunks >= 1);
+        let (title,): (String,) =
+            sqlx::query_as("SELECT title FROM todo_projects WHERE uuid='remote-gen'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(title, "新代次标题");
+        assert!(
+            adapter
+                .downloads
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|p| !p.starts_with("tables/") && !p.starts_with("tombstones/")),
+            "新代次 pull 不得回退读遗留布局路径: {:?}",
+            adapter.downloads.lock().unwrap()
+        );
     }
 
     #[tokio::test]
@@ -863,7 +926,7 @@ mod tests {
         };
         let bytes = serde_json::to_vec(&payload).unwrap();
         adapter.put(
-            &paths::tombstone_bucket_path("todo_projects", &bucket),
+            &paths::tombstone_bucket_path("todo_projects", &bucket, 0),
             encrypt_payload(&bytes, &KEY).unwrap(),
         );
         let fp = crate::cloud_sync::compute_fingerprint(
@@ -937,7 +1000,7 @@ mod tests {
             tombstones: tombstones.clone(),
         };
         adapter.put(
-            &paths::tombstone_bucket_path("todo_projects", &bucket),
+            &paths::tombstone_bucket_path("todo_projects", &bucket, 0),
             encrypt_payload(&serde_json::to_vec(&body).unwrap(), &KEY).unwrap(),
         );
         let fp = crate::cloud_sync::compute_fingerprint(
@@ -1026,7 +1089,7 @@ mod tests {
         };
         let bytes = serde_json::to_vec(&payload).unwrap();
         adapter.put(
-            &paths::table_bucket_path("todo_projects", 0),
+            &paths::table_bucket_path("todo_projects", 0, 0),
             encrypt_payload(&bytes, &KEY).unwrap(),
         );
         manifest.tables.insert(

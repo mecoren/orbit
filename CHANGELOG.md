@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### 云同步一致性、容错与代次命名空间 rekey（2026-12-30）
+
+- **水位线与账本纪律**：Pull 失败跳过的表在 Push 侧同样阻断 `last_pushed_clock_ms` 推进，防止行数不变的本轮编辑被误判干净而永久漏传；冲突恢复（`restore_conflict`）仅允许 `unresolved` 状态，杜绝已处置冲突二次覆盖当前行；`sync_configs` 保存/更新激活互斥与软删除清理凭据/会话令牌收口到同一事务语义。
+- **密钥与加密配置**：v1 改密后通过 `cloud_sync_api::upload_crypto_bundle` 上传新 `crypto/config`；本地仅升级 KDF 迭代（如 200k → 600k、Data Key 未变）而云端 bundle 陈旧时，识别同一 Data Key 并用本地新 meta 自愈云端，绕开 F33 非降级守卫死锁；v2 bundle 导入补确定性派生一致性校验，损坏 `sync_crypto_meta.json` 复制留证而非挪走原文件，避免误判未设置密码后重新 init。
+- **rekey 代次命名空间原子化**：`Manifest` 新增 `generation`（缺省 0 沿用 `tables/`、`tombstones/` 遗留路径；非 0 代次使用 `gen/{generation}/tables|tombstones/...`）。rekey（force）把全部数据桶与墓碑写入全新随机代次，全部表成功后才 CAS 切换清单 `generation`，再按切换前路径快照尽力清理旧代次与遗留对象——移除「覆盖前把旧密文常驻内存备份 + 失败尽力回滚上传」的旧方案，持续断网时旧清单与旧代次天然原样可用；同时修复 force 轮误按旧水位线裁掉刚写入新代次墓碑桶的问题。Pull、空桶核对、孤儿桶 GC、墓碑回收与云端附件引用扫描全部按清单代次寻址。
+- **传输协议与备份容错**：GET 请求纳入响应头总超时且响应体读取失败标可重试；S3 CompleteMultipartUpload HTTP 200 但响应体含 `<Error>` 时判失败并 Abort，HEAD 错误头分类时钟偏差/限流、分片 `assets_parts` 的 `head.json` 不计入密文体积也不误标 Both；WebDAV PROPFIND 409 归一为不存在/空目录，消除 href 二次解码破坏字面 `%20` 并归一 `list_assets` 的整条 `display_name`；`backup_prefs` 在加密文件缺失或仅 CEK 不可用时才回退明文，非 CEK IO 错误上抛并原子写明文；v2 备份恢复（`import_full_sync_backup` 的 v2 分支）补齐失效本地同步账本，并移除 `write_records` 误拒超大单条记录的校验（`read_records` 本就以换行符聚合跨帧行，超大记录可跨有界帧安全往返；帧明文上限读侧硬顶与截断帧序号校验保留）。
+- **回归用例**：补齐 S3 Complete 200 `<Error>` + Abort、WebDAV 409 / 二次解码 / `list_assets` display_name 归一、GET 响应头超时、v1 包装上传云端路径与可解性、200k 陈旧云端配置自愈、代次 rekey 失败保旧内容且重试原子切换、rekey 墓碑保留、`Pull` 新代次寻址、`restore_conflict` 已处置守卫、偏好明文降级边界与 `sync_configs` 全字段 SQL 往返用例；此前已补 `skipped_table_does_not_advance_push_watermark`、失败表水位线不推进与 Pull 失败不推进 `last_pulled_at` 用例。
+
 ### CMP 第四十八轮端到端交付：依赖最新线 / 参考交互 2 / 运行时性能 5.0（2026-12-30）
 
 - **依赖最新线**：Miuix 全家桶 `0.9.5-rc06 → 0.9.5-rc07`（Maven Central 2026-12-29，7 模块同版本），其余依赖线上核验均最新稳定线；新增 `scripts/deps-check.mjs` 依赖新鲜度巡检（SemVer 预发布排序/稳定与预发布通道规则/7 模块版本交集/fail-closed，18 项正负向自检），`--check` 实跑 13 项 `DEPS_LATEST_OK`；`parity-report` 13→**14 项**门禁、`mobile-cmp-nightly.yml` 每日实跑 `deps-check --check`、`release-readiness --self-test` 11→**12 项**。

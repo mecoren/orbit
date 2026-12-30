@@ -132,6 +132,13 @@ pub struct Manifest {
     pub layout_version: u32,
     /// 乐观并发版本号：每次成功写入 +1，写入前须匹配读到的值
     pub epoch: u64,
+    /// 表桶/墓碑的代次命名空间（0 = 遗留布局；rekey 写入全新代次后由本字段切换）
+    ///
+    /// 清单是唯一真相源：桶路径由 `(generation, table, bucket)` 共同决定
+    /// （见 `paths::table_bucket_path`）。rekey 把全部数据写到新代次，全部成功后
+    /// 才 CAS 切换清单并把本字段指向新代次；清单切换前的旧代次完全不受影响。
+    #[serde(default)]
+    pub generation: u64,
     /// 最后写入设备（诊断用，不参与裁决）
     pub device_id: String,
     /// 最后写入时间（Unix 毫秒）
@@ -157,6 +164,7 @@ impl Manifest {
         Self {
             layout_version: LAYOUT_VERSION,
             epoch: 0,
+            generation: 0,
             device_id: device_id.to_string(),
             updated_at: 0,
             tables: BTreeMap::new(),
@@ -438,6 +446,7 @@ mod tests {
         let m: Manifest = serde_json::from_str(LEGACY).unwrap();
         assert_eq!(m.epoch, 7);
         assert_eq!(m.devices["dev-old"].app_version, "", "缺字段即版本未知");
+        assert_eq!(m.generation, 0, "存量清单无 generation 字段 → 遗留代次 0");
         assert_eq!(
             m.devices["dev-old"].last_pulled_at, 0,
             "F52：存量清单无 last_pulled_at → 0（水位线归 0，保守不回收）"

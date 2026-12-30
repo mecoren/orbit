@@ -208,15 +208,13 @@ pub async fn count_conflicts(pool: &SqlitePool, resolution: Option<String>) -> C
 pub async fn restore_conflict(pool: &SqlitePool, id: i64) -> CoreResult<i64> {
     let mut tx = pool.begin().await?;
 
-    let conflict: Option<SyncConflict> = sqlx::query_as(
-        "SELECT * FROM sync_conflicts WHERE id = ? AND resolution = 'unresolved'",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let conflict = conflict.ok_or_else(|| {
-        CoreError::NotFound(format!("sync_conflict id={id} 不存在或已处置"))
-    })?;
+    let conflict: Option<SyncConflict> =
+        sqlx::query_as("SELECT * FROM sync_conflicts WHERE id = ? AND resolution = 'unresolved'")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let conflict = conflict
+        .ok_or_else(|| CoreError::NotFound(format!("sync_conflict id={id} 不存在或已处置")))?;
 
     let table = conflict.table_name.clone();
     if !SYNCABLE_TABLES.contains(&table.as_str()) {
@@ -484,6 +482,46 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    /// 已处置（restored/dismissed）的冲突不得再次恢复覆盖当前行
+    #[tokio::test]
+    async fn restore_rejects_already_resolved_conflict() {
+        let pool = setup().await;
+        sqlx::query(
+            "INSERT INTO todo_projects (uuid, title, is_deleted, created_at, updated_at, version)
+             VALUES ('p-1', '远端标题', 0, 1, 200, 3)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        insert_conflict_in_tx(&mut tx, &snapshot_local_lost())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let id = list_conflicts(&pool, None, 10, 0).await.unwrap()[0].id;
+
+        restore_conflict(&pool, id).await.unwrap();
+        // 恢复后用户继续编辑了该行
+        sqlx::query("UPDATE todo_projects SET title = '后续修改' WHERE uuid = 'p-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let err = restore_conflict(&pool, id)
+            .await
+            .expect_err("已处置冲突不得再次恢复（否则陈旧败方内容会覆盖新的本地编辑）");
+        assert!(
+            err.to_string().contains("已处置") || err.to_string().contains("不存在"),
+            "错误信息应说明冲突已处置: {err}"
+        );
+        let (title,): (String,) =
+            sqlx::query_as("SELECT title FROM todo_projects WHERE uuid = 'p-1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(title, "后续修改", "二次恢复被拒后当前行内容不得被改写");
     }
 
     #[tokio::test]

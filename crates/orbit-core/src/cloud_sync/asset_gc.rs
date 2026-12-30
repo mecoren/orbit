@@ -91,7 +91,7 @@ pub async fn collect_cloud_referenced_hashes(
     };
 
     for bucket in index.chunks.keys() {
-        let path = paths::table_bucket_path(ATTACHMENT_LINK_TABLE, *bucket);
+        let path = paths::table_bucket_path(ATTACHMENT_LINK_TABLE, *bucket, manifest.generation);
         let bytes = adapter
             .download(&path)
             .await
@@ -186,9 +186,9 @@ pub async fn delete_cloud_assets(
 
     for hash in hashes {
         if !crate::crypto::sha256::is_sha256_hex(hash) {
-            result
-                .errors
-                .push(format!("拒绝非法附件 hash（需 64 位小写 sha256 hex）: {hash}"));
+            result.errors.push(format!(
+                "拒绝非法附件 hash（需 64 位小写 sha256 hex）: {hash}"
+            ));
             continue;
         }
         if referenced.contains(hash) {

@@ -3093,7 +3093,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|data| data.sync_config.is_some())
         {
-            self.sync_change_at = Some(self.anim_t + 2.0);
+            self.sync_change_at = Some(self.anim_t + 5.0);
         }
         self.busy = true;
         self.last_reload_started = Some(std::time::Instant::now());
@@ -3173,7 +3173,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|data| data.sync_config.is_some())
         {
-            self.sync_change_at = Some(self.anim_t + 5.0);
+            self.sync_change_at = Some(self.anim_t + 2.0);
         }
         self.busy = true;
         self.last_reload_started = Some(std::time::Instant::now());
@@ -13610,12 +13610,14 @@ impl State {
             Msg::PushOnlyDone(result) => {
                 // 后台仅推送：成功不打扰；失败提示并记日志（密钥不匹配已在 spawn 里转 SyncOutcome）。
                 if let Err(error) = result {
-                    log::warn!("[sync-on-change] push 失败: {error}");
-                    self.push_toast(
-                        format!("同步失败：{error}"),
-                        None,
-                        crate::state::ToastKind::Error,
-                    );
+                    if !error.contains("[cancelled]") {
+                        log::warn!("[sync-on-change] push 失败: {error}");
+                        self.push_toast(
+                            format!("同步失败：{error}"),
+                            None,
+                            crate::state::ToastKind::Error,
+                        );
+                    }
                 }
                 self.sync_running = false;
             }

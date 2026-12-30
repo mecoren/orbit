@@ -245,15 +245,26 @@ async fn push_all_impl(
 
     let mut result = PushResult::default();
     let mut cas_attempt = 0u32;
-    // P0-2：force（rekey）轮原地覆盖分桶前的旧对象备份，任一表失败/取消/清单
-    // 未落定时按逆序恢复，避免留下「新 Key 分桶 + 旧 Key 清单」的混合态。
-    let mut force_rollbacks: Vec<(String, Option<Bytes>)> = Vec::new();
+    // 代次命名空间（rekey 原子化）：force 轮把全部表桶/墓碑写到**全新代次**
+    // 前缀下，旧代次对象在清单 CAS 切换成功前完全不被改动，因此不需要
+    // 「覆盖前备份 + 失败回滚」——持续断网也只会留下无害的新代次孤儿对象。
+    // 新代次在循环外确定一次，CAS 重试复用同一批已上传对象。
+    let rekey_generation = force.then(next_rekey_generation);
+    // 旧代次清理候选快照必须在写入新代次之前采集（见 gc 函数文档）。
+    let rekey_cleanup_paths = match rekey_generation {
+        Some(generation) => {
+            Some(crate::cloud_sync::gc::collect_rekey_old_object_paths(adapter, generation).await)
+        }
+        None => None,
+    };
 
     loop {
         // 1. 读远端清单（顺带拿并发令牌与原始密文，后者用于保留回滚点）
         //    F64：force（rekey）轮容忍「清单用当前 Key 解不开」→ 空清单起步
         let (remote_manifest, remote_token, remote_raw) =
             read_remote_manifest_opt(adapter, &data_key, force).await?;
+        // 非 rekey 轮沿用远端清单的代次；rekey 轮一律写全新的隔离代次。
+        let target_generation = rekey_generation.unwrap_or(remote_manifest.generation);
 
         // 2. 空数据覆盖守卫（远端有数据 + 本地全空 + 曾同步过 → 阻断）
         guard_against_empty_overwrite(db_pool, &state, &remote_manifest).await?;
@@ -261,6 +272,9 @@ async fn push_all_impl(
         // 3. 逐表差量计算 + 上传（每轮重算，保证 CAS 冲突后基于新清单收敛）
         let mut attempt = PushResult::default();
         let mut new_manifest = remote_manifest.clone();
+        if force {
+            new_manifest.generation = target_generation;
+        }
         let mut outcomes: Vec<Result<TableOutcome, TableError>> = Vec::with_capacity(tables.len());
         for (idx, table) in tables.iter().enumerate() {
             // F36：模块名与显示名按表定位，不再硬编码单模块文案
@@ -282,7 +296,7 @@ async fn push_all_impl(
                     force,
                     scan,
                     &state.undeletable_chunks,
-                    &mut force_rollbacks,
+                    target_generation,
                 )
                 .await,
             );
@@ -326,9 +340,6 @@ async fn push_all_impl(
 
         // N33：取消优先于表级错误隔离——取消属于用户主动操作，不能被包成普通失败
         if adapter.is_cancelled() {
-            if force && !force_rollbacks.is_empty() {
-                restore_force_rollbacks(adapter, &force_rollbacks).await;
-            }
             return Err(CloudSyncError::Cancelled {
                 message: "用户取消同步".to_string(),
             });
@@ -336,9 +347,6 @@ async fn push_all_impl(
 
         // 全部表失败：不上传清单（避免"说谎的清单"）
         if !tables.is_empty() && attempt.failed_modules as usize == tables.len() {
-            if force && !force_rollbacks.is_empty() {
-                restore_force_rollbacks(adapter, &force_rollbacks).await;
-            }
             return Err(CloudSyncError::Other {
                 message: format!(
                     "全部 {} 张表 push 失败，未更新清单: {:?}",
@@ -349,22 +357,15 @@ async fn push_all_impl(
         }
 
         // F49（2026-09-30 第六轮）：rekey 必须「全表成功才换清单」。
-        // 清单用**新** Data Key 加密，而失败表的分桶对象仍是**旧** Key 密文
-        // （对象路径由桶号决定、非内容寻址，force 是原地覆盖）——清单一旦落盘
-        // 就是「新 Key 清单指向旧 Key 分桶」的混合态，全体设备（含本机）解密
-        // 失败被引到恢复页。故此检查必须在**写清单之前**：此前它放在
-        // `engine::rekey_cloud_reencrypt_inner` 里，位于本函数返回之后，防线落空。
+        // 清单用**新** Data Key 加密，未成功重加密的分桶在旧代次仍是**旧** Key
+        // 密文；虽然代次隔离保证旧清单/旧代次不被污染，但若把未完成的表从清单
+        // 剔除或保留旧条目，仍会造成数据缺失/混合索引。故此检查必须在写清单之前。
         if require_all_tables_ok && attempt.failed_modules > 0 {
-            // P0-2：把本轮已被新 Key 覆盖的桶恢复成旧密文，云端保持「旧 Key 清单 +
-            // 旧 Key 分桶」的一致性（否则壳层回滚密码后仍解不开被覆盖的桶）。
-            if !force_rollbacks.is_empty() {
-                restore_force_rollbacks(adapter, &force_rollbacks).await;
-            }
             return Err(CloudSyncError::Other {
                 message: format!(
                     "rekey 全量重传有 {} 个模块失败，已在写入清单前中断（云端清单与 config \
-                     仍为旧 Key，已重加密的分桶待重试覆盖）: {:?}",
-                    attempt.failed_modules, attempt.errors
+                     仍为旧 Key，新代次 {} 的对象未被任何清单引用，旧代次保持原样）: {:?}",
+                    attempt.failed_modules, target_generation, attempt.errors
                 ),
             });
         }
@@ -419,14 +420,18 @@ async fn push_all_impl(
         //    墓碑水位线回收：先从清单剔除「早于所有设备检查点」的墓碑分桶，
         //    对象删除放在清单上传成功之后（顺序见 gc 模块文档）。
         //    F52：只回收「上一版清单里已存在」的桶——本轮新建的墓碑豁免一轮。
-        let expired_tombstones =
-            crate::cloud_sync::gc::prune_expired_tombstones(&mut new_manifest, &remote_manifest);
+        // rekey（force）轮所有墓碑都是本轮在新代次重写的，不得按旧清单的
+        // 设备水位线把刚上传的新代次墓碑桶裁掉（旧代次整体由收尾清理删除）。
+        let expired_tombstones = if force {
+            Vec::new()
+        } else {
+            crate::cloud_sync::gc::prune_expired_tombstones(&mut new_manifest, &remote_manifest)
+        };
         new_manifest.epoch = remote_manifest.epoch + 1;
         new_manifest.device_id = device_id.to_string();
         new_manifest.updated_at = now_ms();
         // 本次写入的唯一令牌：写入后回读必须同时匹配 epoch / device_id / token
-        let write_token =
-            crate::crypto::sha256::sha256_hex(&crate::crypto::random_bytes(16));
+        let write_token = crate::crypto::sha256::sha256_hex(&crate::crypto::random_bytes(16));
         new_manifest.write_token = Some(write_token.clone());
         // F52：`last_synced_at` 仅作诊断（本次 push 时刻）；水位线依据是本机账本里
         // 记录的「最后一次成功 pull 时刻」——push_only/rekey 不 pull，故不会抬高它
@@ -483,10 +488,6 @@ async fn push_all_impl(
                     "{reason}：并发冲突重试 {cas_attempt} 次仍未成功，本轮保留本地待下轮同步"
                 );
                 log::warn!("[push] {msg}");
-                // 清单未落定：force 轮已覆盖的桶必须回滚，否则留下新旧 Key 混合态
-                if force && !force_rollbacks.is_empty() {
-                    restore_force_rollbacks(adapter, &force_rollbacks).await;
-                }
                 result.pushed_chunks += attempt.pushed_chunks;
                 result.pushed_tombstones += attempt.pushed_tombstones;
                 // 分桶已上传但清单未落定：模块计数与分桶计数保持一致，
@@ -515,8 +516,12 @@ async fn push_all_impl(
 
         // 6. 清单已上新版：现在可以安全删除不再被引用的墓碑对象
         if !expired_tombstones.is_empty() {
-            let gc =
-                crate::cloud_sync::gc::delete_expired_buckets(adapter, &expired_tombstones).await;
+            let gc = crate::cloud_sync::gc::delete_expired_buckets(
+                adapter,
+                &expired_tombstones,
+                target_generation,
+            )
+            .await;
             log::info!(
                 "[push] 墓碑回收：剔除 {} 个分桶，实际删除 {} 个",
                 expired_tombstones.len(),
@@ -527,13 +532,31 @@ async fn push_all_impl(
 
         // 6b. N39：新清单已不再引用这些空桶 → 删除其云端对象（同一顺序约束）
         if !attempt_removed.is_empty() {
-            let gc = crate::cloud_sync::gc::delete_orphan_chunks(adapter, &attempt_removed).await;
+            let gc = crate::cloud_sync::gc::delete_orphan_chunks(
+                adapter,
+                &attempt_removed,
+                target_generation,
+            )
+            .await;
             log::info!(
                 "[push] 空桶收口：剔除 {} 个已清空分桶，实际删除 {} 个云端对象",
                 attempt_removed.len(),
                 gc.deleted_buckets
             );
             result.errors.extend(gc.errors);
+        }
+
+        // 6c. rekey 原子化收尾：清单已切到新代次，现在清理切换前快照到的旧代次
+        //     与遗留布局对象。失败只进 errors/日志——旧对象已无清单引用，不影响
+        //     新代次正确性；遗留对象会在下一次 rekey 快照中被再次纳入清理。
+        if let Some(old_paths) = &rekey_cleanup_paths {
+            let cleanup = crate::cloud_sync::gc::delete_rekey_old_objects(adapter, old_paths).await;
+            log::info!(
+                "[rekey] 旧代次清理：候选 {} 个对象，实际删除 {} 个",
+                old_paths.len(),
+                cleanup.deleted_buckets
+            );
+            result.errors.extend(cleanup.errors);
         }
 
         let mut next_state = state.clone();
@@ -696,7 +719,7 @@ async fn build_table_outcome(
     force: bool,
     scan: Option<&LocalBucketScan>,
     undeletable_known: &BTreeMap<String, BTreeMap<u32, String>>,
-    force_rollbacks: &mut Vec<(String, Option<Bytes>)>,
+    target_generation: u64,
 ) -> Result<TableOutcome, TableError> {
     // F64（2026-10-01 第六轮）：force（rekey）轮索引**不以远端清单为底**。
     // 「远端有、本机无」的桶条目对应的云端对象仍是旧 Key 密文（本机没拉到过、
@@ -823,20 +846,12 @@ async fn build_table_outcome(
             table: table.to_string(),
             message: e.to_string(),
         })?;
-        let bucket_path = paths::table_bucket_path(table, chunk.bucket);
+        let bucket_path = paths::table_bucket_path(table, chunk.bucket, target_generation);
         let encrypted = encrypt_bucket_payload(&payload, data_key, &bucket_path, bind_aad)
             .map_err(|e| TableError {
                 table: table.to_string(),
                 message: e.to_string(),
             })?;
-        if force {
-            force_backup_existing(adapter, &bucket_path, force_rollbacks)
-                .await
-                .map_err(|msg| TableError {
-                    table: table.to_string(),
-                    message: msg,
-                })?;
-        }
         adapter
             .upload(&bucket_path, &encrypted)
             .await
@@ -910,20 +925,12 @@ async fn build_table_outcome(
                 table: table.to_string(),
                 message: e.to_string(),
             })?;
-            let bucket_path = paths::table_bucket_path(table, chunk.bucket);
+            let bucket_path = paths::table_bucket_path(table, chunk.bucket, target_generation);
             let encrypted = encrypt_bucket_payload(&payload, data_key, &bucket_path, bind_aad)
                 .map_err(|e| TableError {
                     table: table.to_string(),
                     message: e.to_string(),
                 })?;
-            if force {
-                force_backup_existing(adapter, &bucket_path, force_rollbacks)
-                    .await
-                    .map_err(|msg| TableError {
-                        table: table.to_string(),
-                        message: msg,
-                    })?;
-            }
             adapter
                 .upload(&bucket_path, &encrypted)
                 .await
@@ -977,7 +984,16 @@ async fn build_table_outcome(
                 undeletable.insert(bucket, fp);
                 continue;
             }
-            match bucket_fully_deleted_locally(db_pool, adapter, data_key, table, bucket).await {
+            match bucket_fully_deleted_locally(
+                db_pool,
+                adapter,
+                data_key,
+                table,
+                bucket,
+                target_generation,
+            )
+            .await
+            {
                 Ok(true) => {
                     log::info!(
                         "[push] 空桶收口：{table} 桶 {bucket} 内行本机全已删（墓碑在），\
@@ -1042,20 +1058,12 @@ async fn build_table_outcome(
                 table: table.to_string(),
                 message: e.to_string(),
             })?;
-            let bucket_path = paths::tombstone_bucket_path(table, &bucket);
+            let bucket_path = paths::tombstone_bucket_path(table, &bucket, target_generation);
             let encrypted = encrypt_bucket_payload(&bytes, data_key, &bucket_path, bind_aad)
                 .map_err(|e| TableError {
                     table: table.to_string(),
                     message: e.to_string(),
                 })?;
-            if force {
-                force_backup_existing(adapter, &bucket_path, force_rollbacks)
-                    .await
-                    .map_err(|msg| TableError {
-                        table: table.to_string(),
-                        message: msg,
-                    })?;
-            }
             adapter
                 .upload(&bucket_path, &encrypted)
                 .await
@@ -1131,8 +1139,9 @@ async fn bucket_fully_deleted_locally(
     data_key: &[u8],
     table: &str,
     bucket: u32,
+    generation: u64,
 ) -> Result<bool, CloudSyncError> {
-    let path = paths::table_bucket_path(table, bucket);
+    let path = paths::table_bucket_path(table, bucket, generation);
     let raw = match adapter.download(&path).await {
         Ok(bytes) => bytes,
         // 对象已不在（他端清理/人为删过）：不剔除——条目要么被常规差量路径重传，
@@ -1176,56 +1185,18 @@ async fn bucket_fully_deleted_locally(
     Ok(true)
 }
 
-/// force（rekey）覆盖前备份旧对象密文（首次覆盖该路径时记录）
+/// 为 rekey 选择全新的代次命名空间编号
 ///
-/// 备份失败（非 404）必须中止该表，宁可不覆盖也不能失去回滚能力。
-async fn force_backup_existing(
-    adapter: &dyn SyncAdapter,
-    path: &str,
-    rollbacks: &mut Vec<(String, Option<Bytes>)>,
-) -> Result<(), String> {
-    if rollbacks.iter().any(|(p, _)| p == path) {
-        return Ok(());
+/// 取 64 位随机非零值：不依赖旧清单可读（rekey 场景旧清单通常用旧 Key 加密，
+/// 本机解不开，无法从旧清单读到旧代次），且不同设备并发 rekey 撞号概率可忽略。
+fn next_rekey_generation() -> u64 {
+    let bytes = crate::crypto::random_bytes(8);
+    let mut buf = [0u8; 8];
+    for (dst, src) in buf.iter_mut().zip(bytes.iter()) {
+        *dst = *src;
     }
-    match adapter.download(path).await {
-        Ok(bytes) => {
-            rollbacks.push((path.to_string(), Some(bytes)));
-            Ok(())
-        }
-        Err(e) if sync_error_is_not_found(&e) => {
-            rollbacks.push((path.to_string(), None));
-            Ok(())
-        }
-        Err(e) => Err(format!("备份旧对象 {path} 失败，拒绝覆盖: {e}")),
-    }
-}
-
-/// 兼容历史/mock 适配器用 Network 文案表达 404 的口径（真实适配器已是 NotFound 变体）
-fn sync_error_is_not_found(e: &crate::sync::error::SyncError) -> bool {
-    e.is_not_found() || {
-        let msg = e.to_string();
-        msg.contains("404") || msg.contains("资源不存在")
-    }
-}
-
-/// 逆序恢复 force 轮被覆盖/新建的桶对象（尽力而为，逐条记日志）
-async fn restore_force_rollbacks(adapter: &dyn SyncAdapter, rollbacks: &[(String, Option<Bytes>)]) {
-    for (path, old) in rollbacks.iter().rev() {
-        match old {
-            Some(bytes) => {
-                if let Err(e) = adapter.upload(path, bytes).await {
-                    log::error!("[rekey] 回滚旧对象 {path} 失败: {e}");
-                }
-            }
-            None => {
-                if let Err(e) = adapter.delete(path).await
-                    && !e.is_not_found()
-                {
-                    log::error!("[rekey] 回滚删除新建对象 {path} 失败: {e}");
-                }
-            }
-        }
-    }
+    let raw = u64::from_be_bytes(buf);
+    if raw == 0 { 1 } else { raw }
 }
 
 /// 表级错误（错误隔离单元）
@@ -1390,7 +1361,7 @@ mod tests {
     use super::*;
     use crate::cloud_sync::progress::NoopProgressSender;
     use crate::sync::error::SyncError;
-    use crate::sync_adapters::traits::{UploadOutcome, UploadPrecondition};
+    use crate::sync_adapters::traits::{RemoteFile, UploadOutcome, UploadPrecondition};
     use async_trait::async_trait;
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -1504,6 +1475,25 @@ mod tests {
         }
         async fn list_assets(&self, _assets_dir: &str) -> Result<Vec<String>, SyncError> {
             Ok(Vec::new())
+        }
+        async fn list_all_files(&self, base_path: &str) -> Result<Vec<RemoteFile>, SyncError> {
+            // 与生产适配器同口径：返回相对 base_path 的后代路径（含 `/`），
+            // 供 rekey 旧代次快照/清理与孤儿 GC 在测试中真实生效。
+            let prefix = format!("{}/", base_path.trim_end_matches('/'));
+            let files = self.files.lock().unwrap();
+            let mut listed: Vec<RemoteFile> = files
+                .iter()
+                .filter_map(|(path, data)| {
+                    path.strip_prefix(&prefix).map(|rest| RemoteFile {
+                        name: rest.to_string(),
+                        size: data.len() as u64,
+                        last_modified: 1,
+                        etag: None,
+                    })
+                })
+                .collect();
+            listed.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(listed)
         }
         async fn download_with_token(
             &self,
@@ -1976,7 +1966,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.pushed_chunks, 1, "只该重传脏行所在的那个桶");
-        let path = paths::table_bucket_path("todo_projects", dirty_bucket);
+        let path = paths::table_bucket_path("todo_projects", dirty_bucket, 0);
         let raw = adapter.get(&path).expect("云端应有该桶对象");
         let plain = decrypt_bucket_payload(&raw, &[7u8; 32], &path).unwrap();
         let actual: ChunkPayload = serde_json::from_slice(&plain).unwrap();
@@ -2111,7 +2101,7 @@ mod tests {
         assert_ne!(uuid_a, uuid_b);
         let bucket = crate::cloud_sync::chunk::bucket_of_uuid(&uuid_a);
         assert_eq!(bucket, crate::cloud_sync::chunk::bucket_of_uuid(&uuid_b));
-        let path = paths::table_bucket_path("todo_projects", bucket);
+        let path = paths::table_bucket_path("todo_projects", bucket, 0);
 
         for uuid in [&uuid_a, &uuid_b] {
             sqlx::query(
@@ -2214,7 +2204,7 @@ mod tests {
         let (pool, crypto, store, _tmp) = env().await;
         let (uuid_a, uuid_b) = same_bucket_pair();
         let bucket = crate::cloud_sync::chunk::bucket_of_uuid(&uuid_a);
-        let path = paths::table_bucket_path("todo_projects", bucket);
+        let path = paths::table_bucket_path("todo_projects", bucket, 0);
         let data_key = [7u8; 32];
 
         for uuid in [&uuid_a, &uuid_b] {
@@ -2689,11 +2679,24 @@ mod tests {
         .await
         .unwrap();
 
+        let (old_manifest, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        let old_bucket = *old_manifest.tables["todo_projects"]
+            .chunks
+            .keys()
+            .next()
+            .expect("首推必须产生 todo_projects 桶");
+        let old_bucket_path = paths::table_bucket_path("todo_projects", old_bucket, 0);
+        assert!(adapter.get(&old_bucket_path).is_some());
+
+        // 与 engine::rekey_cloud_reencrypt 一致：rekey 前清空账本（用全新账本项目
+        // 目录同时避开当前沙箱对覆盖已有文件的限制）
+        let rekey_tmp = tempfile::TempDir::new().unwrap();
+        let rekey_store = SyncStateStore::new(rekey_tmp.path());
         adapter.uploads.lock().unwrap().clear();
         let result = push_all_force_full(
             &pool,
             &crypto,
-            &store,
+            &rekey_store,
             &adapter,
             &NoopProgressSender,
             SyncOrigin::Manual,
@@ -2711,8 +2714,30 @@ mod tests {
         assert!(result.manifest_written, "force 下清单必须重写");
         let uploads = adapter.uploads.lock().unwrap().clone();
         assert!(
-            uploads.iter().any(|p| p.starts_with("tables/")),
-            "分桶必须实际上传: {uploads:?}"
+            uploads
+                .iter()
+                .any(|p| p.starts_with("gen/") && p.contains("/tables/todo_projects/")),
+            "rekey 必须把分桶写到全新代次命名空间: {uploads:?}"
+        );
+        let (new_manifest, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        assert_ne!(
+            new_manifest.generation, old_manifest.generation,
+            "rekey 后清单必须切到新代次"
+        );
+        assert!(
+            adapter
+                .get(&paths::table_bucket_path(
+                    "todo_projects",
+                    old_bucket,
+                    new_manifest.generation,
+                ))
+                .is_some(),
+            "新代次对象必须在清单引用路径上可读"
+        );
+        assert!(
+            adapter.get(&old_bucket_path).is_none(),
+            "清单切换成功后旧代次对象必须被清理: {:?}",
+            adapter.deletes()
         );
     }
 
@@ -2731,8 +2756,14 @@ mod tests {
         .unwrap();
         let adapter = MemAdapter::new();
         push_all(
-            &pool, &crypto, &store, &adapter, &NoopProgressSender,
-            SyncOrigin::Manual, "dev-1", &[],
+            &pool,
+            &crypto,
+            &store,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-1",
+            &[],
         )
         .await
         .unwrap();
@@ -2746,8 +2777,14 @@ mod tests {
             .await
             .unwrap();
         let skipped = push_all(
-            &pool, &crypto, &store, &adapter, &NoopProgressSender,
-            SyncOrigin::Manual, "dev-1", &["todo_projects".to_string()],
+            &pool,
+            &crypto,
+            &store,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-1",
+            &["todo_projects".to_string()],
         )
         .await
         .unwrap();
@@ -2761,13 +2798,24 @@ mod tests {
         // 下轮不再跳过时必须重传该桶
         adapter.uploads.lock().unwrap().clear();
         push_all(
-            &pool, &crypto, &store, &adapter, &NoopProgressSender,
-            SyncOrigin::Manual, "dev-1", &[],
+            &pool,
+            &crypto,
+            &store,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-1",
+            &[],
         )
         .await
         .unwrap();
         assert!(
-            adapter.uploads.lock().unwrap().iter().any(|p| p.starts_with("tables/todo_projects/")),
+            adapter
+                .uploads
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.starts_with("tables/todo_projects/")),
             "恢复后必须重新上传该桶"
         );
     }
@@ -2855,10 +2903,8 @@ mod tests {
         );
     }
 
-    /// F49（2026-09-30 第六轮）：rekey 全量重传任一表失败必须在**写清单之前**中断
-    ///
-    /// 否则云端会出现「新 Key 清单 + 旧 Key 分桶」的混合态（分桶路径由桶号决定、
-    /// 非内容寻址，force 是原地覆盖），全体设备含本机一律 `KeyMismatch`。
+    /// F49 + 代次隔离：rekey 全量重传任一表失败必须在**写清单之前**中断，
+    /// 旧代次桶与旧清单保持原样。
     #[tokio::test]
     async fn force_push_aborts_before_manifest_when_a_table_fails() {
         let (pool, crypto, store, _tmp) = env().await;
@@ -2882,6 +2928,14 @@ mod tests {
         .await
         .unwrap();
         let (before, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        let old_bucket = *before.tables["todo_projects"]
+            .chunks
+            .keys()
+            .next()
+            .expect("首推必须产生 todo_projects 桶");
+        let old_path = paths::table_bucket_path("todo_projects", old_bucket, 0);
+        let old_cipher = adapter.get(&old_path).expect("旧代次桶对象应存在");
+        let old_raw_manifest = adapter.get(paths::MANIFEST_PATH).expect("旧清单应存在");
 
         *adapter.fail_upload_contains.lock().unwrap() = Some("tables/todo_projects/".to_string());
         adapter.uploads.lock().unwrap().clear();
@@ -2906,12 +2960,27 @@ mod tests {
             !uploads.iter().any(|p| p == paths::MANIFEST_PATH),
             "失败轮次不得写清单: {uploads:?}"
         );
+        assert!(
+            !uploads.iter().any(|p| p == &old_path),
+            "新代次写入不得覆盖旧代次对象: {uploads:?}"
+        );
+        assert_eq!(
+            adapter.get(&old_path).as_ref(),
+            Some(&old_cipher),
+            "失败 rekey 后旧代次桶内容必须原样保留（无需回滚上传）"
+        );
+        assert_eq!(
+            adapter.get(paths::MANIFEST_PATH).as_ref(),
+            Some(&old_raw_manifest),
+            "失败 rekey 后旧清单密文必须原样保留"
+        );
 
         let (after, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
         assert_eq!(
             after.epoch, before.epoch,
             "清单 epoch 不得推进（否则成新 Key 清单指向旧 Key 分桶）"
         );
+        assert_eq!(after.generation, before.generation, "失败轮不得切换代次");
     }
 
     // ========================================================================
@@ -2947,6 +3016,14 @@ mod tests {
         )
         .await
         .unwrap();
+        let (old_manifest, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        let old_bucket = *old_manifest.tables["todo_projects"]
+            .chunks
+            .keys()
+            .next()
+            .expect("旧世界首推必须产生桶");
+        let old_path = paths::table_bucket_path("todo_projects", old_bucket, 0);
+        assert!(adapter.get(&old_path).is_some());
 
         // 新世界：本机已换新 Key（v2 改密 / 恢复「以本机为准」完成切换），
         // 账本清空（rekey 前置），本地有以本机为准的数据
@@ -2990,6 +3067,26 @@ mod tests {
                 .get("todo_projects")
                 .is_none_or(|t| t.chunks.is_empty()),
             "新清单必须收录本机重加密的桶"
+        );
+        assert_ne!(manifest.generation, 0, "rekey 必须切到非 0 代次命名空间");
+        assert!(
+            adapter.get(&old_path).is_none(),
+            "旧 Key 遗留代次对象必须在清单切换后被清理: {old_path}"
+        );
+        let new_bucket = *manifest.tables["todo_projects"]
+            .chunks
+            .keys()
+            .next()
+            .expect("新清单 todo_projects 必须有桶");
+        assert!(
+            adapter
+                .get(&paths::table_bucket_path(
+                    "todo_projects",
+                    new_bucket,
+                    manifest.generation
+                ))
+                .is_some(),
+            "新代次必须存在清单引用的桶对象"
         );
 
         // 回滚点必须也是新 Key 密文——旧 Key 密文残留即 F64 病灶（N50）
@@ -3050,14 +3147,16 @@ mod tests {
             encrypt_payload(&serde_json::to_vec(&remote).unwrap(), &[7u8; 32]).unwrap(),
         );
         adapter.put(
-            &paths::table_bucket_path("todo_projects", 42),
+            &paths::table_bucket_path("todo_projects", 42, 0),
             vec![0u8; 16],
         );
 
+        let rekey_tmp = tempfile::TempDir::new().unwrap();
+        let rekey_store = SyncStateStore::new(rekey_tmp.path());
         push_all_force_full(
             &pool,
             &crypto,
-            &store,
+            &rekey_store,
             &adapter,
             &NoopProgressSender,
             SyncOrigin::Manual,
@@ -3078,6 +3177,196 @@ mod tests {
         assert!(
             !index.chunks.is_empty(),
             "本机自己的桶必须仍在索引里（不得误伤）"
+        );
+    }
+
+    /// 代次命名空间 rekey：中途持续失败只需保留旧代次（无需回滚上传），
+    /// 恢复后重试成功切清单并清理旧代次
+    #[tokio::test]
+    async fn failed_rekey_preserves_old_generation_and_retry_succeeds_atomically() {
+        let (pool_old, crypto_old, store_old, _t1) = env().await;
+        sqlx::query(
+            "INSERT INTO todo_projects (uuid, title, created_at, updated_at) VALUES ('u1','P',1,1)",
+        )
+        .execute(&pool_old)
+        .await
+        .unwrap();
+        let adapter = MemAdapter::new();
+        push_all(
+            &pool_old,
+            &crypto_old,
+            &store_old,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-1",
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let old_manifest_raw = adapter.get(paths::MANIFEST_PATH).unwrap();
+        let (old_manifest, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        let old_bucket = *old_manifest.tables["todo_projects"]
+            .chunks
+            .keys()
+            .next()
+            .unwrap();
+        let old_path = paths::table_bucket_path("todo_projects", old_bucket, 0);
+        let old_bucket_raw = adapter.get(&old_path).unwrap();
+
+        // 新世界：新 Key + 新数据
+        let pool_new = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./src/db/migrations")
+            .run(&pool_new)
+            .await
+            .unwrap();
+        let tmp_new = tempfile::TempDir::new().unwrap();
+        let crypto_new = SyncCryptoService::new(tmp_new.path());
+        crypto_new.init_with_data_key("pw", &[9u8; 32]).unwrap();
+        let store_new = SyncStateStore::new(tmp_new.path());
+        store_new.clear().unwrap();
+        sqlx::query(
+            "INSERT INTO todo_projects (uuid, title, created_at, updated_at) VALUES ('u2','Q',1,1)",
+        )
+        .execute(&pool_new)
+        .await
+        .unwrap();
+
+        // 注入持续上传失败（模拟断网）：新代次只写了一半
+        *adapter.fail_upload_contains.lock().unwrap() = Some("tables/todo_projects/".to_string());
+        let err = push_all_force_full(
+            &pool_new,
+            &crypto_new,
+            &store_new,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-2",
+            &[],
+        )
+        .await
+        .expect_err("持续失败时 rekey 不得成功");
+        assert!(err.to_string().contains("写入清单前中断"), "{err}");
+        // 旧代次内容与旧清单原样保留，旧 Key 仍能完整读出旧数据（不依赖回滚上传）
+        assert_eq!(
+            adapter.get(paths::MANIFEST_PATH).as_ref(),
+            Some(&old_manifest_raw),
+            "失败不得改动旧清单密文"
+        );
+        assert_eq!(
+            adapter.get(&old_path).as_ref(),
+            Some(&old_bucket_raw),
+            "失败不得覆盖旧代次分桶密文"
+        );
+        let (still_old, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        assert_eq!(still_old.epoch, old_manifest.epoch);
+        assert_eq!(still_old.generation, 0);
+        let old_plain = decrypt_bucket_payload(&old_bucket_raw, &[7u8; 32], &old_path)
+            .expect("旧 Key 仍必须能解开旧代次分桶（内容恢复）");
+        assert!(
+            String::from_utf8_lossy(&old_plain).contains("P"),
+            "旧代次数据内容必须完好"
+        );
+
+        // 恢复网络后重试：成功切到新代次并清理旧代次
+        *adapter.fail_upload_contains.lock().unwrap() = None;
+        let result = push_all_force_full(
+            &pool_new,
+            &crypto_new,
+            &store_new,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-2",
+            &[],
+        )
+        .await
+        .expect("网络恢复后 rekey 重试必须成功");
+        assert!(result.manifest_written);
+        let (new_manifest, _, _) = read_remote_manifest(&adapter, &[9u8; 32]).await.unwrap();
+        assert_ne!(new_manifest.generation, 0);
+        assert!(
+            adapter.get(&old_path).is_none(),
+            "切换成功后旧代次对象必须被清理"
+        );
+        assert!(
+            read_remote_manifest(&adapter, &[7u8; 32]).await.is_err(),
+            "新清单不得再能用旧 Key 解开（无新旧 Key 混合态）"
+        );
+    }
+
+    /// rekey 新代次的墓碑桶不得被旧清单水位线当轮裁掉（旧代次整体清理即可）
+    #[tokio::test]
+    async fn rekey_generation_keeps_rewritten_tombstones_despite_old_watermark() {
+        let (pool, crypto, store, _tmp) = env().await;
+        let deleted_at = 1_600_000_000_000i64; // 2020-09
+        sqlx::query(
+            "INSERT INTO todo_projects (uuid, title, is_deleted, deleted_at, created_at, updated_at, version) \
+             VALUES ('del-1','gone',1,? ,1,?,1)",
+        )
+        .bind(deleted_at)
+        .bind(deleted_at)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let adapter = MemAdapter::new();
+        push_all(
+            &pool,
+            &crypto,
+            &store,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-1",
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let month = crate::cloud_sync::db_loader::local_month_key(deleted_at);
+        let old_tomb_path = paths::tombstone_bucket_path("todo_projects", &month, 0);
+        assert!(adapter.get(&old_tomb_path).is_some());
+
+        // 人为把两台设备检查点推到远高于墓碑月份，使旧水位线判据命中该月份桶
+        let (mut remote, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        remote.touch_device("dev-1", 2_000_000_000_000, 2_000_000_000_000);
+        remote.touch_device("dev-2", 2_000_000_000_000, 2_000_000_000_000);
+        adapter.put(
+            paths::MANIFEST_PATH,
+            encrypt_payload(&serde_json::to_vec(&remote).unwrap(), &[7u8; 32]).unwrap(),
+        );
+
+        let rekey_tmp = tempfile::TempDir::new().unwrap();
+        let rekey_store = SyncStateStore::new(rekey_tmp.path());
+        push_all_force_full(
+            &pool,
+            &crypto,
+            &rekey_store,
+            &adapter,
+            &NoopProgressSender,
+            SyncOrigin::Manual,
+            "dev-1",
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let (after, _, _) = read_remote_manifest(&adapter, &[7u8; 32]).await.unwrap();
+        assert!(
+            after.tombstones["todo_projects"]
+                .buckets
+                .contains_key(&month),
+            "新代次重写出的墓碑桶不得被旧代次水位线裁掉"
+        );
+        let new_tomb_path = paths::tombstone_bucket_path("todo_projects", &month, after.generation);
+        assert!(
+            adapter.get(&new_tomb_path).is_some(),
+            "新代次墓碑对象必须存在: {new_tomb_path}"
+        );
+        assert!(
+            adapter.get(&old_tomb_path).is_none(),
+            "旧代次墓碑对象应在清单切换后统一清理"
         );
     }
 }

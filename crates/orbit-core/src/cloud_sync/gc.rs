@@ -103,13 +103,15 @@ fn collect_expired_from_original(
 /// 删除云端墓碑分桶对象（尽力而为：单个失败只记 errors，不中断）
 ///
 /// 调用时机：**新清单上传成功之后**（见模块级顺序约束）。
+/// `generation` 是这些墓碑桶所属代次（与上传它们的清单一致）。
 pub async fn delete_expired_buckets(
     adapter: &dyn SyncAdapter,
     buckets: &[(String, String)],
+    generation: u64,
 ) -> GcResult {
     let mut result = GcResult::default();
     for (table, bucket) in buckets {
-        let path = paths::tombstone_bucket_path(table, bucket);
+        let path = paths::tombstone_bucket_path(table, bucket, generation);
         match adapter.delete(&path).await {
             Ok(()) => result.deleted_buckets += 1,
             Err(e) if e.is_not_found() => result.deleted_buckets += 1,
@@ -124,10 +126,14 @@ pub async fn delete_expired_buckets(
 /// 与墓碑回收同一模式、同一顺序约束：调用时机必须是**新清单上传成功之后**——
 /// 此时清单已不再引用这些桶，删除对象不会有设备读到「清单引用但对象不存在」。
 /// 剔除判据在 `push::bucket_fully_deleted_locally`（逐行核对，不是行数比对）。
-pub async fn delete_orphan_chunks(adapter: &dyn SyncAdapter, chunks: &[(String, u32)]) -> GcResult {
+pub async fn delete_orphan_chunks(
+    adapter: &dyn SyncAdapter,
+    chunks: &[(String, u32)],
+    generation: u64,
+) -> GcResult {
     let mut result = GcResult::default();
     for (table, bucket) in chunks {
-        let path = paths::table_bucket_path(table, *bucket);
+        let path = paths::table_bucket_path(table, *bucket, generation);
         match adapter.delete(&path).await {
             Ok(()) => result.deleted_buckets += 1,
             Err(e) if e.is_not_found() => result.deleted_buckets += 1,
@@ -145,7 +151,7 @@ fn parse_bucket_name(name: &str) -> Option<u32> {
 
 /// 扫描云端孤儿数据分桶（只读，不删除）
 ///
-/// 遍历每张可同步表的 `tables/{table}/` 目录，返回「清单无引用 + 对象足够旧」
+/// 遍历每张可同步表在当前代次下的目录，返回「清单无引用 + 对象足够旧」
 /// 的 `(表名, 桶号)`。`now_secs` 由调用方传入（便于测试固定时钟）。
 pub async fn scan_orphan_chunks(
     adapter: &dyn SyncAdapter,
@@ -155,7 +161,10 @@ pub async fn scan_orphan_chunks(
 ) -> Result<Vec<(String, u32)>, CloudSyncError> {
     let mut orphans = Vec::new();
     for table in crate::db::sync_registry::SYNCABLE_TABLES {
-        let prefix = format!("tables/{table}");
+        let prefix = match paths::generation_prefix(manifest.generation) {
+            Some(prefix) => format!("{prefix}/{}/{table}", paths::TABLES_DIR),
+            None => format!("{}/{table}", paths::TABLES_DIR),
+        };
         let listed = match adapter.list_all_files(&prefix).await {
             Ok(files) => files,
             // 表目录不存在 = 该表从未上传过，没有孤儿
@@ -199,7 +208,64 @@ pub async fn collect_and_delete_orphan_chunks(
 ) -> Result<GcResult, CloudSyncError> {
     let now = chrono::Utc::now().timestamp();
     let orphans = scan_orphan_chunks(adapter, manifest, min_age_secs, now).await?;
-    Ok(delete_orphan_chunks(adapter, &orphans).await)
+    Ok(delete_orphan_chunks(adapter, &orphans, manifest.generation).await)
+}
+
+/// 列出 rekey 开始前已存在的旧代次/遗留布局对象路径（只列路径，不读内容）
+///
+/// 用于「新代次清单 CAS 切换成功后再清理旧代次」：快照必须在写新代次**之前**
+/// 采集，这样并发另一台的 rekey 在快照之后新建的代次不会被本机误删。
+/// 列举失败只记日志并跳过对应前缀——清理是卫生收尾，不得阻断 rekey。
+pub async fn collect_rekey_old_object_paths(
+    adapter: &dyn SyncAdapter,
+    keep_generation: u64,
+) -> Vec<String> {
+    let keep_prefix = paths::generation_prefix(keep_generation)
+        .map(|prefix| format!("{prefix}/"))
+        .unwrap_or_default();
+    let mut paths = Vec::new();
+    for prefix in [
+        paths::GENERATIONS_DIR,
+        paths::TABLES_DIR,
+        paths::TOMBSTONES_DIR,
+    ] {
+        let listed = match adapter.list_all_files(prefix).await {
+            Ok(files) => files,
+            Err(e) if e.is_not_found() => continue,
+            Err(e) => {
+                log::warn!("[rekey] 列举旧对象前缀 {prefix} 失败（跳过该前缀清理）: {e}");
+                continue;
+            }
+        };
+        for file in listed {
+            if !file.name.ends_with(paths::SYNC_EXTENSION) {
+                continue;
+            }
+            let full = format!("{prefix}/{}", file.name);
+            if prefix == paths::GENERATIONS_DIR && full.starts_with(&keep_prefix) {
+                continue;
+            }
+            paths.push(full);
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// 删除 rekey 切换清单后遗留的旧代次对象（尽力而为，单对象失败只记 errors）
+pub async fn delete_rekey_old_objects(adapter: &dyn SyncAdapter, paths: &[String]) -> GcResult {
+    let mut result = GcResult::default();
+    for path in paths {
+        match adapter.delete(path).await {
+            Ok(()) => result.deleted_buckets += 1,
+            Err(e) if e.is_not_found() => result.deleted_buckets += 1,
+            Err(e) => result
+                .errors
+                .push(format!("删除旧代次对象 {path} 失败: {e}")),
+        }
+    }
+    result
 }
 
 #[cfg(test)]
