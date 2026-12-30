@@ -240,7 +240,8 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
-        let (labels, label_total) = self.task_labels_shared(id);
+        let labels = self.task_labels_shared(id);
+        let label_total = labels.total;
         let has_reminder = self
             .snapshot
             .as_ref()

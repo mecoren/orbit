@@ -4658,18 +4658,21 @@ impl Render for OrbitApp {
                 .as_ref()
                 .is_some_and(|prev| std::rc::Rc::ptr_eq(prev, &indices));
             if !unchanged {
-                let live: HashSet<i64> = self
-                    .snapshot
-                    .as_ref()
-                    .map(|snapshot| {
-                        indices
-                            .iter()
-                            .filter_map(|index| snapshot.tasks.get(*index))
-                            .map(|task| task.id)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.selected_ids.retain(|id| live.contains(id));
+                // 选中集通常远小于可见集：只在可见下标里筛出仍存活的选中 id
+                // （HashSet 容量 = 选中数），不为 10 万行整表建 HashSet。
+                if let Some(snapshot) = self.snapshot.as_ref() {
+                    let mut live: HashSet<i64> = HashSet::with_capacity(self.selected_ids.len());
+                    for &index in indices.iter() {
+                        if let Some(task) = snapshot.tasks.get(index)
+                            && self.selected_ids.contains(&task.id)
+                        {
+                            live.insert(task.id);
+                        }
+                    }
+                    self.selected_ids.retain(|id| live.contains(id));
+                } else {
+                    self.selected_ids.clear();
+                }
                 *self.selection_pruned_for.borrow_mut() = Some(indices);
                 if self.selected_ids.is_empty() {
                     self.selection_anchor = None;

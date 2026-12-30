@@ -31,7 +31,8 @@ impl OrbitApp {
         let project = task
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
-        let (all_labels, label_total) = self.task_labels_shared(id);
+        let all_labels = self.task_labels_shared(id);
+        let label_total = all_labels.total;
         let reminder = self
             .snapshot
             .as_ref()
@@ -340,7 +341,8 @@ impl OrbitApp {
             .project_id
             .and_then(|pid| self.project_map_shared().get(&pid).cloned());
         // 行内标签 chips：前两枚 + 「+N」（与表格标签列同口径）。
-        let (all_labels, label_total) = self.task_labels_shared(id);
+        let all_labels = self.task_labels_shared(id);
+        let label_total = all_labels.total;
         let reminder = self
             .snapshot
             .as_ref()

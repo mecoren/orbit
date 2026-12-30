@@ -287,6 +287,40 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     let search_index_query_alloc = total_alloc() / query_iterations as u64;
     black_box(search_index_build_alloc);
 
+    // 3b) 关键词高亮：冻结旧实现（逐字符 Vec<char> 小写展开）vs 快路径 highlight_ranges。
+    let highlight_rows: Vec<String> = (0..100)
+        .map(|index| format!("Sprint planning report item {index:03} review"))
+        .collect();
+    let highlight_query = "report";
+    assert_eq!(
+        logic::highlight_ranges(&highlight_rows[0], highlight_query),
+        legacy_highlight_ranges(&highlight_rows[0], highlight_query)
+    );
+    let highlight_iterations = 200usize;
+    let highlight_rows_total = (highlight_iterations * highlight_rows.len()) as u64;
+    reset_total();
+    let legacy_started = Instant::now();
+    let mut highlight_sink = 0usize;
+    for _ in 0..highlight_iterations {
+        for row in &highlight_rows {
+            highlight_sink += legacy_highlight_ranges(row, highlight_query).len();
+        }
+    }
+    let highlight_legacy_ms =
+        legacy_started.elapsed().as_secs_f64() * 1000.0 / highlight_rows_total as f64;
+    let highlight_legacy_alloc = total_alloc() / highlight_rows_total;
+    reset_total();
+    let fast_started = Instant::now();
+    for _ in 0..highlight_iterations {
+        for row in &highlight_rows {
+            highlight_sink += logic::highlight_ranges(row, highlight_query).len();
+        }
+    }
+    let highlight_fast_ms =
+        fast_started.elapsed().as_secs_f64() * 1000.0 / highlight_rows_total as f64;
+    let highlight_fast_alloc = total_alloc() / highlight_rows_total;
+    black_box((highlight_sink, highlight_legacy_alloc, highlight_fast_alloc));
+
     // 4) 视图物化对比：
     //    a. 旧路径冻结基线（整表 clone 可见任务，生产已不再使用）；
     //    b. 新路径零拷贝绑定（只共享可见下标 Rc + 借用快照任务切片）。
@@ -853,6 +887,22 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         json!(median_u64(&mut search_alloc)),
     );
     out.insert(
+        "highlightLegacyMs".into(),
+        json!(round_precise(highlight_legacy_ms, 6)),
+    );
+    out.insert(
+        "highlightFastMs".into(),
+        json!(round_precise(highlight_fast_ms, 6)),
+    );
+    out.insert(
+        "highlightLegacyAllocBytes".into(),
+        json!(highlight_legacy_alloc),
+    );
+    out.insert(
+        "highlightFastAllocBytes".into(),
+        json!(highlight_fast_alloc),
+    );
+    out.insert(
         "searchIndexBuildMs".into(),
         json!(round_precise(search_index_build_ms, 3)),
     );
@@ -984,6 +1034,42 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         )),
     );
     out
+}
+
+/// 冻结的旧高亮实现（R72 基线，仅记分板对照用）：每字符分配一个 `Vec<char>`。
+fn legacy_highlight_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let mut chars: Vec<(usize, usize, Vec<char>)> = Vec::new();
+    let mut iter = text.char_indices().peekable();
+    while let Some((start, ch)) = iter.next() {
+        let end = iter.peek().map(|(next, _)| *next).unwrap_or(text.len());
+        chars.push((start, end, ch.to_lowercase().collect()));
+    }
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let mut cursor = index;
+        let mut matched = 0;
+        while cursor < chars.len() && matched < needle.len() {
+            let lower = &chars[cursor].2;
+            if needle[matched..].starts_with(lower.as_slice()) {
+                matched += lower.len();
+                cursor += 1;
+            } else {
+                break;
+            }
+        }
+        if matched == needle.len() && cursor > index {
+            ranges.push(chars[index].0..chars[cursor - 1].1);
+            index = cursor;
+        } else {
+            index += 1;
+        }
+    }
+    ranges
 }
 
 fn synthetic_task(

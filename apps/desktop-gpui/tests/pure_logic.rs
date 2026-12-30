@@ -4593,6 +4593,65 @@ fn highlight_ranges_match_case_insensitively() {
     assert_eq!(logic::highlight_ranges("aaaa", "aa").len(), 2);
 }
 
+/// 高亮快路径（ASCII 字节扫描 + 非 ASCII 无逐字符 Vec 分配）与旧实现逐项等价。
+#[test]
+fn highlight_ranges_fast_paths_match_legacy_unicode_semantics() {
+    fn legacy(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+        let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+        if needle.is_empty() || text.is_empty() {
+            return Vec::new();
+        }
+        let mut chars: Vec<(usize, usize, Vec<char>)> = Vec::new();
+        let mut iter = text.char_indices().peekable();
+        while let Some((start, ch)) = iter.next() {
+            let end = iter.peek().map(|(next, _)| *next).unwrap_or(text.len());
+            chars.push((start, end, ch.to_lowercase().collect()));
+        }
+        let mut ranges = Vec::new();
+        let mut index = 0;
+        while index < chars.len() {
+            let mut cursor = index;
+            let mut matched = 0;
+            while cursor < chars.len() && matched < needle.len() {
+                let lower = &chars[cursor].2;
+                if needle[matched..].starts_with(lower.as_slice()) {
+                    matched += lower.len();
+                    cursor += 1;
+                } else {
+                    break;
+                }
+            }
+            if matched == needle.len() && cursor > index {
+                ranges.push(chars[index].0..chars[cursor - 1].1);
+                index = cursor;
+            } else {
+                index += 1;
+            }
+        }
+        ranges
+    }
+    let cases = [
+        ("Todo TODO todo", "todo"),
+        ("Sprint planning report item 001 review", "REPORT"),
+        ("周报 Task 周报", "周报"),
+        ("周报 Task 周报", "task"),
+        ("中文AbC中文", "abc"),
+        ("İstanbul istanbul", "istanbul"),
+        ("İİ test", "i\u{307}"),
+        ("Äpfel äpfel", "äpfel"),
+        ("aaaa", "aa"),
+        ("abc", ""),
+        ("", "x"),
+    ];
+    for (text, query) in cases {
+        assert_eq!(
+            logic::highlight_ranges(text, query),
+            legacy(text, query),
+            "高亮快路径与旧实现不一致：text={text:?} query={query:?}"
+        );
+    }
+}
+
 #[test]
 fn motion_reveal_stagger_is_bounded_and_terminal() {
     use orbit_gpui::ui::motion::{

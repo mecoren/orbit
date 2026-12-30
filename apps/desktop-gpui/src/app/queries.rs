@@ -4,9 +4,27 @@
 
 use super::*;
 
+/// 任务标签展示摘要：固定两槽（最多前 2 枚）+ 已解析总数；零堆分配。
+#[derive(Default)]
+pub(super) struct TaskLabelSummary {
+    labels: [Option<(SharedString, Hsla)>; 2],
+    shown: usize,
+    pub total: usize,
+}
+
+impl TaskLabelSummary {
+    pub fn is_empty(&self) -> bool {
+        self.shown == 0
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &(SharedString, Hsla)> {
+        self.labels[..self.shown].iter().flatten()
+    }
+}
+
 impl OrbitApp {
+    /// `SystemTime` 直读（与 `date_utils::now_ms` 同源，免本地时区换算）。
     pub(super) fn now_ms(&self) -> i64 {
-        Local::now().timestamp_millis()
+        crate::date_utils::now_ms()
     }
     /// 项目名用 SharedString 共享：行渲染热路径按 id 取用时只增引用计数，不再每帧克隆字符串。
     pub(super) fn project_map(&self) -> HashMap<i64, (SharedString, Hsla)> {
@@ -73,27 +91,27 @@ impl OrbitApp {
         *self.label_map_cache.borrow_mut() = Some((self.snapshot_rev, map.clone()));
         map
     }
-    /// 任务标签展示视图：只收集前 2 枚（`SharedString` 仅增引用计数），同时返回
-    /// 已解析标签总数供「+N」使用；行渲染热路径不再每帧整组克隆标签文本。
-    pub(super) fn task_labels_shared(&self, task_id: i64) -> (Vec<(SharedString, Hsla)>, usize) {
+    /// 任务标签展示视图：固定两槽收集前 2 枚（`SharedString` 仅增引用计数），
+    /// 同时返回已解析标签总数供「+N」使用；行渲染热路径不再每帧分配 Vec。
+    pub(super) fn task_labels_shared(&self, task_id: i64) -> TaskLabelSummary {
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return (Vec::new(), 0);
+            return TaskLabelSummary::default();
         };
         let Some(ids) = snapshot.task_label_index.get(&task_id) else {
-            return (Vec::new(), 0);
+            return TaskLabelSummary::default();
         };
         let label_map = self.label_map_shared();
-        let mut shown = Vec::new();
-        let mut total = 0usize;
+        let mut summary = TaskLabelSummary::default();
         for label_id in ids {
             if let Some(label) = label_map.get(label_id) {
-                total += 1;
-                if shown.len() < 2 {
-                    shown.push(label.clone());
+                if summary.total < 2 {
+                    summary.labels[summary.total] = Some(label.clone());
                 }
+                summary.total += 1;
             }
         }
-        (shown, total)
+        summary.shown = summary.total.min(2);
+        summary
     }
     pub(super) fn selection_label(&self) -> String {
         if let Some((_, name, _)) = &self.active_filter {
@@ -524,24 +542,6 @@ impl OrbitApp {
             logic::LogbookSummary::default()
         };
         let indices = std::rc::Rc::new(projection.indices);
-        let task_count = rows
-            .iter()
-            .filter(|row| matches!(row, ListRow::Task(_)))
-            .count() as i64;
-        let done_count = rows
-            .iter()
-            .filter_map(|row| match row {
-                ListRow::Task(index)
-                    if snapshot
-                        .tasks
-                        .get(*index)
-                        .is_some_and(|task| task.done != 0) =>
-                {
-                    Some(1i64)
-                }
-                _ => None,
-            })
-            .sum();
         // 普通列表（非 Logbook）的双行留白行用 list_row_height；表格视图与
         // Logbook 账本仍走 row_height（几何探针 row=32 基线不变）。
         let spacious_list = self.prefs.view_mode == ViewMode::List
@@ -551,19 +551,31 @@ impl OrbitApp {
         } else {
             theme::row_height()
         };
-        let sizes: std::rc::Rc<Vec<Size<Pixels>>> = std::rc::Rc::new(
-            rows.iter()
-                .map(|row| {
-                    let height = match row {
-                        ListRow::Header(_) => theme::group_header_height(),
-                        ListRow::DoneDay(_) => theme::logbook_day_height(),
-                        ListRow::Task(_) => task_row_height,
-                    };
-                    size(px(1280.), px(height))
-                })
-                .collect(),
-        );
-        let content_height: f32 = sizes.iter().map(|size| f32::from(size.height)).sum();
+        // 计数 / 行尺寸 / 内容总高合并为一趟遍历（旧实现 3 趟全量扫行）。
+        let mut task_count = 0i64;
+        let mut done_count = 0i64;
+        let mut sizes: Vec<Size<Pixels>> = Vec::with_capacity(rows.len());
+        let mut content_height = 0f32;
+        for row in rows.iter() {
+            let height = match row {
+                ListRow::Header(_) => theme::group_header_height(),
+                ListRow::DoneDay(_) => theme::logbook_day_height(),
+                ListRow::Task(index) => {
+                    task_count += 1;
+                    if snapshot
+                        .tasks
+                        .get(*index)
+                        .is_some_and(|task| task.done != 0)
+                    {
+                        done_count += 1;
+                    }
+                    task_row_height
+                }
+            };
+            sizes.push(size(px(1280.), px(height)));
+            content_height += height;
+        }
+        let sizes: std::rc::Rc<Vec<Size<Pixels>>> = std::rc::Rc::new(sizes);
         if let Some((old_rows, old_sizes)) = flip_before
             && rows.len() <= 2000
             && let Some(snapshot) = self.snapshot.as_ref()

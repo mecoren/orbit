@@ -784,29 +784,61 @@ pub fn keyword_matches(task: &TodoTaskListItem, lower_query: &str) -> bool {
 /// 全局搜索高亮用：按 Unicode 小写展开逐字符匹配（支持 `İ` 等多字符映射），
 /// 中文/ASCII/混合关键词与 `contains_ci` 同口径。空关键词返回空集合。
 pub fn highlight_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
-    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-    if needle.is_empty() || text.is_empty() {
+    if text.is_empty() || query.is_empty() {
         return Vec::new();
     }
-    let mut chars: Vec<(usize, usize, Vec<char>)> = Vec::new();
+    // ASCII 快路径：字节级忽略大小写扫描，无逐字符/needle 堆分配（未命中零分配）。
+    if text.is_ascii() && query.is_ascii() {
+        let hay = text.as_bytes();
+        let needle = query.as_bytes();
+        let mut ranges = Vec::new();
+        let mut index = 0;
+        while index + needle.len() <= hay.len() {
+            if hay[index..index + needle.len()]
+                .iter()
+                .zip(needle)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            {
+                ranges.push(index..index + needle.len());
+                index += needle.len();
+            } else {
+                index += 1;
+            }
+        }
+        return ranges;
+    }
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    // 非 ASCII：只预存字符边界与字符本体（旧实现每字符分配一个 Vec<char>）；
+    // 小写映射按需与 needle 比对，保持 İ 等多字符映射与旧实现逐项等价。
+    let mut chars: Vec<(usize, usize, char)> = Vec::with_capacity(text.len());
     let mut iter = text.char_indices().peekable();
     while let Some((start, ch)) = iter.next() {
         let end = iter.peek().map(|(next, _)| *next).unwrap_or(text.len());
-        chars.push((start, end, ch.to_lowercase().collect()));
+        chars.push((start, end, ch));
     }
     let mut ranges = Vec::new();
     let mut index = 0;
     while index < chars.len() {
         let mut cursor = index;
-        let mut matched = 0;
+        let mut matched = 0usize;
         while cursor < chars.len() && matched < needle.len() {
-            let lower = &chars[cursor].2;
-            if needle[matched..].starts_with(lower.as_slice()) {
-                matched += lower.len();
-                cursor += 1;
-            } else {
+            let mut consumed = 0usize;
+            let mut ok = true;
+            for lower in chars[cursor].2.to_lowercase() {
+                if needle.get(matched + consumed) != Some(&lower) {
+                    ok = false;
+                    break;
+                }
+                consumed += 1;
+            }
+            if !ok || consumed == 0 {
                 break;
             }
+            matched += consumed;
+            cursor += 1;
         }
         if matched == needle.len() && cursor > index {
             ranges.push(chars[index].0..chars[cursor - 1].1);

@@ -130,6 +130,10 @@ function checkSourceGuards() {
       "project_scope_candidates(",
       "project_task_indices(",
       "ungrouped_task_indices()",
+      "struct TaskLabelSummary",
+      "labels: [Option<(SharedString, Hsla)>; 2]",
+      "crate::date_utils::now_ms()",
+      "let mut sizes: Vec<Size<Pixels>> = Vec::with_capacity(rows.len())",
     ]) {
       if (!queries.includes(required)) {
         errors.push(`app/queries.rs 缺少索引投影路径 ${required}（关键词/标签/项目筛选必须走内存索引）`);
@@ -137,6 +141,18 @@ function checkSourceGuards() {
     }
     if (/\blogic::build_list_projection\(/.test(queries)) {
       errors.push("app/queries.rs 仍在调用无索引 build_list_projection（必须走 indexed 版本）");
+    }
+    const labelSummaryBody = extractFunctionBody(queries, "task_labels_shared");
+    if (!labelSummaryBody) {
+      errors.push("app/queries.rs 找不到 task_labels_shared");
+    } else if (/Vec::new|Vec::with_capacity/.test(labelSummaryBody)) {
+      errors.push("task_labels_shared 仍在分配 Vec（行渲染热路径必须固定两槽返回）");
+    }
+    const orbitNowBody = extractFunctionBody(queries, "now_ms");
+    if (!orbitNowBody) {
+      errors.push("app/queries.rs 找不到 OrbitApp::now_ms");
+    } else if (/Local::now/.test(orbitNowBody)) {
+      errors.push("OrbitApp::now_ms 仍在走 chrono::Local::now（应走 date_utils::now_ms 快路径）");
     }
   } catch (error) {
     errors.push(`源码守卫读不到 app/queries.rs: ${error.message}`);
@@ -221,6 +237,17 @@ function checkSourceGuards() {
     } else if (/chrono::Local::now/.test(projectionBody)) {
       errors.push("build_list_projection_with_candidates 仍在用 chrono::Local::now（热路径必须走 date_utils::now_ms）");
     }
+    const highlightBody = extractFunctionBody(logicSource, "highlight_ranges");
+    if (!highlightBody) {
+      errors.push("logic.rs 找不到 highlight_ranges");
+    } else {
+      if (!highlightBody.includes("eq_ignore_ascii_case")) {
+        errors.push("highlight_ranges 缺少 ASCII 字节快路径 eq_ignore_ascii_case");
+      }
+      if (highlightBody.includes("Vec<(usize, usize, Vec<char>)>")) {
+        errors.push("highlight_ranges 残留逐字符 Vec<char> 分配");
+      }
+    }
   } catch (error) {
     errors.push(`源码守卫读不到 logic.rs: ${error.message}`);
   }
@@ -241,6 +268,17 @@ function checkSourceGuards() {
     }
   } catch (error) {
     errors.push(`源码守卫读不到 views/table.rs: ${error.message}`);
+  }
+  try {
+    const appSource = fs.readFileSync(path.join(SHELL_SRC, "app.rs"), "utf8");
+    if (!appSource.includes("HashSet::with_capacity(self.selected_ids.len())")) {
+      errors.push("app.rs 多选收敛未按选中数分配容量（不得为可见全表建 HashSet）");
+    }
+    if (!appSource.includes("selected_ids.retain(|id| live.contains(id))")) {
+      errors.push("app.rs 多选收敛逻辑缺失");
+    }
+  } catch (error) {
+    errors.push(`源码守卫读不到 app.rs: ${error.message}`);
   }
   for (const guard of SOURCE_GUARDS) {
     const file = path.join(SHELL_SRC, guard.file);

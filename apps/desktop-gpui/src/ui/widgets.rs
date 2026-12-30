@@ -554,6 +554,9 @@ pub fn highlighted_text_weight(
     strikethrough: bool,
     weight: FontWeight,
 ) -> AnyElement {
+    if keyword.is_empty() {
+        return highlighted_ranges_weight(text, &[], color, accent, size, strikethrough, weight);
+    }
     let ranges = crate::logic::highlight_ranges(text, keyword);
     highlighted_ranges_weight(text, &ranges, color, accent, size, strikethrough, weight)
 }
@@ -591,18 +594,27 @@ fn highlighted_ranges_weight(
     strikethrough: bool,
     weight: FontWeight,
 ) -> AnyElement {
-    let ranges: Vec<std::ops::Range<usize>> = ranges
-        .iter()
-        .filter(|range| {
-            range.start < range.end
-                && range.end <= text.len()
-                && text.is_char_boundary(range.start)
-                && text.is_char_boundary(range.end)
-        })
-        .cloned()
-        .collect();
-    if ranges.is_empty() {
-        return SharedString::from(text.to_string()).into_any_element();
+    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> =
+        Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if range.start < range.end
+            && range.end <= text.len()
+            && text.is_char_boundary(range.start)
+            && text.is_char_boundary(range.end)
+        {
+            highlights.push((
+                range.clone(),
+                HighlightStyle {
+                    color: Some(accent),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    background_color: Some(accent.opacity(0.16)),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    if highlights.is_empty() {
+        return SharedString::from(text).into_any_element();
     }
     let font = crate::theme::fonts::ui_font();
     let default_style = TextStyle {
@@ -616,21 +628,7 @@ fn highlighted_ranges_weight(
         strikethrough: strikethrough.then(gpui_kit::StrikethroughStyle::default),
         ..Default::default()
     };
-    let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ranges
-        .into_iter()
-        .map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    color: Some(accent),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    background_color: Some(accent.opacity(0.16)),
-                    ..Default::default()
-                },
-            )
-        })
-        .collect();
-    StyledText::new(SharedString::from(text.to_string()))
+    StyledText::new(SharedString::from(text))
         .with_default_highlights(&default_style, highlights)
         .into_any_element()
 }

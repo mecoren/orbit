@@ -1526,7 +1526,7 @@ impl Render for TableView {
             empty_state(&p, self.app.clone())
         } else {
             let content_height = self.content_height;
-            let frame_now = chrono::Local::now().timestamp_millis();
+            let frame_now = crate::date_utils::now_ms();
             let list = v_virtual_list(
                 cx.entity(),
                 "table-rows",

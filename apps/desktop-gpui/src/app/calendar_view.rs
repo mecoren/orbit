@@ -2427,7 +2427,8 @@ impl OrbitApp {
         let snapshot = self.snapshot.as_ref();
         let projects = self.project_map_shared();
         let project = task.project_id.and_then(|pid| projects.get(&pid).cloned());
-        let (labels, label_total) = self.task_labels_shared(id);
+        let labels = self.task_labels_shared(id);
+        let label_total = labels.total;
         let label_rest = label_total.saturating_sub(2);
         let has_labels = !labels.is_empty();
         let reminder = snapshot
@@ -2468,7 +2469,7 @@ impl OrbitApp {
         let mut meta = div().flex().items_center().gap(px(6.)).min_w_0();
         if has_labels || label_rest > 0 {
             let mut chips = div().flex().items_center().gap(px(4.)).min_w_0();
-            for (name, color) in labels {
+            for (name, color) in labels.iter().cloned() {
                 chips = chips.child(
                     div()
                         .flex()
