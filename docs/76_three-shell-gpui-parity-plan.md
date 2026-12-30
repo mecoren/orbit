@@ -53,12 +53,12 @@
 | --- | --- | --- |
 | W0 基线与对照门禁 | ✅ 完成 | 两壳上游已追新并锁版；`three-shell-parity` 基线门禁 25/25 + 自检 6/6；`three-shell-visual-parity` 21 项通过 + 自检 4/4；三壳 8 场景基线截图 + Rune 布局树；Rune 294 单测 / NSH 164 测试通过 |
 | W1 基础原语与壳层 | ✅ 完成 | 壳层/侧栏/标题栏/外观设置/关于页结构已完成本轮切片（详见 §七 W1）；残余「未分组」虚拟项与减少动效全局 CSS 覆写分别并入 W2/W6 |
-| W2 待办核心视图 A | 🟡 进行中 | 回收站/今日条/页工具行/Logbook 双壳对齐；详情内部、NSH 未分组与减少动效、Rune 字体下拉待续 |
-| W3 待办核心视图 B | ☐ | 看板/四象限/日历五档/统计/项目标签筛选/回顾/分诊 |
-| W4 全局层、菜单与弹层 | ☐ | 搜索/命令面板/新建/日期/标签管理/各弹层/全表面右键菜单 |
-| W5 设置、关于与系统 UI | ☐ | 13 分区/跨分区搜索/关于四标签/托盘与通知可见面 |
-| W6 动效、交互与无障碍收口 | ☐ | motion 逐帧、焦点/键盘/IME/UIA |
-| W7 性能、最终追新与终验 | ☐ | 三壳同表实测、最终基线刷新、全量门禁 |
+| W2 待办核心视图 A | ✅ 本轮完成 | 回收站/今日条/页工具行/Logbook/详情单行头与分区顺序/NSH 未分组虚拟项/Rune 字体族下拉均对齐 GPUI（2026-12-30～12-31，详见 §七） |
+| W3 待办核心视图 B | 🟡 部分完成 | 看板列 248/卡片/四象限格、统计页 vitals 卡·热力格·分布卡已完成对齐；日历五档与回顾/分诊仅既有功能面，内部逐像素未排入本轮 |
+| W4 全局层、菜单与弹层 | 🟡 部分完成 | 菜单/Dialog 几何 8/12 圆角、右键分组、Rune 搜索/命令面板入场、NSH 搜索 2.0/命令面板 2.0 顶置浮层已完成；新建/日期/标签管理弹层与全表面右键未逐项核对 |
+| W5 设置、关于与系统 UI | 🟡 部分完成 | 13 分区 + 跨分区搜索（双壳）/关于四标签与内容/外观与数据细节/快捷键列序/测试数据 3s 冷静期已完成；数据·备份·安全确认细项仍待清 |
+| W6 动效、交互与无障碍收口 | 🟡 部分完成 | NSH kit 原语接应用内减少动效覆写（transition-none/Dialog none/Spinner 冻结），Rune 既有全局 reduced_motion；逐帧 motion 时间线与页面级内联 transition 未全量覆盖 |
+| W7 性能、最终追新与终验 | 🟡 本轮终验完成 | Rune 297 测试 / clippy / fmt 0；NSH 167 测试全绿 + check 0；style 150/150、90/90 与几何/入口/跨壳/无界门禁绿；同机同夹具性能表未重跑，three-shell-parity 24/25（并发 GPUI 提交漂移）见 §八 |
 
 每个切片 **Rune 先对齐 → NSH 同片对齐 → 对照门禁通过** 才关闭；动效与性能随切片接入，不在末尾补。
 
@@ -83,10 +83,10 @@
 | GPUI 页面 | GPUI 源 | Rune | NSH | 状态 |
 | --- | --- | --- | --- | --- |
 | Todo | `app/todo_page.rs` 等 | `src/app.rs` + `views/*` | `App.tsx` + `app/*` | ◐ 外部/列表已部分对齐，内部视图见 4.3 |
-| Stats | `views/stats.rs` | `views/stats.rs` | `app/stats.tsx` | ☐ W3 |
+| Stats | `views/stats.rs` | `views/stats.rs` | `app/stats.tsx` | ✅ 双壳对齐：5 张 128 高 vitals 卡 + 连续完成条、11px 热力格/月份标签/图例、项目·优先级·星期分布（W3 片二，2026-12-31） |
 | Trash | `app/trash_view.rs`、`app.rs` | `views/trash.rs` | `app/views.tsx` TrashView | ✅ 双壳对齐：44 固定行、勾选+Shift 区间、批量恢复/彻底删除、刷新、保留期/过期文案、空态与页头（2026-12-30 W2 片一） |
-| Settings | `views/settings.rs`、`ui/settings.rs` | `views/settings.rs`、`ui/settings.rs` | `app/settings.tsx`、`app/settings_advanced.tsx` | ◐ W5；13 分区顺序已对齐，NSH 无跨分区搜索 |
-| About | `app/about_view.rs`（4 标签） | `views/settings.rs`（4 标签） | `app/about_view.tsx`（单页拼接） | ⚠ W5：NSH 需改为 4 标签 + 208 左导航 |
+| Settings | `views/settings.rs`、`ui/settings.rs` | `views/settings.rs`、`ui/settings.rs` | `app/settings.tsx`、`app/settings_advanced.tsx` | ◐ W5；13 分区顺序、跨分区搜索、外观/快捷键/测试数据细节已对齐；数据/备份/安全细项待续 |
+| About | `app/about_view.rs`（4 标签） | `views/settings.rs`（4 标签） | `app/about_view.tsx`（4 标签 + 208 左导航） | ✅ W5 已完成 4 标签 + 208 左导航、应用信息品牌头与许可/组件交互 |
 
 ### 4.3 Todo 视图
 
@@ -95,8 +95,8 @@
 | 列表 + TodayStrip + 分组头 | `app/todo_page.rs`、`app/task_row.rs` | `views/list.rs` | `app/ui.tsx` TaskRow | ◐ 双行 56 已对齐；分组头/今日条/全状态待截图 |
 | 悬浮快速添加 + NLP chips | `app/todo_page.rs` | `src/app.rs`、`quick_input.rs` | `app/actions.tsx`、`app/nlp.ts` | ◐ 功能已对齐；结构/动效待核 |
 | 表格 5 列 + 尾部 160 | `views/table.rs` | `views/table.rs` | `app/views.tsx`（表格） | ◐ 列宽/行高基础；完整状态 W2 |
-| 看板 | `app/kanban_view.rs`、`views/kanban.rs` | `views/board.rs` | `app/views.tsx` | ☐ W3 |
-| 四象限 | `app/matrix_view.rs`、`views/matrix.rs` | `views/matrix.rs` | `app/views.tsx` | ☐ W3 |
+| 看板 | `app/kanban_view.rs`、`views/kanban.rs` | `views/board.rs` | `app/more_views.tsx` | ◐ 列宽 248/透明列/卡片 8 圆角与列头已对齐（W3 片一）；拖拽/空列等状态待截图核对 |
+| 四象限 | `app/matrix_view.rs`、`views/matrix.rs` | `views/matrix.rs` | `app/more_views.tsx` | ◐ 8 圆角/顶带/18 徽标/等高分栏已对齐（W3 片一）；状态待截图核对 |
 | 日历五档（月/周/时间线/年/议程） | `app/calendar_view.rs` | `views/calendar.rs` | `app/calendar.tsx` | ☐ W3 |
 | Logbook | `app/todo_page.rs` / `cards.rs` | `views/list.rs` | `app/views.tsx` | ◐ W2 |
 | 项目 / 标签 / 保存筛选器管理 | `views/{saved_filter,label_manager}.rs`、`app/sidebar.rs` | `src/app.rs`、`views/settings.rs` | `app/settings.tsx`、`app/saved_filter_dialog.tsx` | ☐ W3/W4；NSH 标签管理层级需改独立弹层 |
@@ -106,13 +106,13 @@
 
 | 项 | GPUI 源 | 状态 / 下一步 |
 | --- | --- | --- |
-| 全局搜索 2.0 / 命令面板 2.0 | `views/{search,command_palette}.rs` | ☐ W4（功能已有，内部结构/高亮/动效未逐像素验证） |
+| 全局搜索 2.0 / 命令面板 2.0 | `views/{search,command_palette}.rs` | ◐ Rune 已有分类/高亮/最近搜索/最近命令与入场动效；内部分类滑块像素待截图 | NSH 搜索 2.0/命令面板 2.0 已顶置浮层对齐（W4 片二） |
 | 新建抽屉 / 日期时间 / 重复规则 / Markdown / 评论 / 附件 | `views/{create,date_picker,repeat_editor,markdown}.rs` | ☐ W4 |
 | 标签管理 / 保存筛选器 / 项目回顾 / 周回顾 / 规划日 / 分诊 | `views/*.rs` | ☐ W4；NSH 标签管理当前在设置「待办」 |
 | 确认 / 输入 / 项目编辑 / 设置全窗模态 / 同步恢复 / 退出遮罩 | `app/overlays.rs`、`ui/{scrim,presence}.rs` | ☐ W4/W5 |
 | Toast / 撤销条 / Tooltip | `ui/{toast,tooltip}.rs` | ☐ W4 |
 | 统一菜单宿主与全表面右键/左键菜单（列表/看板/日历/项目树/标签/回收站/附件/评论/表格） | `app/menus.rs`、`ui/menu.rs` | ☐ W1 建原语，W4 逐表面按 GPUI 条目核对 |
-| 动效原语与减少动效 | `ui/motion.rs`、`scrim/presence/flip/icon_motion` | ◐ Rune 已有部分弹簧/方向；NSH 仅 CSS 150ms + reduceMotion；W1/W6 补齐 |
+| 动效原语与减少动效 | `ui/motion.rs`、`scrim/presence/flip/icon_motion` | ◐ Rune 已有全局 reduced_motion 与部分弹簧/方向；NSH kit 原语已接 appReduceMotion（W6 片一），页面级内联 transition 未全覆盖 |
 
 ### 4.5 设置 13 分区（GPUI `SettingsSection::ALL`）
 
@@ -317,3 +317,13 @@ node perf-metrics/audit-unbounded.mjs --gate
   - **NSH**：`kit.tsx` 全部动效原语改读 `appReduceMotion()`（应用内「开启/跟随系统/关闭」三态 + 系统偏好合成，原只读系统 `reduceMotion()`）：Button / IconButton / Toggle 轨道与拇指 / DropdownMenu 弹层 / ColorSwatches 色点追加 `transition-none`，Dialog 动画随减少动效切 `none`，Spinner rAF 相位冻结在首帧。
   - **验证**：NSH `nsh check` 0 error；`nsh-style-audit` **90/90**（新增覆写守卫）。
 - **待办**：W3 片三 日历五档/回顾/分诊残余；W5 余下设置行（数据/备份分区内容与安全重声明细项）；W6 动效无障碍残余（NSH 页面级内联 transition 未全覆盖）；W7 性能终验与全量测试收口。
+
+### W7 片一（2026-12-31 第 15 轮终验与收口）
+
+- **修复**：Rune 快捷键卡 900×600 大字号横向逃逸——紧凑档键帽行改用全宽 `clip_x`，桌面档 128 宽键帽列加 `clip_x`；`stats_week_cache` 提为 `StatsWeekCache` 类型别名过 clippy `type_complexity`。NSH「快速添加项目」用例把「未分组」定位改为 `nth=1`（与侧栏虚拟项区分）；「任意日期选择器」「多行描述」两用例创建后先 `waitForTaskByTitle` + 列表搜索再定位行，避免全量套件下虚拟窗只渲染前 24 行的顺序依赖（隔离运行本来通过）。
+- **终验读数**：
+  - Rune：`cargo test --lib --features tooling -- --test-threads=1` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0。
+  - NSH：`nsh check . --format json` 0 error / 0 warning；`node scripts/test.mjs` **167 tests / 167 passed / 0 failed**（1m50s，单跑）。
+  - 静态门禁：`rune-style-audit` **150/150**、`nsh-style-audit` **90/90**、`cross-shell-geometry` OK、`ui-entry-parity` OK、`rune-parity` OK、`nsh-parity` OK、`audit-unbounded --gate` 0 违例。
+  - 已知例外：`three-shell-parity` **24/25**，唯一失败为并发会话在 GPUI 上新增提交（`4c3ed5b`/`77449ae`/`0d9933c` 等）导致「GPUI 已提交 src 相对基线提交 `f9d92448` 无漂移」失败；基线刷新属 GPUI 参考仓维护方动作，本轮未改 GPUI 真值或基线。
+- **未完成/后续（诚实登记）**：日历五档逐像素、回顾/分诊内部；新建/日期/标签管理弹层与全表面右键；设置数据/备份/安全重声明细项；NSH 页面级内联 transition 全覆盖与逐帧 motion 时间线；三壳同机同夹具性能表实测；`three-shell-visual-parity` 截图采集（本机 `docs/screenshots/parity` 未重拍）。

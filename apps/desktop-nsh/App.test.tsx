@@ -2033,6 +2033,8 @@ test("picks an arbitrary due date from the reusable date picker", async () => {
   const title = `日期选择器 ${Date.now()}`;
   await app.type("label:快速添加", title);
   await app.submit("label:快速添加");
+  await waitForTaskByTitle(title);
+  await searchTasks(app, title);
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   await app.press(`text:${title}`);
   await app.waitFor("id:detail-title", { timeout: 15000 });
@@ -2063,6 +2065,8 @@ test("edits a multiline description and renders markdown blocks", async () => {
   const title = `描述任务 ${Date.now()}`;
   await app.type("label:快速添加", title);
   await app.submit("label:快速添加");
+  await waitForTaskByTitle(title);
+  await searchTasks(app, title);
   await app.waitFor(`text:${title}`, { timeout: 15000 });
   await app.press(`text:${title}`);
   await app.waitFor("id:detail-title", { timeout: 15000 });
@@ -4187,7 +4191,7 @@ test("quick add inline controls set priority, project, due and reminder", async 
   await app.press("text:紧急");
   await app.press("label:快速添加项目");
   await app.waitFor("text:未分组", { timeout: 15000 });
-  await app.press("text:未分组");
+  await app.press("text:未分组 >> nth=1");
   await app.press("label:快速添加截止");
   await app.waitFor("text:明天", { timeout: 15000 });
   await app.press("text:明天");
