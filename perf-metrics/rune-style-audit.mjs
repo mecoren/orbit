@@ -390,6 +390,17 @@ ok(
     /subtasks_section\(s, p, detail, kit, data\)\)[\s\S]*?labels_section[\s\S]*?attachments_section[\s\S]*?reminders_section[\s\S]*?relations_section/.test(read("views/detail.rs")),
 );
 
+
+ok(
+  "W3 片二 Rune 统计页 vitals 卡/热力格/星期竖柱对齐 GPUI",
+  read("views/stats.rs").includes("fn vital_card(") &&
+    read("views/stats.rs").includes("128.0 * theme::font_scale()") &&
+    read("views/stats.rs").includes("已完成 {} · 逾期 {}") &&
+    read("views/stats.rs").includes('"stats-weekday-bar-') &&
+    read("views/stats.rs").includes(".size(11.0, 11.0)") &&
+    read("views/stats.rs").includes("完成趋势与分布"),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

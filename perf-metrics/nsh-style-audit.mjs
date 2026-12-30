@@ -896,6 +896,17 @@ ok(
     read("app/detail.tsx").includes("flex-row items-center gap-[8px]"),
 );
 
+
+ok(
+  "W3 片二 NSH 统计页 vitals 卡/热力格/星期竖柱对齐 GPUI",
+  read("app/stats.tsx").includes("function VitalCard(") &&
+    read("app/stats.tsx").includes("完成趋势与分布") &&
+    read("app/stats.tsx").includes("h-[128px]") &&
+    read("app/stats.tsx").includes("w-[11px] h-[11px] rounded-[2px]") &&
+    read("app/stats.tsx").includes("function WeekdayBars(") &&
+    read("app/stats.tsx").includes("function CardHeader("),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

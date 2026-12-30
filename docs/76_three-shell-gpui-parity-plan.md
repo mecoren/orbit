@@ -301,4 +301,8 @@ node perf-metrics/audit-unbounded.mjs --gate
   - **NSH**：`detail.tsx` 删 44px「任务详情」顶栏，把勾选 + 标题 `TextField`（保留 `testID=detail-title` / `label=任务标题`）+ 收藏/我的一天/复制/删除 + 1×14 分隔 + 关闭合进单行头（`flex-row items-center gap-[8px] p16`），打开/编辑/删除确认路径不变；`detail` 定向 9 项全过。
   - **Rune**：`views/detail.rs` 详情头间距改 `px16 pt16 pb12 gap12`，我的一天图标 `SUNRISE` + 动态无障碍名，动作组与关闭间补 1×14 分隔；正文分区顺序按 GPUI 重排：属性→描述→子任务→标签→附件→提醒→关联→评论→活动。
   - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **148/148**；NSH `nsh check` 0 error；`nsh test --filter detail` **9/9**；`nsh-style-audit` **86/86**；三壳门禁全绿。
-- **待办**：W3 片二 日历五档/统计/回顾/分诊；W4 搜索/命令面板内部；W5 余下设置行；W6 动效无障碍/减少动效全局；W7 性能终验。
+- **W3 片二（统计页 vitals 卡 + 热力格 + 星期竖柱）**：
+  - **Rune**：`views/stats.rs` 页首副题对齐「完成趋势与分布」；顶部 7 张 hero 卡换 GPUI `summary_cards` 口径——5 张 128 高 vitals 卡（今日/全部任务/完成率/逾期/收藏，6px 色点 + 12 muted 标题 + 28 semibold 数值 + 单位 + 11 faint 副文 + 22 高七柱迷你柱；逾期非 0 转 danger）与下方「连续完成 / 近 30 天完成」分隔条；`stats_week_cache` 扩为近 7 天新建/完成 + 今日完成单遍缓存；删除独立「近 7 天完成」柱卡；热力格 14→11px、间距 2、圆角 2、格距 13，行标 30 宽「周一/周三/周五」；星期分布改 96 高 18 宽竖柱；分布卡顺序项目→优先级→星期，卡头带计数胶囊（项目 N 个 / N 个任务 / 已完成 N）。
+  - **NSH**：`app/stats.tsx` 重写为 GPUI 结构——固定页头（统计 / 完成趋势与分布，24+14px，底部描边）+ 内容区 max-w 1000 / p24 py16 / gap24；5 张 VitalCard（今日/全部任务/完成率/逾期/收藏 + 迷你柱，基于 counts + tasks 单遍 computed 得近 7 天新建/完成/今日完成/逾期）；连续完成+近 30 天完成分隔条；热力图卡头带 ◀ / 年份下拉 / ▶，11px 格 + 2 间距 + 月份标签 + 周一/周三/周五行标 + 少→多图例；项目/优先级/星期分布改卡内头 + 计数胶囊、双段条（done 色 + pending 28% 透明）与 96 高星期竖柱，空分布给 GPUI 占位文案。
+  - **验证**：Rune `cargo test --lib` 统计定向 3/3、`cargo check` 0；NSH `nsh check` 0 error、`nsh-style-audit` **87/87**、`rune-style-audit` **149/149**；`nsh test` 统计用例隔离空库夹具失败（既有共享库依赖，全量套件复核）。
+- **待办**：W3 片三 日历五档/回顾/分诊残余；W4 搜索/命令面板内部；W5 余下设置行；W6 动效无障碍/减少动效全局；W7 性能终验。

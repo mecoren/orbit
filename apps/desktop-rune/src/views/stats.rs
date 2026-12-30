@@ -39,166 +39,135 @@ pub fn render(s: &State, p: &Palette) -> El {
     let done = overview.map(|o| o.done).unwrap_or(snapshot.done);
     let rate = done as f64 / total as f64 * 100.0;
 
-    let cards: Vec<El> = vec![
-        metric_card(p, "今日", snapshot.today.to_string(), "含逾期", p.chart(0)),
-        metric_card(
-            p,
-            "全部任务",
-            total.to_string(),
-            &format!(
-                "未完成 {}",
-                overview.map(|o| o.pending).unwrap_or(total - done)
-            ),
-            p.chart(1),
-        ),
-        metric_card(
-            p,
-            "完成率",
-            format!("{rate:.0}%"),
-            &format!("{done} / {total}"),
-            p.ok,
-        ),
-        metric_card(
-            p,
-            "近 7 天完成",
-            overview.map(|o| o.done_last_7d).unwrap_or(0).to_string(),
-            &format!(
-                "近 30 天 {}",
-                overview.map(|o| o.done_last_30d).unwrap_or(0)
-            ),
-            p.chart(2),
-        ),
-        metric_card(
-            p,
-            "连续完成",
-            streak.map(|st| st.current).unwrap_or(0).to_string(),
-            &format!(
-                "最长 {} 天 · {}",
-                streak.map(|st| st.best).unwrap_or(0),
-                logic::streak_today_hint(streak.is_some_and(|st| st.done_today))
-            ),
-            p.fav,
-        ),
-        metric_card(p, "逾期", overdue.to_string(), "需要顺延", p.danger),
-        metric_card(p, "收藏", snapshot.favorite.to_string(), "星标任务", p.fav),
-    ];
-    // 指标卡按可用宽自适应列数（最小 180pt/卡，5 位 56px 数字不挤出卡片）：
-    // 1280 主窗 5 列、900 最小窗 3 列；最后一行补空位保持卡宽一致。
-    let content_w = (s.viewport_w - s.sidebar_effective_width() - 2.0 * SPACE_XXXL).max(320.0);
-    // 大字号档下 56px hero 数字同步放大：提高单卡最小宽，避免 5 位任务数挤出卡片。
-    let min_card_w = 180.0 * theme::font_scale().max(1.0);
-    let cols = (((content_w + SPACE_LG) / (min_card_w + SPACE_LG)).floor() as usize).clamp(2, 7);
-    let mut card_rows = col().key("stats-cards").w_full().gap(SPACE_LG);
-    let mut iter = cards.into_iter();
-    loop {
-        let mut line = row().w_full().gap(SPACE_LG);
-        let mut filled = 0;
-        for _ in 0..cols {
-            match iter.next() {
-                Some(card) => {
-                    line = line.child(card);
-                    filled += 1;
-                }
-                None => line = line.child(el().grow(1.0)),
-            }
-        }
-        if filled == 0 {
-            break;
-        }
-        card_rows = card_rows.child(line);
-        if filled < cols {
-            break;
-        }
-    }
-    let cards = card_rows;
-
-    // 近 7 天完成柱：固定取「今天往前 7 天」，与年份档解耦（历史年份热力图不含今天）。
-    // 单遍扫 snapshot 的 done_at（50k 下只在统计页每帧一次）。
-    let mut days = Vec::new();
-    let mut max = 1i64;
     let today_day = logic::day_start(today);
     let week_start = today_day - 6 * 86_400_000;
     let week_end = today_day + 86_400_000;
-    let recent = {
+    let (daily_done, daily_created, done_today) = {
         let stale = {
             let cache = s.stats_week_cache.borrow();
             cache.0 != s.rows_gen || cache.1 != today_day
         };
         if stale {
-            let mut counts = [0i64; 7];
+            let mut done = [0i64; 7];
+            let mut created = [0i64; 7];
+            let mut today_count = 0i64;
             for task in &snapshot.tasks {
+                if task.created_at >= week_start && task.created_at < week_end {
+                    let day = logic::day_start(task.created_at);
+                    let index = ((day - week_start) / 86_400_000).clamp(0, 6) as usize;
+                    created[index] += 1;
+                }
                 let Some(done_at) = task.done_at else {
                     continue;
                 };
                 if done_at >= week_start && done_at < week_end {
                     let day = logic::day_start(done_at);
                     let index = ((day - week_start) / 86_400_000).clamp(0, 6) as usize;
-                    counts[index] += 1;
+                    done[index] += 1;
+                    if done_at >= today_day && done_at < week_end {
+                        today_count += 1;
+                    }
                 }
             }
-            *s.stats_week_cache.borrow_mut() = (s.rows_gen, today_day, counts);
-            counts
+            *s.stats_week_cache.borrow_mut() = (s.rows_gen, today_day, done, created, today_count);
+            (done, created, today_count)
         } else {
-            s.stats_week_cache.borrow().2
+            let cache = s.stats_week_cache.borrow();
+            (cache.2, cache.3, cache.4)
         }
     };
-    for offset in 0..7 {
-        let start = week_start + offset * 86_400_000;
-        let count = recent[offset as usize] as usize;
-        max = max.max(count as i64);
-        days.push((start, count));
-    }
-    let bars = row()
-        .key("stats-bars")
+    let undone = overview.map(|o| o.pending).unwrap_or(total - done);
+    let projects = snapshot.projects.len() as i64;
+    let streak_current = streak.map(|st| st.current).unwrap_or(0);
+    let streak_best = streak.map(|st| st.best).unwrap_or(0);
+    let streak_hint = format!(
+        "最长 {} 天 · {}",
+        streak_best,
+        logic::streak_today_hint(streak.is_some_and(|st| st.done_today))
+    );
+    let daily_done_series: [usize; 7] = daily_done.map(|count| count as usize);
+    let daily_created_series: [usize; 7] = daily_created.map(|count| count as usize);
+    let cards = row()
+        .key("stats-cards")
         .w_full()
-        .h(100.0)
-        .gap(SPACE_SM)
-        .items_end()
-        .children(days.into_iter().enumerate().map(|(i, (start, count))| {
-            let label = chrono::Local
-                .timestamp_millis_opt(start)
-                .single()
-                .map(|d| format!("{}", d.day()))
-                .unwrap_or_default();
-            col()
-                .key(format!("bar-{i}"))
-                .grow(1.0)
-                .gap(SPACE_XS)
-                .items_center()
-                .child(
-                    text(count.to_string())
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint),
-                )
-                .child(
-                    // 56 高圆角轨道 + 底部对齐的填充柱：0 值显示轨道底，非 0 值
-                    // 按比例填充（高 8..56），比例关系比裸柱更易读。
-                    col()
-                        .key(format!("bar-track-{i}"))
-                        .w(24.0)
-                        .h(56.0)
-                        .justify_end()
-                        .items_center()
-                        .radius(12.0)
-                        .fill(p.card_soft())
-                        .child(
-                            el().key(format!("bar-fill-{i}"))
-                                .w(16.0)
-                                .h(if count == 0 {
-                                    0.0
-                                } else {
-                                    8.0 + 48.0 * (count as f32 / max as f32)
-                                })
-                                .radius(8.0)
-                                .fill(p.accent),
-                        ),
-                )
-                .child(
-                    text(label)
-                        .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.muted),
-                )
-        }));
+        .items_stretch()
+        .gap(SPACE_LG)
+        .child(vital_card(
+            p,
+            "今日",
+            snapshot.today.to_string(),
+            "项",
+            &format!("已完成 {} · 逾期 {}", done_today, overdue),
+            p.chart(0),
+            &daily_done_series,
+            false,
+        ))
+        .child(vital_card(
+            p,
+            "全部任务",
+            total.to_string(),
+            "项",
+            &format!("未完成 {} · 项目 {}", undone, projects),
+            p.chart(3),
+            &daily_created_series,
+            false,
+        ))
+        .child(vital_card(
+            p,
+            "完成率",
+            format!("{rate:.0}"),
+            "%",
+            &format!("已完成 {} · 本周 {}", done, snapshot.week),
+            p.chart(1),
+            &daily_done_series,
+            false,
+        ))
+        .child(vital_card(
+            p,
+            "逾期",
+            overdue.to_string(),
+            "项",
+            "需要尽快处理",
+            p.danger,
+            &daily_done_series,
+            true,
+        ))
+        .child(vital_card(
+            p,
+            "收藏",
+            snapshot.favorite.to_string(),
+            "项",
+            "标记为星标的关注任务",
+            p.chart(4),
+            &daily_done_series,
+            false,
+        ));
+    let secondary = widgets::card(p)
+        .key("stats-secondary")
+        .w_full()
+        .px(SPACE_XL)
+        .py(SPACE_MD)
+        .child(
+            row()
+                .w_full()
+                .gap(SPACE_XXL)
+                .center_y()
+                .child(stat_pair(
+                    p,
+                    "连续完成",
+                    &format!("{streak_current} 天"),
+                    &streak_hint,
+                    p.ink,
+                ))
+                .child(el().w(1.0).h(24.0).fill(p.stroke))
+                .child(stat_pair(
+                    p,
+                    "近 30 天完成",
+                    &overview.map(|o| o.done_last_30d).unwrap_or(0).to_string(),
+                    &format!("近 7 天 {}", overview.map(|o| o.done_last_7d).unwrap_or(0)),
+                    p.ink,
+                )),
+        );
 
     // 项目分布：core by_project（uuid 口径）；兜底按快照 project_id 聚合。
     let mut project_rows = col().key("stats-projects").w_full().gap(SPACE_LG);
@@ -452,40 +421,45 @@ pub fn render(s: &State, p: &Palette) -> El {
         }
     };
     let weekday_max = weekday_counts.iter().copied().max().unwrap_or(0).max(1);
-    let mut weekday_rows = col().key("stats-weekday").w_full().gap(SPACE_SM);
+    let mut weekday_bars = row()
+        .key("stats-weekday")
+        .w_full()
+        .h(96.0)
+        .gap(SPACE_SM)
+        .items_end();
     for (index, count) in weekday_counts.iter().enumerate() {
-        let ratio = *count as f32 / weekday_max as f32;
-        weekday_rows = weekday_rows.child(
-            row()
+        let height = 8.0 + 72.0 * (*count as f32 / weekday_max as f32);
+        weekday_bars = weekday_bars.child(
+            col()
                 .key(format!("stats-weekday-{index}"))
-                .w_full()
-                .h(22.0)
-                .gap(SPACE_MD)
-                .center_y()
+                .grow(1.0)
+                .items_center()
+                .justify_end()
+                .gap(SPACE_XS)
                 .child(
-                    text(["周一", "周二", "周三", "周四", "周五", "周六", "周日"][index])
-                        .font(theme::style(theme::TEXT_XS))
-                        .color(p.muted)
-                        .w(90.0),
+                    text(if *count > 0 {
+                        count.to_string()
+                    } else {
+                        String::new()
+                    })
+                    .font(theme::style(theme::TEXT_CAPTION))
+                    .color(p.faint),
                 )
                 .child(
-                    row()
-                        .grow(1.0)
-                        .h(6.0)
-                        .radius(3.0)
-                        .clip_rounded(3.0)
-                        .fill(p.card_soft())
-                        .child(el().grow(ratio.max(0.002)).h_full().fill(p.accent))
-                        .child(el().grow((1.0 - ratio).max(0.001)).h_full().fill(NONE)),
+                    el().key(format!("stats-weekday-bar-{index}"))
+                        .w(18.0)
+                        .h(height)
+                        .radius(RADIUS)
+                        .fill(if *count > 0 { p.accent } else { p.stroke }),
                 )
                 .child(
-                    text(count.to_string())
+                    text(["一", "二", "三", "四", "五", "六", "日"][index])
                         .font(theme::style(theme::TEXT_CAPTION))
-                        .color(p.faint)
-                        .w(34.0),
+                        .color(p.muted),
                 ),
         );
     }
+    let weekday_rows = weekday_bars;
 
     // 完成热力图：按 core 年度窗口（heatmap.start_date..end_date）铺整年周网格
     // （列 = 周、行 = 周一..周日；历史年 = 1/1..12/31，当前年 = 今天往前 364 天）。
@@ -570,9 +544,9 @@ pub fn render(s: &State, p: &Palette) -> El {
     let grid_start_date = start_date - chrono::Duration::days(start_weekday);
     let total_days = ((heat_end - heat_start) / 86_400_000 + 1).max(1);
     let weeks = ((start_weekday + total_days) as usize).div_ceil(7);
-    let mut heat = row().key("stats-heatmap").gap(3.0);
+    let mut heat = row().key("stats-heatmap").gap(2.0);
     for week in 0..weeks {
-        let mut col_ = col().key(format!("heat-week-{week}")).gap(3.0);
+        let mut col_ = col().key(format!("heat-week-{week}")).gap(2.0);
         for weekday in 0..7 {
             let date = grid_start_date + chrono::Duration::days((week * 7 + weekday) as i64);
             let in_window = date >= start_date && date <= end_date;
@@ -602,8 +576,8 @@ pub fn render(s: &State, p: &Palette) -> El {
             };
             col_ = col_.child(
                 el().key(format!("heat-{week}-{weekday}"))
-                    .size(14.0, 14.0)
-                    .radius(3.0)
+                    .size(11.0, 11.0)
+                    .radius(2.0)
                     .fill(fill)
                     .help(tip),
             );
@@ -611,16 +585,16 @@ pub fn render(s: &State, p: &Palette) -> El {
         heat = heat.child(col_);
     }
     // 星期行标 + 少/多图例（对齐 Tauri 热力图的可读性辅助；格阵本体保持可横滚）。
-    let mut weekday_labels = col().key("stats-heat-weekdays").gap(3.0);
-    for (index, label) in ["一", "", "三", "", "五", "", "日"].iter().enumerate() {
+    let mut weekday_labels = col().key("stats-heat-weekdays").gap(2.0);
+    for (index, label) in ["周一", "", "周三", "", "周五", "", ""].iter().enumerate() {
         weekday_labels = weekday_labels.child(
             el().key(format!("heat-weekday-{index}"))
-                .w(16.0)
-                .h(14.0)
+                .w(30.0)
+                .h(11.0)
                 .center()
                 .child(
                     text(*label)
-                        .font(theme::style(theme::TEXT_MICRO))
+                        .font(theme::style(theme::TEXT_CAPTION))
                         .color(p.faint),
                 ),
         );
@@ -633,7 +607,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .child(heat);
     // 月份刻度（对齐 Tauri `heatmap-calendar.tsx`：某月首日所在列打「M月」，
     // 最小 4 列距防重叠；放格阵正上方，随格阵一起横滚，左侧让出星期行标列宽）。
-    const HEAT_COL_PITCH: f32 = 14.0 + 3.0;
+    const HEAT_COL_PITCH: f32 = 11.0 + 2.0;
     let months_width = (weeks as f32 * HEAT_COL_PITCH - 3.0).max(0.0);
     let mut months = el().key("stats-heat-months").w(months_width).h(14.0);
     for (column, label) in logic::heatmap_month_labels(start_date, end_date) {
@@ -648,7 +622,7 @@ pub fn render(s: &State, p: &Palette) -> El {
         .key("stats-heat-months-line")
         .gap(SPACE_SM)
         .items_start()
-        .child(el().w(16.0).h(1.0))
+        .child(el().w(30.0).h(1.0))
         .child(months);
     let heat_block = col()
         .key("stats-heat-block")
@@ -665,9 +639,9 @@ pub fn render(s: &State, p: &Palette) -> El {
                 .font(theme::style(theme::TEXT_MICRO))
                 .color(p.faint),
         );
-    legend = legend.child(el().size(12.0, 12.0).radius(3.0).fill(p.stroke));
+    legend = legend.child(el().size(11.0, 11.0).radius(2.0).fill(p.stroke));
     for alpha in [0.22, 0.45, 0.68, 0.90] {
-        legend = legend.child(el().size(12.0, 12.0).radius(3.0).fill(rune::Color {
+        legend = legend.child(el().size(11.0, 11.0).radius(2.0).fill(rune::Color {
             a: alpha,
             ..p.accent
         }));
@@ -723,10 +697,11 @@ pub fn render(s: &State, p: &Palette) -> El {
             .w_full()
             .gap(SPACE_XXXL)
             .child(cards)
-            .child(section_card(p, "近 7 天完成", bars))
+            .child(secondary)
             .child(section_card(
                 p,
                 "完成热力图",
+                None,
                 col()
                     .w_full()
                     .gap(SPACE_MD)
@@ -742,9 +717,37 @@ pub fn render(s: &State, p: &Palette) -> El {
                     )
                     .child(legend),
             ))
-            .child(section_card(p, "优先级分布", priority_rows))
-            .child(section_card(p, "项目分布", project_rows))
-            .child(section_card(p, "星期分布（已完成）", weekday_rows)),
+            .child(section_card(
+                p,
+                "项目分布",
+                Some(format!(
+                    "{} 个项目",
+                    stats.map(|d| d.by_project.len()).unwrap_or(0)
+                )),
+                project_rows,
+            ))
+            .child(section_card(
+                p,
+                "优先级分布",
+                Some(format!(
+                    "{} 个任务",
+                    stats
+                        .map(|d| {
+                            d.by_priority
+                                .iter()
+                                .map(|r| r.done_count + r.pending_count)
+                                .sum::<i64>()
+                        })
+                        .unwrap_or(0)
+                )),
+                priority_rows,
+            ))
+            .child(section_card(
+                p,
+                "星期分布",
+                Some(format!("已完成 {}", weekday_counts.iter().sum::<i64>())),
+                weekday_rows,
+            )),
     )
 }
 
@@ -777,7 +780,7 @@ fn page(p: &Palette, content: El) -> El {
                         .color(p.ink),
                 )
                 .child(
-                    text("完成趋势与分布（core 聚合，本地优先）")
+                    text("完成趋势与分布")
                         .font(theme::style(theme::TEXT_SMALL))
                         .color(p.muted),
                 ),
@@ -795,21 +798,44 @@ fn page(p: &Palette, content: El) -> El {
         )
 }
 
-fn metric_card(
+/// 单张 vitals 卡（对齐 GPUI `vital_card`）：色点 + 名称 + 28px 数值 + 次行说明 + 迷你柱。
+#[allow(clippy::too_many_arguments)]
+fn vital_card(
     p: &Palette,
     label: &'static str,
     value: String,
-    hint: &str,
+    unit: &'static str,
+    sub: &str,
     color: rune::Color,
+    series: &[usize; 7],
+    danger: bool,
 ) -> El {
+    let max = series.iter().copied().max().unwrap_or(1).max(1) as f32;
+    let mut bars = row().w_full().h(22.0).gap(3.0).items_end();
+    for count in series {
+        let ratio = *count as f32 / max;
+        bars = bars.child(
+            el().grow(1.0)
+                .h(2.0 + ratio * 20.0)
+                .radius(1.0)
+                .fill(rune::Color {
+                    a: 0.25 + ratio * 0.75,
+                    ..color
+                }),
+        );
+    }
+    let value_color = if danger && !value.chars().all(|c| c == '0') {
+        p.danger
+    } else {
+        p.ink
+    };
     widgets::card(p)
-        .key(format!("metric-{label}"))
+        .key(format!("vital-{label}"))
         .grow(1.0)
         .min_w(0.0)
-        // 56px hero 数字随字号档缩放；卡高同步留足 1.1 行高 + 题/注，避免裁切。
-        .h(136.0 + 96.0 * (theme::font_scale() - 1.0).max(0.0))
+        .h(128.0 * theme::font_scale())
         .padding(SPACE_LG)
-        .gap(SPACE_SM)
+        .gap(SPACE_XS)
         .child(
             row()
                 .w_full()
@@ -818,7 +844,7 @@ fn metric_card(
                 .child(el().size(6.0, 6.0).radius(3.0).fill(color))
                 .child(
                     text(label)
-                        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+                        .font(theme::style(theme::TEXT_XS))
                         .color(p.muted)
                         .grow(1.0)
                         .min_w(0.0)
@@ -826,40 +852,71 @@ fn metric_card(
                 ),
         )
         .child(
-            row().gap(SPACE_XS).items_end().child(
-                text(value)
-                    .font(theme::style(theme::TEXT_METRIC))
-                    .color(color)
-                    .shrink()
-                    .truncate(),
-            ),
+            row()
+                .w_full()
+                .gap(SPACE_XS)
+                .center_y()
+                .child(
+                    text(value)
+                        .font(theme::style(
+                            rune::TextStyle::new(28.0, theme::WEIGHT_SEMIBOLD).lh(33.6),
+                        ))
+                        .color(value_color)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(text(unit).font(theme::style(theme::TEXT_XS)).color(p.muted)),
         )
         .child(
-            text(hint.to_string())
+            text(sub.to_string())
                 .font(theme::style(theme::TEXT_CAPTION))
                 .color(p.faint)
                 .truncate(),
         )
+        .child(el().grow(1.0).min_h(2.0))
+        .child(bars)
 }
 
-fn section_card(p: &Palette, title: &'static str, body: El) -> El {
+fn stat_pair(p: &Palette, label: &'static str, value: &str, hint: &str, color: rune::Color) -> El {
+    row()
+        .key(format!("stat-{label}"))
+        .gap(SPACE_SM)
+        .items_baseline()
+        .child(
+            text(label)
+                .font(theme::style(theme::TEXT_XS))
+                .color(p.muted),
+        )
+        .child(
+            text(value.to_string())
+                .font(theme::style(theme::TEXT_20_SEMIBOLD))
+                .color(color),
+        )
+        .child(
+            text(hint.to_string())
+                .font(theme::style(theme::TEXT_CAPTION))
+                .color(p.faint),
+        )
+}
+
+fn section_card(p: &Palette, title: &'static str, pill: Option<String>, body: El) -> El {
+    let mut header = row().w_full().gap(SPACE_MD).center_y().child(
+        text(title)
+            .font(theme::style(theme::TEXT_MD_SEMIBOLD))
+            .color(p.ink),
+    );
+    if let Some(pill) = pill {
+        header =
+            header
+                .child(el().grow(1.0))
+                .child(widgets::pill(p, &pill, p.card_soft(), p.muted));
+    }
     widgets::card(p)
         .key(format!("stats-section-{title}"))
         .w_full()
         .padding(SPACE_XL)
         .gap(SPACE_LG)
-        .child(
-            row()
-                .w_full()
-                .gap(SPACE_MD)
-                .center_y()
-                .child(el().size(6.0, 6.0).radius(3.0).fill(p.accent))
-                .child(
-                    text(title)
-                        .font(theme::style(theme::TEXT_MD_SEMIBOLD))
-                        .color(p.ink),
-                ),
-        )
+        .child(header)
         .child(body)
 }
 

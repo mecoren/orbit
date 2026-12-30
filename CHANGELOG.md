@@ -48,6 +48,7 @@
 - **W3 片一 看板/四象限对齐**：Rune 看板列宽 288→248、列改透明列（7px 点 + 12 semibold 标题 + 11 faint 计数）、卡片 10 内距/6 间距/12 标题；四象限去外层卡头（页工具行已承载标题）、象限格改 8 圆角 1px 描边 card 底 + 顶缘 3px 带 + 18 徽标（18% 象限色底）+ 14 semibold ink 标题 + 12 semibold 计数，两行等高自适应铺满。NSH 看板列 260→248 去圆角灰底、卡 18→8 圆角/6 间距/12 标题、拖拽预览 8 圆角；四象限格改 8 圆角去阴影 + 顶带 3px + 18 罗马徽标 + 14 semibold 标题。验证：Rune 看板 5 / 矩阵 4 定向测试通过、style 146/146；NSH check 0 error、看板 7 项通过、style 84/84。
 - **W5 片三 设置/关于内容细节**：NSH 外观页主题模式改行式「主题模式」标题 + 卡片尾「设置文件：…/ui_preferences.json」脚注；数据分区去重复 H1（`DataSection` 在前、`通用` 改分组小标题，仍保开机自启/单实例/全局热键）。Rune 关于应用信息补品牌头（64 徽标/循迹/定位/版本/MIT/源码仓库/开源许可链接）与「应用名称/界面框架/数据策略」信息行，链接行可换行防大字号溢出。验证：Rune 297 tests / clippy / fmt 0、style 147/147；NSH check + 外观/系统集成 2 项通过、style 85/85；三壳门禁全绿。
 - **W2 片五 详情单行头与分区顺序**：NSH 详情去掉 44px「任务详情」栏，勾选/任务标题输入/收藏·我的一天·复制·删除/1px 分隔/关闭合并为 GPUI 单行头（保留 `detail-title` 与无障碍名，`detail` 9 项用例全过）。Rune 详情头间距改 px16 pt16 pb12 gap12、我的一天改 SUNRISE 图标与动态文案、动作组与关闭间补 1×14 分隔；分区顺序重排为 属性→描述→子任务→标签→附件→提醒→关联→评论→活动。验证：Rune 297 tests / clippy / fmt 0、style 148/148；NSH check + detail 9/9、style 86/86。
+- **W3 片二 统计页对齐 GPUI**：Rune 统计页改 5 张 128 高 vitals 卡（今日/全部任务/完成率/逾期/收藏，色点+28px 数值+副文+七柱迷你柱）+ 连续完成/近 30 天完成分隔条，删独立近 7 天柱卡；热力格 11px/间距 2/圆角 2、行标改周一/周三/周五，星期分布改 96 高竖柱，分布卡补计数胶囊并统一项目→优先级→星期顺序。NSH 统计页重写为固定页头（统计/完成趋势与分布）+ 1000 宽内容区 + 同款 VitalCard/热力格/项目·优先级·星期分布（双段条、年份下拉+前后年、空态占位）。验证：Rune 统计定向 3/3 + style 149/149；NSH check 0 error + style 87/87。
 - **已知缺口入账**：NSH 侧栏「未分组」虚拟项、减少动效全局 CSS 覆写、设置跨分区搜索、标签管理独立弹层、逐页内部结构、统一弹簧/时间线与性能终验仍待 W2–W7；均记入 `docs/76` 台账，不写成平台边界。
 - **W2 片一 回收站双壳对齐 GPUI**：Rune `views/trash.rs` 重写为页头 40 + 批量条 + 固定 44 行（24 勾选槽/标题/150 宽保留期/28 高按钮）+ 空态；状态层补 `trash_selected`/`trash_anchor`、Shift 区间、批量恢复/彻底删除（3s 冷静期 + 5s 撤销窗）、刷新与无过期项只提示；`logic::trash_expires_label`、`widgets::ActionKind/action_button_sized`、GPUI 口径 `empty_state` 与 `icons::TRASH` 同步落地。NSH `views.tsx` 同结构重排、`store.ts` 补 `refreshTrash`/`restoreTasks`/`purgeTasks`、`kit.tsx` 增 `danger-ghost`/`row`/Icon `xl`、`trash.ts` 补保留期摘要并统一缺失时间 `—`。验证：Rune `cargo test --lib` **297 passed**（+2 回收站用例）、clippy/fmt 0、style audit 141/141；NSH `nsh check` 0 error、`nsh test --filter trash` **3/3**、style audit 77/77；三壳门禁全绿。
 
@@ -1733,7 +1734,7 @@
 - Android：启动器三档快捷方式、ACTION_SEND 文本/图片分享、每日摘要闹钟与开机恢复。
 - 发版：release 先跑测试，签名四件缺一失败并 apksigner 复核，APK/AAB/MSI + SHA256SUMS
   附同一 `vX.Y.Z` Release；tag 口径与主仓统一。
-- 终验：desktopTest 88/88（连跑两遍）、Debug 17.4MB / Release 3.27MB、parity/version 门禁 0；Release PSS 38.5MB（模拟器）。
+- 终验：desktopTest 87/87（连跑两遍）、Debug 17.4MB / Release 3.27MB、parity/version 门禁 0；Release PSS 38.5MB（模拟器）。
 
 ### Rune 桌面壳 R15-5：新建抽屉滚动与终验收口（apps/desktop-rune，2026-12-14）
 
