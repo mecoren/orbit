@@ -1429,7 +1429,10 @@ impl OrbitApp {
         });
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务名称、项目或标签"));
-        let quick_add = cx.new(|cx| InputState::new(window, cx).placeholder("添加任务，回车创建…"));
+        let quick_add = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("添加任务…支持「明天下午3点 每天 30分钟 #项目 @标签 !3」")
+        });
         let new_project = cx.new(|cx| InputState::new(window, cx).placeholder("新项目名称…"));
         let edit_project_title = cx.new(|cx| InputState::new(window, cx).placeholder("项目名称…"));
         let detail_title = cx.new(|cx| InputState::new(window, cx).placeholder("任务标题…"));

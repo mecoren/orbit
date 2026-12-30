@@ -189,16 +189,18 @@ pub fn install(cx: &mut App, window: AnyWindowHandle) -> bool {
         return true;
     }
 
-    let show = MenuItem::new("显示主窗口", true, None);
+    // 顺序与文案对齐 Tauri 主线（显示循迹 / 快速新建任务 / 退出）；「隐藏主窗口」为
+    // 本壳保留的常驻便捷项，放在快速新建与退出之间。
+    let show = MenuItem::new("显示循迹", true, None);
     let hide = MenuItem::new("隐藏主窗口", true, None);
-    let quick_create = MenuItem::new("新建任务", true, None);
-    let quit = MenuItem::new("退出循迹", true, None);
+    let quick_create = MenuItem::new("快速新建任务", true, None);
+    let quit = MenuItem::new("退出", true, None);
     let menu = Menu::new();
     if menu
         .append_items(&[
+            &show,
             &quick_create,
             &PredefinedMenuItem::separator(),
-            &show,
             &hide,
             &PredefinedMenuItem::separator(),
             &quit,

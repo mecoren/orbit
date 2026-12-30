@@ -208,7 +208,8 @@ impl CreateDrawer {
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("准备做什么？"));
-        let description = cx.new(|cx| TextareaState::new(window, cx).placeholder("添加描述…"));
+        let description = cx
+            .new(|cx| TextareaState::new(window, cx).placeholder("补充背景、验收标准或参考链接…"));
         let duration = cx.new(|cx| InputState::new(window, cx).placeholder("未设置"));
         let subtask_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("添加子任务，回车确认"));

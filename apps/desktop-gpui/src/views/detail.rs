@@ -667,14 +667,12 @@ impl DetailDrawer {
         cx.notify();
     }
 
-    #[allow(dead_code)] // 公共契约方法，主壳当前未调用（按需读取）。
     pub fn is_open(&self) -> bool {
         self.open
     }
 
     /// 切换内联面板模式：宿主把本组件当 `Entity` 嵌进右侧详情面板时置 `true`
     /// （只画面板本体，无全屏遮罩）；独立浮层用法保持 `false`。
-    #[allow(dead_code)] // 主壳接线（B1）待并发 app.rs 工作停手后调用。
     pub fn set_inline(&mut self, inline: bool, cx: &mut Context<Self>) {
         if self.inline != inline {
             self.inline = inline;
@@ -2662,6 +2660,11 @@ impl DetailDrawer {
                 "icons/paperclip.svg",
                 "附件",
                 Some(add.into_any_element()),
+            ))
+            // Tauri 附件区同一句可发现性提示：支持点击 +、拖放与 Ctrl+V 粘贴，并明示上限。
+            .child(Self::muted_hint(
+                p,
+                "点击 + 选择文件、拖放文件到此区或 Ctrl+V 粘贴截图（单任务 20 个，单文件 50MB）",
             ));
 
         if self.attachments.is_empty() {

@@ -409,13 +409,13 @@ pub struct SettingsPage {
     trash_retention: i64,
     todo_prefs_loaded: bool,
     digest_enabled: bool,
-    digest_time: Entity<InputState>,
+    /// 每日摘要时刻（时 0..=23 / 分 0..=59）：下拉点选即保存（Tauri TimeHMSelect 同语义）。
+    digest_hour: i64,
+    digest_minute: i64,
     /// 已安装字体家族缓存（外观分区首次渲染时懒加载；None = 未加载）。
     font_families: Option<Vec<String>>,
     /// 今日摘要实时预览（due_today / overdue / done_today）。
     digest_preview: Option<orbit_core::api::digest_api::DigestSummary>,
-    /// 每日摘要输入框的异步预填值（下一帧写入 InputState）。
-    digest_prefill: Option<String>,
     /// 模板编辑器：新建/编辑状态与五字段草稿。
     template_editor_open: bool,
     template_editing_id: Option<i64>,
@@ -727,7 +727,6 @@ impl SettingsPage {
                 .placeholder("当前主密码")
                 .masked(true)
         });
-        let digest_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let backup_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:mm"));
         let backup_day = cx.new(|cx| InputState::new(window, cx).placeholder("1-28"));
         let backup_minute = cx.new(|cx| InputState::new(window, cx).placeholder("0-59"));
@@ -875,10 +874,10 @@ impl SettingsPage {
             trash_retention: 30,
             todo_prefs_loaded: false,
             digest_enabled: false,
-            digest_time,
+            digest_hour: 8,
+            digest_minute: 0,
             font_families: None,
             digest_preview: None,
-            digest_prefill: None,
             template_editor_open: false,
             template_editing_id: None,
             template_name,
@@ -1620,10 +1619,8 @@ impl SettingsPage {
                 match digest {
                     Ok(prefs) => {
                         this.digest_enabled = prefs.enabled;
-                        this.digest_prefill = Some(orbit_core::api::digest_api::format_hhmm(
-                            prefs.hour,
-                            prefs.minute,
-                        ));
+                        this.digest_hour = prefs.hour;
+                        this.digest_minute = prefs.minute;
                     }
                     Err(error) => this.section_message = Some(format!("读取摘要偏好失败：{error}")),
                 }
@@ -1666,17 +1663,13 @@ impl SettingsPage {
         .detach();
     }
 
-    /// 保存每日摘要偏好（开关 + HH:mm）；时刻非法时不落库。
+    /// 保存每日摘要偏好（开关 + 时/分）；时/分由下拉钳制到合法区间。
     fn save_digest_prefs(&mut self, cx: &mut Context<Self>) {
         let Some(pool) = self.pool.clone() else {
             return;
         };
-        let raw = self.digest_time.read(cx).value().to_string();
-        let Some((hour, minute)) = orbit_core::api::digest_api::parse_hhmm(&raw) else {
-            self.section_message = Some("摘要时刻格式应为 HH:mm（如 09:00）".into());
-            cx.notify();
-            return;
-        };
+        let hour = self.digest_hour.clamp(0, 23);
+        let minute = self.digest_minute.clamp(0, 59);
         let enabled = self.digest_enabled;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -7597,44 +7590,79 @@ impl SettingsPage {
                         }),
                 ),
             )
-            .child(
+            .child({
+                // 时/分结构化下拉（对齐 Tauri TimeHMSelect）：点选即时落库，免手输 HH:mm。
+                let hour_options: Vec<crate::ui::select::SelectOption> = (0..24i64)
+                    .map(|hour| {
+                        crate::ui::select::SelectOption::new(
+                            format!("{hour:02}"),
+                            hour == self.digest_hour,
+                        )
+                    })
+                    .collect();
+                let minute_options: Vec<crate::ui::select::SelectOption> = (0..60i64)
+                    .map(|minute| {
+                        crate::ui::select::SelectOption::new(
+                            format!("{minute:02}"),
+                            minute == self.digest_minute,
+                        )
+                    })
+                    .collect();
+                let hour_entity = cx.entity();
+                let minute_entity = cx.entity();
                 row_frame(p, false).child(label_cell(p, "摘要时刻")).child(
                     div()
                         .flex_1()
                         .flex()
                         .items_center()
                         .justify_end()
-                        .gap(px(SPACE_MD))
+                        .gap(px(SPACE_SM))
+                        .child(crate::ui::select::select_button(
+                            p,
+                            cx,
+                            "settings-digest-hour",
+                            SharedString::from(format!("{:02}", self.digest_hour)),
+                            hour_options,
+                            move |index, _window, cx| {
+                                hour_entity.update(cx, |this, cx| {
+                                    this.digest_hour = index as i64;
+                                    this.save_digest_prefs(cx);
+                                });
+                            },
+                        ))
                         .child(
                             div()
-                                .w(px(96.))
-                                .h(px(32.))
-                                .px(px(SPACE_SM))
-                                .rounded(px(crate::theme::radius_control()))
-                                .border_1()
-                                .border_color(p.stroke)
-                                .bg(p.control)
-                                .child(
-                                    div().flex().items_center().h_full().child(
-                                        crate::ui::field::input(&self.digest_time)
-                                            .appearance(false)
-                                            .bordered(false),
-                                    ),
-                                ),
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child("时"),
+                        )
+                        .child(crate::ui::select::select_button(
+                            p,
+                            cx,
+                            "settings-digest-minute",
+                            SharedString::from(format!("{:02}", self.digest_minute)),
+                            minute_options,
+                            move |index, _window, cx| {
+                                minute_entity.update(cx, |this, cx| {
+                                    this.digest_minute = index as i64;
+                                    this.save_digest_prefs(cx);
+                                });
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child("分"),
                         )
                         .child(
-                            widgets::button(
-                                p,
-                                "settings-digest-save",
-                                "保存",
-                                ButtonKind::Secondary,
-                            )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, _window, cx| this.save_digest_prefs(cx),
-                            )),
+                            div()
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(p.muted)
+                                .child("每天此刻提醒"),
                         ),
-                ),
-            )
+                )
+            })
             .child(
                 row_frame(p, false).child(label_cell(p, "今日摘要预览")).child(
                     div()
@@ -10287,11 +10315,7 @@ impl Render for SettingsPage {
                 }
             }
         }
-        // 每日摘要时刻由异步加载回填；InputState 写入需要 Window，放到渲染帧做一次。
-        if let Some(text) = self.digest_prefill.take() {
-            self.digest_time
-                .update(cx, |state, cx| state.set_value(&text, window, cx));
-        }
+        // 每日摘要时刻由异步加载回填数值字段（渲染直接读取），无需 InputState 预填。
         if let Some(text) = self.backup_time_prefill.take() {
             self.backup_time
                 .update(cx, |state, cx| state.set_value(&text, window, cx));
