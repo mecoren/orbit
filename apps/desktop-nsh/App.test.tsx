@@ -1119,6 +1119,20 @@ test("opens the plan-today preview", async () => {
   ).toBe(true);
 });
 
+test("searches settings across sections and jumps to the hit", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
+  await app.waitFor("label:全部任务");
+  await app.press("label:设置");
+  await app.waitFor("id:settings-nav", { timeout: 15000 });
+  await app.type("label:搜索设置", "字体");
+  await app.waitFor("text:字体家族", { timeout: 15000 });
+  await app.press("text:字体家族");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("命中")), {
+    timeout: 15000,
+  });
+  await app.waitFor("text:界面文字使用的字体", { timeout: 15000 });
+});
+
 test("shows system integration settings and the shortcut reference", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");

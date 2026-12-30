@@ -1,6 +1,6 @@
 // 设置页：外观 / 待办 / 日历 / 安全 / 同步 / 备份 / 快捷键 / 模板 / 冲突记录 / 通知 / 诊断 / 测试数据（关于已迁到独立关于视图）。
 // 全部走 app/kit 的 nsh 原语，业务调用经 store 的 JSON 路由（不碰数据库）。
-import { effect, linkedSignal, signal, Text, token, View } from "nsh";
+import { computed, effect, linkedSignal, signal, Text, token, View } from "nsh";
 import {
   Button,
   Card,
@@ -15,6 +15,7 @@ import {
   Spinner,
   UiText,
   ScrollArea,
+  SearchBar,
   SettingsTitle,
   PreferenceSwitch,
   Tab,
@@ -22,6 +23,7 @@ import {
   TextField,
 } from "./kit";
 import { buildCsvPreviewModel, type CsvPreviewModel } from "./import_preview";
+import { searchSettings } from "./settings_catalog";
 import { projectSummary } from "./filterform";
 import { formatClockMs, syncLedgerModules } from "./syncledger";
 import { syncProgressLabel, syncProgressValue } from "./syncprogress";
@@ -2299,6 +2301,8 @@ const SETTINGS_SECTIONS: {
 
 // 设置页数据按分区进入时刷新：各分区组件自己负责装载，这里只留无子级 owner 的分区，避免重复请求。
 export function SettingsView() {
+  const query = signal("");
+  const results = computed(() => searchSettings(query()));
   effect(() => {
     const section = settingsSection();
     if (section === "backup") {
@@ -2309,6 +2313,10 @@ export function SettingsView() {
       void loadSyncState();
     }
   });
+  const openResult = (section: SettingsSectionKey) => {
+    settingsSection.set(section);
+    query.set("");
+  };
   return (
     <View class="flex-1 min-h-0 flex-row">
       <View testID="settings-nav" class="w-[208px] h-full shrink-0 flex-col border-r border-border p-[8px] gap-[2px]">
@@ -2346,56 +2354,130 @@ export function SettingsView() {
           </View>
         </ScrollArea>
       </View>
-      <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
-        <View class="w-full flex-col items-center">
-          <View testID="settings-content" class="w-full max-w-[1000px] px-[24px] py-[24px] flex-col gap-[16px]">
-            <If when={settingsSection() === "appearance"}>
-              <AppearanceSection />
-            </If>
-            <If when={settingsSection() === "data"}>
-              <GeneralSection />
-              <DataSection />
-            </If>
-            <If when={settingsSection() === "todo"}>
-              <TodoSection />
-            </If>
-            <If when={settingsSection() === "calendar"}>
-              <CalendarSection />
-            </If>
-            <If when={settingsSection() === "security"}>
-              <SecuritySection />
-            </If>
-            <If when={settingsSection() === "sync"}>
-              <SyncSection />
-              <SyncRecoverySection />
-            </If>
-            <If when={settingsSection() === "backup"}>
-              <BackupSection />
-              <CloudBackupSection />
-            </If>
-            <If when={settingsSection() === "shortcuts"}>
-              <ShortcutsSection />
-            </If>
-            <If when={settingsSection() === "templates"}>
-              <TemplateSection />
-              <FilterSection />
-            </If>
-            <If when={settingsSection() === "conflicts"}>
-              <ConflictSection />
-            </If>
-            <If when={settingsSection() === "notifications"}>
-              <NotificationSection />
-              <DigestSection />
-            </If>
-            <If when={settingsSection() === "diagnostics"}>
-              <DiagnosticsSection />
-            </If>
-            <If when={settingsSection() === "testData"}>
-              <TestDataSection />
+      <View class="flex-1 min-w-0 min-h-0 flex-col">
+        <View class="w-full shrink-0 flex-row justify-center px-[24px] pt-[16px]">
+          <View class="w-full max-w-[1000px] flex-row items-center gap-[8px]">
+            <View class="flex-1 min-w-0">
+              <SearchBar
+                value={query()}
+                placeholder="搜索设置"
+                accessibilityLabel="搜索设置"
+                onInput={(value) => query.set(value)}
+              />
+            </View>
+            <If when={query().trim() !== ""}>
+              <IconButton
+                icon="Close"
+                size="sm"
+                accessibilityLabel="清空设置搜索"
+                onPress={() => query.set("")}
+              />
             </If>
           </View>
         </View>
-      </ScrollArea>
+        <ScrollArea testID="settings-scroll" class="flex-1 min-h-0">
+          <View class="w-full flex-col items-center">
+            <View testID="settings-content" class="w-full max-w-[1000px] px-[24px] py-[24px] flex-col gap-[16px]">
+              <If
+                when={query().trim() !== ""}
+                else={
+                  <>
+                    <If when={settingsSection() === "appearance"}>
+                      <AppearanceSection />
+                    </If>
+                    <If when={settingsSection() === "data"}>
+                      <GeneralSection />
+                      <DataSection />
+                    </If>
+                    <If when={settingsSection() === "todo"}>
+                      <TodoSection />
+                    </If>
+                    <If when={settingsSection() === "calendar"}>
+                      <CalendarSection />
+                    </If>
+                    <If when={settingsSection() === "security"}>
+                      <SecuritySection />
+                    </If>
+                    <If when={settingsSection() === "sync"}>
+                      <SyncSection />
+                      <SyncRecoverySection />
+                    </If>
+                    <If when={settingsSection() === "backup"}>
+                      <BackupSection />
+                      <CloudBackupSection />
+                    </If>
+                    <If when={settingsSection() === "shortcuts"}>
+                      <ShortcutsSection />
+                    </If>
+                    <If when={settingsSection() === "templates"}>
+                      <TemplateSection />
+                      <FilterSection />
+                    </If>
+                    <If when={settingsSection() === "conflicts"}>
+                      <ConflictSection />
+                    </If>
+                    <If when={settingsSection() === "notifications"}>
+                      <NotificationSection />
+                      <DigestSection />
+                    </If>
+                    <If when={settingsSection() === "diagnostics"}>
+                      <DiagnosticsSection />
+                    </If>
+                    <If when={settingsSection() === "testData"}>
+                      <TestDataSection />
+                    </If>
+                  </>
+                }
+              >
+                <SettingsTitle>{`搜索设置`}</SettingsTitle>
+                <Text class="text-[12px] text-muted-foreground">
+                  {`「${query().trim()}」命中 ${results().length} 项`}
+                </Text>
+                <If when={results().length === 0}>
+                  <Card padded>
+                    <Text class="text-[14px] text-muted-foreground">
+                      没有找到匹配的设置，换个关键词试试。
+                    </Text>
+                  </Card>
+                </If>
+                <Each of={SETTINGS_SECTIONS} key={(section) => section.key}>
+                  {(section) => {
+                    const hits = computed(() =>
+                      results().filter((entry) => entry.section === section().key),
+                    );
+                    return (
+                      <If when={hits().length > 0}>
+                        <View class="flex-col gap-[2px]">
+                          <Text class="px-[4px] pb-[4px] text-[13px] font-semibold text-muted-foreground">
+                            {section().label}
+                          </Text>
+                          <Card>
+                            <Each of={hits()} key={(entry) => `${entry.section}-${entry.title}`}>
+                              {(entry) => (
+                                <View
+                                  class="h-[32px] w-full flex-row items-center gap-[8px] px-[12px] rounded-[8px] hover:bg-muted active:bg-accent"
+                                  role="button"
+                                  accessibilityLabel={entry().title}
+                                  onPress={() => openResult(entry().section)}
+                                >
+                                  <Icon name={section().icon} size="sm" />
+                                  <Text class="flex-1 min-w-0 text-[14px] text-foreground line-clamp-1">
+                                    {entry().title}
+                                  </Text>
+                                </View>
+                              )}
+                            </Each>
+                          </Card>
+                        </View>
+                      </If>
+                    );
+                  }}
+                </Each>
+              </If>
+            </View>
+          </View>
+        </ScrollArea>
+      </View>
     </View>
   );
 }

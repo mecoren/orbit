@@ -4515,41 +4515,84 @@ fn changelog_counts_text(changes: &[orbit_core::models::changelog::ChangelogEntr
         .join(" · ")
 }
 
-/// 独立「关于」页（侧栏/标题栏/命令面板入口）：四页签 + 检查更新（设置页已不再重复承载）。
+/// 独立「关于」页（GPUI `app/about_view.rs`）：208 左导航 + 内容列 max 1000 / px24 /
+/// pt24 pb24 / H1 24 置顶；四页签 32 高行、选中中性导航底。
 pub fn about_page(s: &State, p: &Palette) -> El {
-    col()
-        .key("about-page")
-        .w_full()
+    const TABS: [(&str, &rune::Icon); 4] = [
+        ("应用信息", &icons::INFO),
+        ("更新日志", &icons::SCROLL_TEXT),
+        ("开源许可", &icons::BOOK_OPEN),
+        ("开源组件", &icons::CODE),
+    ];
+    let tab = s.about_tab.min(3) as usize;
+    let mut nav = col()
+        .key("about-nav")
+        .w(208.0)
         .h_full()
-        .scroll(rune::ScrollSpec::default())
-        .px(40.0)
-        .py(SPACE_XXL)
-        .items_center()
-        .child(
-            col()
-                .key("about-column")
-                .w_full()
-                .max_w(720.0)
-                .child(about_card(s, p)),
-        )
-        .scroll_with_bar(p)
+        .shrink_by(0.0)
+        .padding(SPACE_MD)
+        .gap(2.0)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.stroke);
+    for (index, (label, ic)) in TABS.iter().enumerate() {
+        let selected = index == tab;
+        nav = nav.child(
+            row()
+                .key(format!("about-tab-{index}"))
+                .role("button")
+                .focusable(true)
+                .label(*label)
+                .help(*label)
+                .h(32.0)
+                .px(SPACE_LG)
+                .gap(SPACE_MD)
+                .center_y()
+                .radius(RADIUS)
+                .fill(if selected { p.nav_selection() } else { NONE })
+                .hover(if selected { p.nav_selection() } else { p.hover })
+                .press(p.press)
+                .on_press(move |s: &mut State| s.about_tab = index as u8)
+                .child(icon(ic, ICON_MD).color(if selected { p.ink } else { p.faint }))
+                .child(
+                    text(*label)
+                        .font(if selected {
+                            theme::style(theme::TEXT_UI_MEDIUM)
+                        } else {
+                            theme::style(theme::TEXT_UI)
+                        })
+                        .color(if selected { p.ink } else { p.muted }),
+                ),
+        );
+    }
+    row().key("about-page").w_full().h_full().child(nav).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .items_center()
+            .scroll(rune::ScrollSpec::default())
+            .child(
+                col()
+                    .key("about-column")
+                    .w_full()
+                    .max_w(1000.0)
+                    .px(SPACE_XXXL)
+                    .pt(SPACE_XXXL)
+                    .pb(SPACE_XXXL)
+                    .gap(SPACE_MD)
+                    .child(
+                        text(TABS[tab].0)
+                            .font(theme::style(theme::TEXT_PAGE_TITLE))
+                            .color(p.ink),
+                    )
+                    .child(about_card(s, p)),
+            )
+            .scroll_with_bar(p),
+    )
 }
 
 fn about_card(s: &State, p: &Palette) -> El {
-    const TABS: [&str; 4] = ["应用信息", "更新日志", "开源许可", "开源组件"];
     let tab = s.about_tab.min(3);
-    let mut rows = vec![setting_row(
-        s,
-        p,
-        "分区",
-        Some(widgets::segmented(
-            p,
-            "about-tabs",
-            &TABS,
-            tab as usize,
-            |s: &mut State, index| s.about_tab = index as u8,
-        )),
-    )];
+    let mut rows: Vec<El> = Vec::new();
     let versions = orbit_core::api::changelog_api::changelog_versions();
     match tab {
         0 => {
@@ -4764,6 +4807,7 @@ fn about_card(s: &State, p: &Palette) -> El {
                                     version.version
                                 ))
                                 .w_full()
+                                .min_w(0.0)
                                 .gap(SPACE_MD)
                                 .center_y()
                                 .child(
@@ -4783,6 +4827,8 @@ fn about_card(s: &State, p: &Palette) -> El {
                                         .font(theme::style(theme::TEXT_CAPTION))
                                         .color(p.ink)
                                         .grow(1.0)
+                                        .min_w(0.0)
+                                        .shrink()
                                         .wrap(),
                                 ),
                         );
