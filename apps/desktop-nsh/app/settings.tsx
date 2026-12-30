@@ -228,7 +228,7 @@ function AppearanceSection() {
     <View class="flex-col gap-[6px]">
       <SettingsTitle text="外观" />
       <Card>
-        <View class="p-[12px] flex-col gap-[8px]">
+        <Row title="主题模式" summary="跟随系统 / 浅色 / 深色">
           <TabRow
             variant="contour"
             value={appearanceMode()}
@@ -239,7 +239,7 @@ function AppearanceSection() {
             <Tab value="light">浅色</Tab>
             <Tab value="dark">深色</Tab>
           </TabRow>
-        </View>
+        </Row>
         <DropdownMenu
           trigger={
             <Row title="字体家族" summary="界面文字使用的字体">
@@ -344,6 +344,9 @@ function AppearanceSection() {
           </Each>
         </DropdownMenu>
       </Card>
+      <Text class="px-[4px] text-[12px] text-muted-foreground">
+        {`设置文件：${dataDir()}/ui_preferences.json`}
+      </Text>
     </View>
   );
 }
@@ -2208,7 +2211,7 @@ export function GeneralSection() {
   };
   return (
     <View class="flex-col gap-[6px]">
-      <SettingsTitle text="通用" />
+      <Text class="px-[4px] pb-[4px] text-[13px] font-semibold text-muted-foreground">通用</Text>
       <Card>
         <PreferenceSwitch
           title="开机自启"
@@ -2386,8 +2389,8 @@ export function SettingsView() {
                       <AppearanceSection />
                     </If>
                     <If when={settingsSection() === "data"}>
-                      <GeneralSection />
                       <DataSection />
+                      <GeneralSection />
                     </If>
                     <If when={settingsSection() === "todo"}>
                       <TodoSection />
