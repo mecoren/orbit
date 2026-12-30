@@ -362,6 +362,10 @@ export const labelsByTask = signal<Record<number, Label[]>>({});
 export const todayZero = signal(todayZeroMs());
 
 export const view = signal<ViewKey>("all");
+/** Logbook（已完成视图）筛选档位：0 全部 / 1 7天 / 2 30天 / 3 90天。 */
+export const logbookRange = signal(0);
+/** Logbook 项目筛选："all" / "ungrouped" / 项目 id。 */
+export const logbookProject = signal<number | "all" | "ungrouped">("all");
 export const settingsSection = signal<SettingsSectionKey>("appearance");
 export const layout = signal<LayoutKey>("list");
 export const activeProjectId = signal<number | null>(null);
@@ -1455,6 +1459,10 @@ export const visibleTasks = computed(() => {
     }
   }
   const hasStatus = activeStatus.length > 0;
+  const lbRange = logbookRange();
+  const lbProject = logbookProject();
+  const lbCutoff =
+    viewKey === "done" && lbRange > 0 ? today - ([0, 7, 30, 90][lbRange] - 1) * DAY : null;
   const out: Task[] = [];
   for (let i = 0; i < source.length; i += 1) {
     const t = source[i];
@@ -1462,6 +1470,11 @@ export const visibleTasks = computed(() => {
       if (!matchesTaskSearchIndex(searchIndex, i, q)) continue;
     } else if (!matchView(t)) {
       continue;
+    }
+    if (viewKey === "done") {
+      if (lbCutoff != null && localDayZero(t.done_at ?? t.updated_at) < lbCutoff) continue;
+      if (lbProject === "ungrouped" && t.project_id != null) continue;
+      if (typeof lbProject === "number" && t.project_id !== lbProject) continue;
     }
     if (hideDone && t.done !== 0) continue;
     if (hasStatus && !statusFilterMatches(t, activeStatus)) continue;
@@ -1556,6 +1569,42 @@ export const taskGroups = computed<TaskGroup[]>(() => {
   }
   return groups.filter((g) => g.items.length > 0);
 });
+
+/** Logbook 摘要（活跃完成天数 / 最近完成 / 可见条数 / 快照完成总数）。 */
+export const logbookSummary = computed(() => {
+  const visible = visibleTasks();
+  const days = new Set<number>();
+  let latest: number | null = null;
+  for (const task of visible) {
+    const at = task.done_at ?? task.updated_at;
+    if (at == null) continue;
+    days.add(localDayZero(at));
+    if (latest == null || at > latest) latest = at;
+  }
+  return {
+    activeDays: days.size,
+    latestAt: latest,
+    visible: visible.length,
+    totalDone: tasks().filter((task) => task.done !== 0).length,
+  };
+});
+
+export const logbookFiltersActive = computed(
+  () => logbookRange() !== 0 || logbookProject() !== "all",
+);
+
+export function setLogbookRange(range: number) {
+  logbookRange.set(Math.max(0, Math.min(3, range)));
+}
+
+export function setLogbookProject(project: number | "all" | "ungrouped") {
+  logbookProject.set(project);
+}
+
+export function resetLogbookFilters() {
+  logbookRange.set(0);
+  logbookProject.set("all");
+}
 
 export interface ListRow {
   kind: "header" | "task" | "overdue";

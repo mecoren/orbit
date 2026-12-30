@@ -75,6 +75,13 @@ import {
   toggleTaskLabelById,
   labels,
   labelsByTask,
+  logbookFiltersActive,
+  logbookProject,
+  logbookRange,
+  logbookSummary,
+  resetLogbookFilters,
+  setLogbookProject,
+  setLogbookRange,
   listDoneProgress,
   listRows,
   masterPasswordEnabled,
@@ -1904,6 +1911,11 @@ function TaskRowCell(props: { row: () => ListRow }) {
   return <TaskRow task={props.row().task!} />;
 }
 
+/** Logbook 行单元。 */
+function LogbookRowCell(props: { row: () => ListRow }) {
+  return <LogbookRow task={props.row().task!} />;
+}
+
 /** 全局快速添加条（Tauri QuickAddBar 同口径）：所有任务视图底部常驻；
  *  NLP 解析预览 + 内联日期/提醒/优先级/项目控件（NLP 显式命中 > 手动选择 > 视图默认）。 */
 export function QuickAddBar() {
@@ -2226,6 +2238,336 @@ export function QuickAddBar() {
   );
 }
 
+const LOGBOOK_RANGES = [
+  { value: 0, label: "全部" },
+  { value: 1, label: "7天" },
+  { value: 2, label: "30天" },
+  { value: 3, label: "90天" },
+];
+
+function logbookLatestLabel(ms: number, today: number): string {
+  const day = localDayLabel(ms);
+  if (day === today) return "今天";
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function localDayLabel(ms: number): number {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Logbook 过滤条（GPUI `logbook_filter_bar`）：时间分段 + 项目下拉 + 重置 + 摘要。 */
+function LogbookFilterBar() {
+  const projectLabel = () => {
+    const project = logbookProject();
+    if (project === "all") return "全部项目";
+    if (project === "ungrouped") return "未分组";
+    const raw = projectTitleById().get(project) ?? "项目";
+    return raw.length > 14 ? `${raw.slice(0, 14)}…` : raw;
+  };
+  const projectActive = () => logbookProject() !== "all";
+  const summary = () => logbookSummary();
+  const latest = () => {
+    const at = summary().latestAt;
+    return at == null ? "—" : logbookLatestLabel(at, todayZero());
+  };
+  return (
+    <View class="w-full h-[40px] shrink-0 flex-row items-center gap-[6px] px-[16px] border-b border-border">
+      <View class="h-[32px] flex-row items-center gap-[2px] p-[2px] rounded-[8px] bg-muted">
+        <Each of={LOGBOOK_RANGES} key={(item) => item.value}>
+          {(item) => (
+            <View
+              role="button"
+              accessibilityLabel={`Logbook 范围 ${item().label}`}
+              class={
+                logbookRange() === item().value
+                  ? "h-[28px] px-[10px] rounded-[6px] bg-card items-center justify-center"
+                  : "h-[28px] px-[10px] rounded-[6px] items-center justify-center hover:bg-muted"
+              }
+              onPress={() => setLogbookRange(item().value)}
+            >
+              <Text
+                class={
+                  logbookRange() === item().value
+                    ? "text-[14px] text-foreground"
+                    : "text-[14px] text-muted-foreground"
+                }
+              >
+                {item().label}
+              </Text>
+            </View>
+          )}
+        </Each>
+      </View>
+      <DropdownMenu
+        trigger={
+          <Button
+            size="md"
+            variant={projectActive() ? "primary" : "ghost"}
+            class={projectActive() ? "h-[32px] px-[10px]" : "h-[32px] px-[10px] border-0"}
+            accessibilityLabel="Logbook 项目筛选"
+          >
+            <Icon
+              name="Folder"
+              size="sm"
+              color={projectActive() ? token("primary") : token("muted-foreground")}
+            />
+            <Text class={projectActive() ? "text-[14px] text-primary" : "text-[14px] text-foreground"}>
+              {projectLabel()}
+            </Text>
+            <Icon
+              name="ChevronDown"
+              size="xs"
+              color={projectActive() ? token("primary") : token("muted-foreground")}
+            />
+          </Button>
+        }
+      >
+        <DropdownMenuItem
+          checked={logbookProject() === "all"}
+          onSelect={() => setLogbookProject("all")}
+        >
+          全部项目
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          checked={logbookProject() === "ungrouped"}
+          onSelect={() => setLogbookProject("ungrouped")}
+        >
+          未分组
+        </DropdownMenuItem>
+        <Each of={projects()} key={(project) => project.id}>
+          {(project) => (
+            <DropdownMenuItem
+              checked={logbookProject() === project().id}
+              onSelect={() => setLogbookProject(project().id)}
+            >
+              {project().title}
+            </DropdownMenuItem>
+          )}
+        </Each>
+      </DropdownMenu>
+      <If when={projectActive()}>
+        <IconButton
+          icon="Close"
+          size="xs"
+          accessibilityLabel="清除项目筛选"
+          onPress={() => setLogbookProject("all")}
+        />
+      </If>
+      <If when={logbookFiltersActive()}>
+        <Button
+          size="sm"
+          variant="ghost"
+          class="h-[28px] px-[8px]"
+          onPress={() => resetLogbookFilters()}
+        >
+          重置
+        </Button>
+      </If>
+      <View class="flex-1 min-w-0" />
+      <Text class="shrink-0 text-[11px] text-muted-foreground">
+        活跃 {summary().activeDays} 天 · 最近完成 {latest()}
+      </Text>
+    </View>
+  );
+}
+
+/** Logbook 列头（GPUI `column_header`）：任务/标签 164/优先级 92/项目 118/完成 64/48。 */
+function LogbookColumnHeader() {
+  const cell = (label: string, width: number) => (
+    <View class="shrink-0" style={{ width }}>
+      <Text class="text-[12px] text-muted-foreground line-clamp-1">{label}</Text>
+    </View>
+  );
+  return (
+    <View class="w-full h-[30px] shrink-0 flex-row items-center px-[16px] border-b border-border bg-[var(--surface-container)]">
+      <View class="w-[26px] shrink-0" />
+      <View class="flex-1 min-w-0 pl-[34px]">
+        <Text class="text-[12px] text-muted-foreground line-clamp-1">任务</Text>
+      </View>
+      {cell("标签", 164)}
+      {cell("优先级", 92)}
+      {cell("项目", 118)}
+      {cell("完成", 64)}
+      <View class="w-[48px] shrink-0" />
+    </View>
+  );
+}
+
+/** Logbook 完成日头：34 高、今日 accent_soft 胶囊、11px faint 计数 + 分隔线。 */
+function LogbookDayHeader(props: { label: string; count: number }) {
+  const isToday = () => props.label === "今天";
+  return (
+    <View class="w-full h-[34px] shrink-0 flex-row items-center gap-[8px] px-[16px] bg-card">
+      <Icon name="Check" size="sm" color={token("success")} />
+      <View
+        class="px-[6px] py-[2px] rounded-[4px]"
+        style={{ backgroundColor: isToday() ? token("accent") : "transparent" }}
+      >
+        <Text
+          class={isToday() ? "text-[12px] font-medium text-primary" : "text-[12px] font-medium text-muted-foreground"}
+        >
+          {props.label}
+        </Text>
+      </View>
+      <Text class="text-[11px] text-[var(--on-surface-variant-actions)]">{props.count} 条</Text>
+      <View class="flex-1 h-[1px] bg-border" />
+    </View>
+  );
+}
+
+/** Logbook 行（GPUI `task_row(logbook)`）：元信息槽 34 + 标题 + 标签列 + 优先级 + 项目 + 完成时刻 + 恢复/更多。 */
+function LogbookRow(props: { task: Task }) {
+  const task = props.task;
+  const reminder = () => {
+    const rows = taskReminders(task.id);
+    if (rows.length === 0) return null;
+    const now = Date.now();
+    const future = rows
+      .filter((row) => row.remind_at >= now)
+      .sort((a, b) => a.remind_at - b.remind_at)[0];
+    return future ?? rows.slice().sort((a, b) => a.remind_at - b.remind_at)[0];
+  };
+  const meta = () => {
+    const icons: { name: string; color: string }[] = [];
+    const tips: string[] = [];
+    const rem = reminder();
+    if (rem != null) {
+      const fired = rem.remind_at <= Date.now();
+      icons.push({ name: fired ? "BellRing" : "Bell", color: fired ? token("destructive") : token("muted-foreground") });
+      tips.push(`提醒 ${formatDueTime(rem.remind_at)}${fired ? "（已触发）" : ""}`);
+    }
+    if (task.repeat_mode > 0) {
+      icons.push({ name: "Repeat", color: token("muted-foreground") });
+      tips.push("重复任务");
+    }
+    if (taskHasFlag("dependencies", task.id)) {
+      icons.push({ name: "Link", color: token("muted-foreground") });
+      tips.push("有关联任务");
+    }
+    if (taskHasFlag("described", task.id)) {
+      icons.push({ name: "Wrap", color: token("muted-foreground") });
+      tips.push("有描述");
+    }
+    if ((task.percent_done ?? 0) > 0 && (task.percent_done ?? 0) < 100) {
+      tips.push(`完成度 ${Math.round(task.percent_done ?? 0)}%`);
+    }
+    if ((task.duration_minutes ?? 0) > 0) {
+      tips.push(`预计 ${formatMinutesShort(task.duration_minutes!)}`);
+    }
+    return { icons, tips };
+  };
+  const labels = () => labelsByTask()[task.id] ?? [];
+  const project = () =>
+    task.project_id == null ? null : (projectTitleById().get(task.project_id) ?? "项目");
+  const doneTip = () => {
+    const completed =
+      task.done_at != null ? `完成于 ${formatDateTime(task.done_at)}` : "完成时间未知";
+    const due =
+      task.due_date != null
+        ? `原截止 ${formatDue(task.due_date, todayZero())} ${formatDueTime(task.due_date)}`.trim()
+        : "无截止日期";
+    return `${completed} · ${due}`;
+  };
+  const openMore = () => {
+    taskContextMenu.set({
+      x: Math.max(24, windowSize().width - 392),
+      y: 200,
+      taskId: task.id,
+    });
+  };
+  return (
+    <View
+      testID={`logbook-row-${task.id}`}
+      class="w-full h-[32px] shrink-0 flex-row items-center gap-0 px-[16px] border-b border-border/40 hover:bg-muted"
+    >
+      <View class="w-[26px] shrink-0 items-center justify-center">
+        <CheckboxHost task={task} />
+      </View>
+      <View class="flex-1 min-w-0 pr-[8px] flex-row items-center">
+        <View
+          class="w-[34px] shrink-0 flex-row items-center gap-[4px]"
+          tooltip={
+            meta().tips.length > 0 ? (
+              <Text class="text-[12px] text-foreground">{meta().tips.join(" · ")}</Text>
+            ) : undefined
+          }
+        >
+          <Each of={meta().icons.slice(0, 2)} key={(icon, i) => `${i}-${icon.name}`}>
+            {(icon) => <Icon name={icon().name} size="xs" color={icon().color} />}
+          </Each>
+        </View>
+        <Text class="flex-1 min-w-0 text-[14px] text-muted-foreground line-through line-clamp-1">
+          {task.title}
+        </Text>
+      </View>
+      <View class="w-[164px] shrink-0 min-w-0 flex-row items-center gap-[4px]">
+        <If
+          when={labels().length > 0}
+          else={<Text class="text-[12px] text-[var(--on-surface-variant-actions)]">—</Text>}
+        >
+          <View class="flex-row items-center gap-[4px] min-w-0">
+            <Each of={labels().slice(0, 2)} key={(label) => label.id}>
+              {(label) => (
+                <View
+                  class="h-[20px] shrink min-w-0 max-w-[78px] flex-row items-center rounded-[4px] px-[6px]"
+                  style={{ backgroundColor: tagBg(label().hex_color) }}
+                >
+                  <Text class="text-[11px] line-clamp-1" style={{ color: tagFg(label().hex_color) }}>
+                    {label().title}
+                  </Text>
+                </View>
+              )}
+            </Each>
+            <If when={labels().length > 2}>
+              <Text class="shrink-0 text-[11px] text-[var(--on-surface-variant-actions)]">
+                +{labels().length - 2}
+              </Text>
+            </If>
+          </View>
+        </If>
+      </View>
+      <View class="w-[92px] shrink-0 flex-row items-center gap-[6px]">
+        <View
+          class="w-[6px] h-[6px] rounded-full"
+          style={{ backgroundColor: priorityColor(task.priority) }}
+        />
+        <Text class="text-[12px] text-muted-foreground">{PRIORITY_LABEL[task.priority]}</Text>
+      </View>
+      <View class="w-[118px] shrink-0 min-w-0 flex-row items-center gap-[6px]">
+        <If
+          when={project() != null}
+          else={<Text class="text-[12px] text-[var(--on-surface-variant-actions)]">—</Text>}
+        >
+          <Icon name="Folder" size="xs" color={token("muted-foreground")} />
+          <Text class="text-[12px] text-muted-foreground line-clamp-1">{project()}</Text>
+        </If>
+      </View>
+      <View class="w-[64px] shrink-0" tooltip={<Text class="text-[12px] text-foreground">{doneTip()}</Text>}>
+        <Text class="text-[12px] text-muted-foreground">
+          {task.done_at != null ? formatDueTime(task.done_at) : "—"}
+        </Text>
+      </View>
+      <View class="w-[48px] shrink-0 flex-row items-center justify-end">
+        <IconButton
+          icon="ArchiveRestore"
+          size="xs"
+          accessibilityLabel="恢复为待办"
+          onPress={() => void toggleTask(task)}
+        />
+        <IconButton
+          icon="More"
+          size="xs"
+          accessibilityLabel="更多操作"
+          onPress={openMore}
+        />
+      </View>
+    </View>
+  );
+}
+
 /** 任务列表：26 圆角卡 + 卡头 + 34 表头 + 虚拟化 30 行（List）。 */
 export function TaskList() {
   // 50k 大库 render 期 O(n) 扫描收敛为 computed：列表重绘/滚动不再每帧 filter 全量 listRows。
@@ -2390,18 +2732,44 @@ export function TaskList() {
             </Text>
           </View>
         </If>
+        <If when={view() === "done"}>
+          <LogbookFilterBar />
+          <LogbookColumnHeader />
+        </If>
         <BatchActionBar />
         <If when={listRows().length === 0}>
-          <EmptyState
-            title={searchQuery().trim() ? "没有符合条件的任务" : "暂无任务"}
-            subtitle={
-              searchQuery().trim()
-                ? "换个关键词，或清空搜索后再看看。"
-                : "点击底部「＋」输入标题，回车即可创建。"
+          <If
+            when={view() === "done"}
+            else={
+              <EmptyState
+                title={searchQuery().trim() ? "没有符合条件的任务" : "暂无任务"}
+                subtitle={
+                  searchQuery().trim()
+                    ? "换个关键词，或清空搜索后再看看。"
+                    : "点击底部「＋」输入标题，回车即可创建。"
+                }
+                actionLabel={searchQuery().trim() ? undefined : "新建任务"}
+                onAction={() => newTaskOpen.set(true)}
+              />
             }
-            actionLabel={searchQuery().trim() ? undefined : "新建任务"}
-            onAction={() => newTaskOpen.set(true)}
-          />
+          >
+            <If
+              when={logbookFiltersActive()}
+              else={
+                <EmptyState
+                  title="还没有完成记录"
+                  subtitle="完成的任务会按完成日归档在这里，形成你的完成历史"
+                />
+              }
+            >
+              <EmptyState
+                title="当前筛选下没有完成记录"
+                subtitle="调整项目或时间范围，或清除筛选后再看看。"
+                actionLabel="清除筛选"
+                onAction={() => resetLogbookFilters()}
+              />
+            </If>
+          </If>
         </If>
         <If when={listRows().length > 0}>
           <List
@@ -2412,23 +2780,37 @@ export function TaskList() {
             class="flex-1 min-h-0"
             each={listRows()}
             keyExtractor={(row) => row.key}
-            estimatedItemSize={listRowHeight()}
+            estimatedItemSize={view() === "done" ? 34 : listRowHeight()}
           >
             {(row) => {
               // 回收单元格：按行类型 computed 分支，复用换行时才重建分支。
               const kind = computed(() => row().kind);
               return (
                 <If
-                  when={kind() === "task"}
+                  when={view() === "done"}
                   else={
-                    kind() === "overdue" ? (
-                      <OverdueBarCell row={row} />
-                    ) : (
-                      <GroupHeaderCell row={row} />
-                    )
+                    <If
+                      when={kind() === "task"}
+                      else={
+                        kind() === "overdue" ? (
+                          <OverdueBarCell row={row} />
+                        ) : (
+                          <GroupHeaderCell row={row} />
+                        )
+                      }
+                    >
+                      <TaskRowCell row={row} />
+                    </If>
                   }
                 >
-                  <TaskRowCell row={row} />
+                  <If
+                    when={kind() === "task"}
+                    else={
+                      <LogbookDayHeader label={row().label} count={row().count} />
+                    }
+                  >
+                    <LogbookRowCell row={row} />
+                  </If>
                 </If>
               );
             }}

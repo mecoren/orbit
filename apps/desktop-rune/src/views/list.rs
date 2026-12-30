@@ -61,8 +61,40 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
     if s.quick == QuickView::Done {
         card = card.child(column_header(p));
     }
+    let logbook = s.quick == QuickView::Done;
+    let keyword = s.search.text.trim();
+    let logbook_filters_active = s.logbook_range != 0 || s.logbook_project.is_some();
+    let logbook_filtered_empty =
+        logbook && logbook_filters_active && s.snapshot.as_ref().is_some_and(|snap| snap.done > 0);
+    let (empty_title, empty_hint) = if logbook_filtered_empty {
+        (
+            "当前筛选下没有完成记录",
+            "调整项目或时间范围，或清除筛选后再看看。",
+        )
+    } else if logbook {
+        (
+            "还没有完成记录",
+            "完成的任务会按完成日归档在这里，形成你的完成历史",
+        )
+    } else if !keyword.is_empty() {
+        ("没有符合条件的任务", "换个关键词，或清空搜索后再看看。")
+    } else if s.quick == QuickView::Planned {
+        (
+            "暂无计划任务",
+            "给任务加上截止日期后，会按先前 / 今天 / 明天 / 稍后归到这里",
+        )
+    } else {
+        ("暂无任务", "点击底部「＋」输入标题，回车即可创建。")
+    };
+    let empty_action = if logbook_filtered_empty {
+        Some(("清除筛选", false))
+    } else if logbook || !keyword.is_empty() {
+        None
+    } else {
+        Some(("新建任务", true))
+    };
     card = card.child(if s.rows.is_empty() {
-        col()
+        let mut empty = col()
             .key("todo-empty")
             .grow(1.0)
             .min_h(0.0)
@@ -71,29 +103,45 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             .child(widgets::empty_state(
                 p,
                 &icons::INBOX,
-                "没有符合条件的任务",
-                "点击底部「＋」输入标题，回车即可创建，或点「新建」填写完整字段。",
-            ))
-            .child(
-                el().key("todo-empty-create")
-                    .role("button")
-                    .focusable(true)
-                    .label("新建任务")
-                    .help("新建任务")
-                    .h(CONTROL_HEIGHT)
-                    .px(SPACE_XL)
-                    .center()
-                    .radius(RADIUS)
+                empty_title,
+                empty_hint,
+            ));
+        if let Some((label, create)) = empty_action {
+            let mut button = el()
+                .key("todo-empty-create")
+                .role("button")
+                .focusable(true)
+                .label(label)
+                .help(label)
+                .h(CONTROL_HEIGHT)
+                .px(SPACE_XL)
+                .center()
+                .radius(RADIUS);
+            button = if create {
+                button
                     .fill(p.accent)
                     .hover(theme::mix(p.accent, p.on_accent, 0.08))
                     .press(theme::mix(p.accent, p.on_accent, 0.14))
+                    .color(p.on_accent)
                     .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_create(tx))
-                    .child(
-                        text("新建任务")
-                            .font(theme::style(theme::TEXT_UI_MEDIUM))
-                            .color(p.on_accent),
-                    ),
-            )
+            } else {
+                button
+                    .fill(p.control)
+                    .border(1.0, p.stroke)
+                    .hover(p.control_hover)
+                    .press(p.press)
+                    .color(p.ink)
+                    .on_press(|s: &mut State| s.reset_logbook_filters())
+            };
+            empty = empty.child(
+                button.child(
+                    text(label)
+                        .font(theme::style(theme::TEXT_UI_MEDIUM))
+                        .color(if create { p.on_accent } else { p.ink }),
+                ),
+            );
+        }
+        empty
     } else {
         list_body(s, p)
     });
@@ -1220,16 +1268,6 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
         let label_ids = snap.task_label_ids(id);
         for (i, label) in snap.task_labels_for(id).take(2).enumerate() {
             let color = parse_hex(&label.hex_color, p.accent);
-            let bg = if p.dark {
-                theme::mix(p.card(), color, 0.10)
-            } else {
-                theme::mix(p.card(), color, 0.12)
-            };
-            let fg = if p.dark {
-                theme::mix(color, p.ink, 0.45)
-            } else {
-                theme::mix(color, p.ink, 0.34)
-            };
             has_meta = true;
             meta = meta.child(
                 row()
@@ -1241,11 +1279,11 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                     .max_w(96.0)
                     .shrink()
                     .radius(RADIUS_TAG)
-                    .fill(bg)
+                    .fill(p.tag_bg(color))
                     .child(
                         text(label.title.clone())
                             .font(theme::style(theme::TEXT_TINY))
-                            .color(fg)
+                            .color(p.tag_fg(color))
                             .min_w(0.0)
                             .shrink()
                             .truncate(),
@@ -1264,11 +1302,11 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
     let meta_icon = |ic: &'static rune::Icon, size: f32, color: Color| icon(ic, size).color(color);
     if task.has_description {
         has_meta = true;
-        meta = meta.child(meta_icon(&icons::ALIGN_LEFT, 12.0, p.faint));
+        meta = meta.child(meta_icon(&icons::WRAP, 12.0, p.faint));
     }
     if task.repeat_mode != 0 {
         has_meta = true;
-        meta = meta.child(meta_icon(&icons::REFRESH_CW, 12.0, p.faint));
+        meta = meta.child(meta_icon(&icons::REPEAT, 12.0, p.faint));
     }
     if let Some(snap) = &s.snapshot
         && (snap.relation_counts.contains_key(&id) || snap.relation_task_ids.contains(&id))
@@ -1364,7 +1402,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 .key("meta-percent")
                 .gap(2.0)
                 .center_y()
-                .child(meta_icon(&icons::CIRCLE_CHECK, 11.0, p.faint))
+                .child(meta_icon(&icons::LIST_CHECKS, 11.0, p.faint))
                 .child(
                     text(format!("{:.0}%", task.percent_done))
                         .font(theme::style(theme::TEXT_XS))
@@ -1404,10 +1442,14 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             s,
             p,
             format!("myday-{id}"),
-            &icons::SUN_MEDIUM,
-            "我的一天",
+            &icons::SUNRISE,
+            if task.my_day_today {
+                "移出我的一天"
+            } else {
+                "加入我的一天"
+            },
             task.my_day_today,
-            if task.my_day_today { p.warn } else { p.faint },
+            if task.my_day_today { p.my_day } else { p.faint },
             move |s: &mut State| s.toggle_my_day(id),
         ))
         .child(row_action(
@@ -1415,9 +1457,13 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             p,
             format!("fav-{id}"),
             &icons::STAR,
-            "收藏",
+            if task.favorite {
+                "取消收藏"
+            } else {
+                "收藏"
+            },
             task.favorite,
-            if task.favorite { p.fav } else { p.faint },
+            if task.favorite { p.favorite } else { p.faint },
             move |s: &mut State| s.toggle_favorite(id),
         ));
 
@@ -1439,7 +1485,7 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
             widgets::selection_fill(p)
         } else if flash > 0.0 {
             Color {
-                a: 0.14 * flash,
+                a: 0.20 * flash,
                 ..p.accent
             }
         } else {
@@ -1474,8 +1520,18 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 }
             },
         )
+        .child(if s.multi_mode {
+            el().key(format!("priority-bar-{id}"))
+                .absolute(0.0, 10.0)
+                .w(4.0)
+                .h(theme::list_row_height() - 20.0)
+                .radius(2.0)
+                .fill(p.priority(task.priority))
+        } else {
+            el().size(0.0, 0.0)
+        })
         .child(row().key("check-cell").w(32.0).center_y().child({
-            let mut check = widgets::checkbox(
+            let mut check = widgets::checkbox_sized(
                 p,
                 format!("check-{id}"),
                 done,
@@ -1485,14 +1541,15 @@ fn task_row(s: &State, idx: usize, p: &Palette, now: i64) -> El {
                 } else {
                     Some(p.priority(task.priority))
                 },
+                20.0,
                 move |s: &mut State| s.toggle_complete(id),
             )
             .on_press_with(rune::Mods::SHIFT, move |s: &mut State| {
                 s.toggle_multi_shift(id)
             });
             if pop != 1.0 {
-                // 围绕 18px 勾选框中心缩放（避免左上角锚点位移）。
-                let shift = 9.0 * (1.0 - pop);
+                // 围绕 20px 勾选框中心缩放（避免左上角锚点位移）。
+                let shift = 10.0 * (1.0 - pop);
                 check = check.transform_matrix([pop, 0.0, 0.0, pop, shift, shift]);
             }
             check
