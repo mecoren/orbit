@@ -936,6 +936,14 @@ ok(
     read("app/settings.tsx").includes("rounded-[4px] border border-b-2 border-border bg-muted"),
 );
 
+ok(
+  "W6 片一 NSH 应用内减少动效覆写原语（按钮/图标钮/开关/菜单/对话框/Spinner）",
+  read("app/kit.tsx").includes('import { appReduceMotion } from "./store";') &&
+    (read("app/kit.tsx").match(/appReduceMotion\(\) && "transition-none"/g) ?? []).length >= 6 &&
+    read("app/kit.tsx").includes('animation={appReduceMotion() ? "none" : "fade"}') &&
+    read("app/kit.tsx").includes("if (appReduceMotion()) {"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,
