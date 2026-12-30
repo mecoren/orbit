@@ -2261,8 +2261,14 @@ export function ShortcutsSection() {
               <Each of={group().items} key={(item) => item.keys}>
                 {(item) => (
                   <View class="h-[38px] flex-row items-center gap-[12px] px-[16px] border-t border-border">
-                    <View class="min-w-[132px] shrink-0 rounded-[10px] border border-border bg-muted px-[8px] py-[2px]">
-                      <Text class="text-[12px] text-foreground">{item().keys}</Text>
+                    <View class="min-w-[128px] shrink-0 flex-row items-center gap-[4px]">
+                      {item()
+                        .keys.split("+")
+                        .map((part) => (
+                          <View class="h-[22px] px-[8px] rounded-[4px] border border-b-2 border-border bg-muted items-center justify-center">
+                            <Text class="text-[12px] text-foreground">{part.trim()}</Text>
+                          </View>
+                        ))}
                     </View>
                     <Text class="flex-1 text-[12px] text-foreground">{item().action}</Text>
                   </View>

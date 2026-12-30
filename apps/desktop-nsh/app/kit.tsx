@@ -659,6 +659,7 @@ export function Dialog(props: {
   summary?: string;
   cancelText?: string;
   confirmText?: string;
+  confirmDisabled?: boolean;
   destructive?: boolean;
   children?: Children;
   onOpenChange?: (e: { open: boolean }) => void;
@@ -698,6 +699,7 @@ export function Dialog(props: {
             <Button
               size="sm"
               variant={props.destructive ? "destructive" : "primary"}
+              disabled={props.confirmDisabled === true}
               class="min-w-[72px]"
               onPress={() => props.onConfirm?.()}
             >

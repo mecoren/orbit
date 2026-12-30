@@ -401,6 +401,14 @@ ok(
     read("views/stats.rs").includes("完成趋势与分布"),
 );
 
+ok(
+  "W5 片四 Rune 快捷键卡键帽左列 128 + 动作右列对齐 GPUI",
+  read("views/settings.rs").includes('row().w(128.0).shrink().child(widgets::kbd(p, keys))') &&
+    read("views/settings.rs").includes('.key(format!("setting-{label}"))') &&
+    read("views/settings.rs").includes("min_h(38.0)") &&
+    read("views/settings.rs").includes(".px(SPACE_XL)"),
+);
+
 const failed = checks.filter((c) => !c.ok);
 console.log(
   `\n${failed.length === 0 ? "RUNE_STYLE_AUDIT_OK" : "RUNE_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

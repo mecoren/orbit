@@ -1655,11 +1655,37 @@ export function TestDataSection() {
   const devSeedConfirm = signal<{ action: TestDataAction; step: TestDataConfirmStep } | null>(
     null,
   );
+  // 第 2 步冷静期：3 秒倒计时内确认钮禁用（GPUI `DEV_SEED_HOLD_SECONDS` 同口径）。
+  const devSeedHold = signal(0);
+  let devSeedHoldTimer: ReturnType<typeof setInterval> | null = null;
+  const stopDevSeedHold = () => {
+    if (devSeedHoldTimer != null) {
+      clearInterval(devSeedHoldTimer);
+      devSeedHoldTimer = null;
+    }
+    devSeedHold.set(0);
+  };
+  const startDevSeedHold = () => {
+    if (devSeedHoldTimer != null) clearInterval(devSeedHoldTimer);
+    devSeedHold.set(3);
+    devSeedHoldTimer = setInterval(() => {
+      const next = devSeedHold() - 1;
+      if (next <= 0) {
+        stopDevSeedHold();
+      } else {
+        devSeedHold.set(next);
+      }
+    }, 1000);
+  };
+  effect(() => () => {
+    if (devSeedHoldTimer != null) clearInterval(devSeedHoldTimer);
+  });
   const devSeedCopy = () => {
     const confirm = devSeedConfirm();
     return confirm ? testDataConfirmCopy(confirm.action, confirm.step, devSeedTasks()) : null;
   };
   const openDevSeedConfirm = (action: TestDataAction) => {
+    stopDevSeedHold();
     devSeedConfirm.set({ action, step: 1 });
   };
   return (
@@ -1722,18 +1748,29 @@ export function TestDataSection() {
         title={devSeedCopy()?.title}
         summary={devSeedCopy()?.description}
         cancelText="取消"
-        confirmText={devSeedCopy()?.confirmLabel ?? "继续"}
+        confirmText={
+          devSeedConfirm()?.step === 2 && devSeedHold() > 0
+            ? `请阅读后果（${devSeedHold()}s）`
+            : (devSeedCopy()?.confirmLabel ?? "继续")
+        }
+        confirmDisabled={devSeedConfirm()?.step === 2 && devSeedHold() > 0}
         destructive={devSeedConfirm()?.action === "clear" && devSeedConfirm()?.step === 2}
         onOpenChange={(e) => {
-          if (!e.open) devSeedConfirm.set(null);
+          if (!e.open) {
+            stopDevSeedHold();
+            devSeedConfirm.set(null);
+          }
         }}
         onConfirm={() => {
           const confirm = devSeedConfirm();
           if (!confirm) return;
           if (confirm.step === 1) {
             devSeedConfirm.set({ action: confirm.action, step: 2 });
+            startDevSeedHold();
             return;
           }
+          if (devSeedHold() > 0) return;
+          stopDevSeedHold();
           devSeedConfirm.set(null);
           if (confirm.action === "seed") void devSeedDemo(devSeedTasks());
           else void devSeedClear();
