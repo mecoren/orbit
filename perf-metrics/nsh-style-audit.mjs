@@ -576,6 +576,19 @@ ok(
     store.includes("guarded"),
 );
 ok(
+  "W2 片一 回收站对齐 GPUI（44 固定行/多选批量/刷新/页头/保留期摘要）",
+  trashHelpers.includes("trashRetentionSummary") &&
+    store.includes("export async function refreshTrash") &&
+    store.includes("export async function restoreTasks") &&
+    store.includes("export async function purgeTasks") &&
+    views.includes("trash-restore-selected-dialog") &&
+    views.includes("trash-purge-selected-dialog") &&
+    views.includes("h-[44px]") &&
+    views.includes("trashRetentionSummary") &&
+    views.includes("清理已过期") &&
+    views.includes("删除的任务会先来到这里，保留期内可以随时恢复。"),
+);
+ok(
   "第 79 轮 F2/F3 备份恢复闭环与同步安全细节（本地导入/云端强制确认/忘记缓存/HTTP 警告/导出确认）",
   store.includes("pickBackupFilePath") &&
     store.includes("FileDialog.openFile") &&

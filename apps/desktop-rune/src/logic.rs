@@ -3212,6 +3212,24 @@ pub fn holiday_status_text(last_update_ms: i64, failure_count: i32) -> String {
     text
 }
 
+/// 回收站单条保留期文案（GPUI `logic::trash_expires_label` 同口径）。
+pub fn trash_expires_label(deleted_at: Option<i64>, retention_days: i64, now_ms: i64) -> String {
+    let Some(deleted_at) = deleted_at else {
+        return "—".to_string();
+    };
+    let deleted_text = format_local_date(deleted_at);
+    if retention_days <= 0 {
+        return format!("删除于 {deleted_text}");
+    }
+    let remain_days =
+        ((deleted_at + retention_days * 86_400_000 - now_ms) as f64 / 86_400_000.0).ceil() as i64;
+    if remain_days <= 0 {
+        "即将自动清除".to_string()
+    } else {
+        format!("{remain_days} 天后自动清除")
+    }
+}
+
 /// 本地日期串（`YYYY-MM-DD`；重复结束日期草稿用）。
 pub fn format_local_date(ms: i64) -> String {
     Local

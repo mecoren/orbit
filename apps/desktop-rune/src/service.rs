@@ -821,6 +821,8 @@ pub enum Msg {
     },
     /// 回收站装载完成。
     Trash(Vec<orbit_core::models::business::TodoTask>),
+    /// 回收站静默刷新完成（手动刷新/恢复后回填，不改首屏忙碌态）。
+    TrashReloaded(Vec<orbit_core::models::business::TodoTask>),
     /// 清理过期墓碑后刷新回收站（带结果提示）。
     TrashRefreshed {
         tasks: Vec<orbit_core::models::business::TodoTask>,

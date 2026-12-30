@@ -83,14 +83,14 @@ export function UiText(props: {
   );
 }
 
-const ICON_SIZES: Record<string, number> = { xs: 12, sm: 14, md: 16, lg: 18 };
+const ICON_SIZES: Record<string, number> = { xs: 12, sm: 14, md: 16, lg: 18, xl: 32 };
 // 路径解析走缓存：绘制每帧复用同一个 Path2D（图标名有界，29 条）。
 const ICON_PATH_CACHE = new Map<string, Path2D>();
 
 /** 线性图标：Path2D 描边 + Canvas 原生绘制，尺寸按 GPUI 图标刻度。 */
 export function Icon(props: {
   name: string;
-  size?: "xs" | "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
   color?: string;
   class?: string;
 }) {
@@ -129,6 +129,7 @@ export function Icon(props: {
 const BUTTON_SIZE: Record<string, string> = {
   xs: "h-[24px] px-[8px] text-[12px]",
   sm: "h-[26px] px-[12px] text-[14px]",
+  row: "h-[28px] px-[16px] text-[14px]",
   md: "h-[32px] px-[16px] text-[14px]",
   lg: "h-[36px] px-[20px] text-[14px]",
 };
@@ -145,13 +146,16 @@ const BUTTON_VARIANT: Record<string, string> = {
   // 破坏性：控件面红字（不铺红底）。
   destructive:
     "bg-[var(--button-destructive)] text-destructive border border-border hover:bg-muted active:bg-[var(--preference-active)] disabled:opacity-50",
+  // 破坏性幽灵：透明底红字（回收站行内/批量条，GPUI `DangerGhost`）。
+  "danger-ghost":
+    "bg-transparent text-destructive hover:bg-destructive/10 active:bg-destructive/15 disabled:opacity-50",
   ghost: "bg-transparent text-foreground hover:bg-muted active:bg-accent disabled:opacity-50",
 };
 
 /** 按钮（GPUI `widgets::button`）：32 高、px 16、圆角 8、14px MEDIUM；行为由 nsh/base Button 承担。 */
 export function Button(props: {
-  variant?: "primary" | "default" | "secondary" | "destructive" | "ghost";
-  size?: "xs" | "sm" | "md" | "lg";
+  variant?: "primary" | "default" | "secondary" | "destructive" | "danger-ghost" | "ghost";
+  size?: "xs" | "sm" | "row" | "md" | "lg";
   disabled?: boolean;
   busy?: boolean;
   selected?: boolean;

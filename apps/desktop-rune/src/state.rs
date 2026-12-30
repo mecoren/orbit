@@ -1419,8 +1419,11 @@ pub struct State {
     pub pending_project_delete: Option<(i64, f64)>,
     /// 撤销代次：每次挂起/撤销递增，过期定时器按代次丢弃。
     pub purge_generation: u64,
-    /// 回收站单行彻底删除的行内确认（行 id）。
+    /// 回收站单行确认的待执行任务 id（恢复 / 彻底删除共用）。
     pub purge_confirm: Option<i64>,
+    /// 回收站多选集合与 Shift 区间锚点（对齐 GPUI `trash_selected` / `trash_anchor`）。
+    pub trash_selected: HashSet<i64>,
+    pub trash_anchor: Option<i64>,
     pub last_deleted: Option<(i64, String)>,
     // bounded: 30 条 LIFO（字段级撤销，超出丢最旧）
     pub field_undo: Vec<FieldUndo>,
@@ -1889,6 +1892,8 @@ impl Default for State {
             pending_project_delete: None,
             purge_generation: 0,
             purge_confirm: None,
+            trash_selected: HashSet::new(),
+            trash_anchor: None,
             last_deleted: None,
             field_undo: Vec::new(),
             collapsed: HashSet::new(),
@@ -6728,8 +6733,44 @@ impl State {
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        self.purge_confirm = None;
         self.spawn_task_restore(id, async move { service::restore_task(&pool, id).await });
         self.open_trash();
+    }
+
+    /// 回收站单条恢复：先确认后执行（对齐 GPUI `ConfirmKind::RestoreTrash`）。
+    pub fn ask_trash_restore(&mut self, id: i64) {
+        let Some(title) = self
+            .trash
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| task.title.clone())
+        else {
+            return;
+        };
+        self.purge_confirm = Some(id);
+        self.open_danger(
+            "trash-restore-one",
+            "恢复任务",
+            format!("恢复后「{title}」回到原列表与回收站之外的位置。确定恢复？"),
+            "恢复",
+            0.0,
+        );
+    }
+
+    /// 回收站单条彻底删除：确认后进入 5s 撤销窗（对齐 GPUI `ConfirmKind::Purge`）。
+    pub fn ask_trash_purge(&mut self, id: i64) {
+        if !self.trash.iter().any(|task| task.id == id) {
+            return;
+        }
+        self.purge_confirm = Some(id);
+        self.open_danger(
+            "trash-purge-one",
+            "彻底删除任务",
+            "任务及其子任务、评论、提醒将一并被清除，删除后 5 秒内可撤销。确定继续？",
+            "彻底删除",
+            0.0,
+        );
     }
 
     /// 彻底删除：乐观摘行 + 5s 撤销窗；窗口结束才物理 DELETE。
@@ -6745,7 +6786,102 @@ impl State {
         };
         self.flush_pending_purge();
         self.trash.retain(|task| task.id != id);
+        self.trash_selected.remove(&id);
+        if self.trash_anchor == Some(id) {
+            self.trash_anchor = None;
+        }
+        self.trash_gen = self.trash_gen.wrapping_add(1);
+        self.purge_confirm = None;
         self.arm_purge(vec![id], format!("已彻底删除「{title}」"));
+    }
+
+    /// 回收站 Shift 区间多选（对齐 GPUI `toggle_trash_selected`）：锚点到当前行整段置入选区。
+    pub fn toggle_trash_selected_shift(&mut self, id: i64) {
+        if let Some(anchor) = self.trash_anchor
+            && let Some(from) = self.trash.iter().position(|task| task.id == anchor)
+            && let Some(to) = self.trash.iter().position(|task| task.id == id)
+        {
+            let (start, end) = if from <= to { (from, to) } else { (to, from) };
+            for task in &self.trash[start..=end] {
+                self.trash_selected.insert(task.id);
+            }
+            return;
+        }
+        self.toggle_trash_selected(id);
+    }
+
+    /// 回收站多选切换并更新 Shift 锚点。
+    pub fn toggle_trash_selected(&mut self, id: i64) {
+        if !self.trash_selected.remove(&id) {
+            self.trash_selected.insert(id);
+        }
+        self.trash_anchor = Some(id);
+    }
+
+    pub fn clear_trash_selected(&mut self) {
+        self.trash_selected.clear();
+        self.trash_anchor = None;
+    }
+
+    /// 恢复选中项：逐条恢复后由 `TasksCreated` 回填快照并刷新回收站。
+    pub fn restore_trash_selected(&mut self) {
+        if self.trash_selected.is_empty() {
+            return;
+        }
+        let ids: Vec<i64> = self
+            .trash
+            .iter()
+            .filter(|task| self.trash_selected.contains(&task.id))
+            .map(|task| task.id)
+            .collect();
+        if ids.is_empty() {
+            self.clear_trash_selected();
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.clear_trash_selected();
+        self.purge_confirm = None;
+        self.spawn_tasks_restore(ids.clone(), async move {
+            for id in ids {
+                service::restore_task(&pool, id).await?;
+            }
+            Ok(())
+        });
+    }
+
+    /// 彻底删除选中项：整体进入 5s 撤销窗。
+    pub fn purge_trash_selected(&mut self) {
+        let ids: Vec<i64> = self
+            .trash
+            .iter()
+            .filter(|task| self.trash_selected.contains(&task.id))
+            .map(|task| task.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let count = ids.len();
+        self.flush_pending_purge();
+        self.trash.retain(|task| !ids.contains(&task.id));
+        self.clear_trash_selected();
+        self.purge_confirm = None;
+        self.trash_gen = self.trash_gen.wrapping_add(1);
+        self.arm_purge(ids, format!("已彻底删除选中 {count} 项"));
+    }
+
+    /// 刷新回收站（对齐 GPUI `refresh_trash`：不改变首屏忙碌态）。
+    pub fn refresh_trash(&mut self) {
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
+        self.spawn(async move {
+            match service::load_trash(&pool).await {
+                Ok(tasks) => Msg::TrashReloaded(tasks),
+                Err(error) => Msg::Error(error),
+            }
+        });
     }
 
     /// 清空回收站：整批单笔延迟提交（逐条会互相 flush 落库）。
@@ -6757,6 +6893,9 @@ impl State {
         let ids: Vec<i64> = self.trash.iter().map(|task| task.id).collect();
         self.flush_pending_purge();
         self.trash.clear();
+        self.clear_trash_selected();
+        self.purge_confirm = None;
+        self.trash_gen = self.trash_gen.wrapping_add(1);
         self.arm_purge(ids, format!("已清空回收站（{count} 条）"));
     }
 
@@ -9154,13 +9293,24 @@ impl State {
         );
     }
 
-    /// 回收站「清理过期」：对齐 Tauri 3 秒时停确认；过期物理删除不可撤销。
+    /// 回收站数量/过期清理：对齐 GPUI 先检过期条目，没有则提示不弹确认。
     pub fn ask_trash_purge_expired(&mut self) {
         let retention = self
             .settings_data
             .as_ref()
             .map(|data| data.trash_retention_days)
             .unwrap_or(30);
+        if retention > 0 {
+            let cutoff = chrono::Local::now().timestamp_millis() - retention * 86_400_000;
+            let has_expired = self
+                .trash
+                .iter()
+                .any(|task| task.deleted_at.is_some_and(|at| at < cutoff));
+            if !has_expired {
+                self.push_toast("没有已过保留期的条目", None, ToastKind::Info);
+                return;
+            }
+        }
         self.open_danger(
             "trash-purge-expired",
             "清理过期任务",
@@ -9169,6 +9319,33 @@ impl State {
                  该操作不可撤销。"
             ),
             "立即清理",
+            3.0,
+        );
+    }
+
+    pub fn ask_trash_restore_selected(&mut self) {
+        let count = self.trash_selected.len();
+        if count == 0 {
+            return;
+        }
+        self.open_danger(
+            "trash-restore-selected",
+            "恢复所选任务",
+            format!("{count} 个任务会回到列表。确定恢复？"),
+            "恢复",
+            0.0,
+        );
+    }
+
+    pub fn ask_trash_purge_selected(&mut self) {
+        if self.trash_selected.is_empty() {
+            return;
+        }
+        self.open_danger(
+            "trash-purge-selected",
+            "彻底删除任务",
+            "选中条目将被彻底删除，5 秒内可撤销。确定继续？",
+            "彻底删除",
             3.0,
         );
     }
@@ -9211,6 +9388,18 @@ impl State {
             "unused-attachments" => self.delete_unused_attachments_now(),
             "trash-purge-all" => self.purge_all_trash(),
             "trash-purge-expired" => self.purge_expired_trash(),
+            "trash-restore-selected" => self.restore_trash_selected(),
+            "trash-purge-selected" => self.purge_trash_selected(),
+            "trash-restore-one" => {
+                if let Some(id) = self.purge_confirm.take() {
+                    self.restore_trash(id);
+                }
+            }
+            "trash-purge-one" => {
+                if let Some(id) = self.purge_confirm.take() {
+                    self.purge_trash(id);
+                }
+            }
             _ => {}
         }
     }
@@ -13338,12 +13527,26 @@ impl State {
                 self.trash = tasks;
                 self.trash_gen = self.trash_gen.wrapping_add(1);
                 self.purge_confirm = None;
+                self.clear_trash_selected();
                 self.busy = false;
+            }
+            Msg::TrashReloaded(tasks) => {
+                self.trash = tasks;
+                self.trash_gen = self.trash_gen.wrapping_add(1);
+                let trash = &self.trash;
+                self.trash_selected
+                    .retain(|id| trash.iter().any(|task| task.id == *id));
+                if let Some(anchor) = self.trash_anchor
+                    && !trash.iter().any(|task| task.id == anchor)
+                {
+                    self.trash_anchor = None;
+                }
             }
             Msg::TrashRefreshed { tasks, message } => {
                 self.trash = tasks;
                 self.trash_gen = self.trash_gen.wrapping_add(1);
                 self.purge_confirm = None;
+                self.clear_trash_selected();
                 self.busy = false;
                 self.push_toast(message, None, ToastKind::Success);
             }
@@ -13411,6 +13614,9 @@ impl State {
                 let patched = self.apply_detail_upsert(&data);
                 self.busy = false;
                 self.error = None;
+                if self.page == Page::Trash {
+                    self.refresh_trash();
+                }
                 if patched {
                     self.rebuild_rows();
                     if self.reload_pending {
@@ -13447,6 +13653,9 @@ impl State {
                 }
                 self.busy = false;
                 self.error = None;
+                if self.page == Page::Trash {
+                    self.refresh_trash();
+                }
                 if patched {
                     self.rebuild_rows();
                     if self.reload_pending {
@@ -13609,15 +13818,15 @@ impl State {
             }
             Msg::PushOnlyDone(result) => {
                 // 后台仅推送：成功不打扰；失败提示并记日志（密钥不匹配已在 spawn 里转 SyncOutcome）。
-                if let Err(error) = result {
-                    if !error.contains("[cancelled]") {
-                        log::warn!("[sync-on-change] push 失败: {error}");
-                        self.push_toast(
-                            format!("同步失败：{error}"),
-                            None,
-                            crate::state::ToastKind::Error,
-                        );
-                    }
+                if let Err(error) = result
+                    && !error.contains("[cancelled]")
+                {
+                    log::warn!("[sync-on-change] push 失败: {error}");
+                    self.push_toast(
+                        format!("同步失败：{error}"),
+                        None,
+                        crate::state::ToastKind::Error,
+                    );
                 }
                 self.sync_running = false;
             }
@@ -15062,6 +15271,7 @@ impl State {
         self.page = Page::Trash;
         // 每次进入回收站都撤防行内确认；批量清空确认走 3s 冷静期弹层。
         self.purge_confirm = None;
+        self.clear_trash_selected();
         if self
             .danger
             .as_ref()

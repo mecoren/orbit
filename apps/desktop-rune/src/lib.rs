@@ -3293,7 +3293,9 @@ mod tests {
     fn last_selection_restores_project_and_falls_back_when_missing() {
         let mut state = State::default();
         state.pending_restore_selection = Some("project:2".to_string());
-        state.apply(crate::service::Msg::Snapshot(Box::new(snapshot_with_projects(3))));
+        state.apply(crate::service::Msg::Snapshot(Box::new(
+            snapshot_with_projects(3),
+        )));
         assert_eq!(state.project_filter, Some(Some(2)));
         assert_eq!(state.selection_key(), "project:2");
         assert!(
@@ -3306,13 +3308,17 @@ mod tests {
 
         let mut state = State::default();
         state.pending_restore_selection = Some("project:99".to_string());
-        state.apply(crate::service::Msg::Snapshot(Box::new(snapshot_with_projects(3))));
+        state.apply(crate::service::Msg::Snapshot(Box::new(
+            snapshot_with_projects(3),
+        )));
         assert_eq!(state.project_filter, None);
         assert_eq!(state.selection_key(), "quick:all");
 
         let mut state = State::default();
         state.pending_restore_selection = Some("ungrouped".to_string());
-        state.apply(crate::service::Msg::Snapshot(Box::new(snapshot_with_projects(3))));
+        state.apply(crate::service::Msg::Snapshot(Box::new(
+            snapshot_with_projects(3),
+        )));
         assert_eq!(state.project_filter, Some(None));
         assert_eq!(state.selection_key(), "ungrouped");
     }
@@ -5290,6 +5296,42 @@ mod tests {
         assert!(state.pending_purge.is_some(), "清空后仍进入 5s 撤销窗口");
         state.anim_t = 20.0;
         state.ask_trash_purge_expired();
+        assert!(
+            state.danger.is_none(),
+            "没有已过保留期的条目时不弹确认（GPUI 同口径）"
+        );
+        state.trash.push(TodoTask {
+            id: 8,
+            uuid: "t8".to_string(),
+            title: "过期任务".to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 1,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: Some(chrono::Local::now().timestamp_millis() - 40 * 86_400_000),
+            version: 1,
+        });
+        state.ask_trash_purge_expired();
         assert_eq!(state.danger_remaining(), 3);
     }
 
@@ -5303,6 +5345,80 @@ mod tests {
         assert_eq!(state.page, crate::state::Page::Trash);
         assert!(state.danger.is_none());
         assert_eq!(state.purge_confirm, None);
+    }
+
+    /// 回收站多选：Shift 区间按可见行扩选；批量彻底删除走 3s 冷静期并保留 5s 撤销窗。
+    #[test]
+    fn trash_multi_select_shift_and_batch_purge() {
+        use orbit_core::models::business::TodoTask;
+        let make = |id: i64, title: &str| TodoTask {
+            id,
+            uuid: format!("t{id}"),
+            title: title.to_string(),
+            description: None,
+            project_id: None,
+            priority: 0,
+            status: "pending".to_string(),
+            done: 0,
+            done_at: None,
+            due_date: None,
+            start_date: None,
+            repeat_after: 0,
+            repeat_mode: 0,
+            repeat_weekdays: 0,
+            repeat_end_type: 0,
+            repeat_end_param: 0,
+            repeat_from_done: 0,
+            repeat_month_mode: 0,
+            repeat_nth_week: 0,
+            percent_done: 0.0,
+            position: 1.0,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 1,
+            created_at: 1_000,
+            updated_at: 1_000,
+            deleted_at: Some(2_000),
+            version: 1,
+        };
+        let mut state = State::default();
+        state.trash = vec![make(1, "甲"), make(2, "乙"), make(3, "丙"), make(4, "丁")];
+        state.toggle_trash_selected(2);
+        state.toggle_trash_selected_shift(4);
+        assert_eq!(state.trash_selected, [2, 3, 4].into_iter().collect());
+        assert_eq!(state.trash_anchor, Some(2), "Shift 不移动锚点");
+        state.ask_trash_purge_selected();
+        assert_eq!(state.danger_remaining(), 3);
+        state.anim_t = 2.9;
+        state.confirm_danger();
+        assert_eq!(state.trash.len(), 4, "冷静期内不得批量删除");
+        state.anim_t = 3.0;
+        state.confirm_danger();
+        assert_eq!(
+            state.trash.iter().map(|task| task.id).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(state.trash_selected.is_empty());
+        let pending = state.pending_purge.as_ref().expect("5s 撤销窗");
+        let mut ids = pending.ids.clone();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![2, 3, 4]);
+    }
+
+    /// 回收站保留期文案对齐 GPUI `trash_expires_label`。
+    #[test]
+    fn trash_expires_label_matches_gpui() {
+        assert_eq!(crate::logic::trash_expires_label(None, 30, 0), "—");
+        assert_eq!(
+            crate::logic::trash_expires_label(Some(1_000), 7, 1_000),
+            "7 天后自动清除"
+        );
+        assert_eq!(
+            crate::logic::trash_expires_label(Some(1_000), 7, 1_000 + 8 * 86_400_000),
+            "即将自动清除"
+        );
+        assert!(crate::logic::trash_expires_label(Some(1_000), 0, 1_000).starts_with("删除于 "));
     }
 
     /// 备份周期细项 UI：每周/每月/每年/每小时分别渲染对应配置控件。
