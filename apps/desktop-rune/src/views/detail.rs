@@ -37,8 +37,8 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .w_full()
         .px(SPACE_XL)
         .pt(SPACE_XL)
-        .pb(SPACE_SM)
-        .gap(SPACE_SM)
+        .pb(SPACE_LG)
+        .gap(SPACE_LG)
         .center_y()
         .child(widgets::checkbox(
             p,
@@ -66,7 +66,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             p,
             "detail-fav",
             &icons::STAR,
-            "收藏",
+            if favorite { "取消收藏" } else { "收藏" },
             favorite,
             move |s: &mut State| s.toggle_favorite(id),
         ))
@@ -74,8 +74,12 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             s,
             p,
             "detail-myday",
-            &icons::SUN_MEDIUM,
-            "我的一天",
+            &icons::SUNRISE,
+            if my_day {
+                "移出我的一天"
+            } else {
+                "加入我的一天"
+            },
             my_day,
             move |s: &mut State| s.toggle_my_day(id),
         ))
@@ -97,6 +101,7 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
             false,
             move |s: &mut State| s.open_detail_delete(),
         ))
+        .child(el().size(1.0, 14.0).fill(p.stroke))
         .child(widgets::icon_button_small(
             s,
             p,
@@ -118,11 +123,11 @@ pub fn render(s: &State, p: &Palette, dark: bool) -> El {
         .gap(SPACE_LG)
         .child(properties(s, p, id, task, today, kit))
         .child(description(s, p, kit))
-        .child(labels_section(s, p, detail, kit))
-        .child(relations_section(s, p, kit))
         .child(subtasks_section(s, p, detail, kit, data))
-        .child(reminders_section(s, p, detail, kit))
+        .child(labels_section(s, p, detail, kit))
         .child(attachments_section(s, p))
+        .child(reminders_section(s, p, detail, kit))
+        .child(relations_section(s, p, kit))
         .child(comments_section(s, p, detail, kit))
         .child(activity_section(s, p, s.detail_data.as_ref()))
         .scroll_with_bar(p);
