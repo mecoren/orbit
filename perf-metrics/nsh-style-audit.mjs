@@ -811,6 +811,16 @@ ok(
     ui.includes('w-[64px]'),
 );
 
+ok(
+  "W2 片四 未分组虚拟视图与侧栏入口",
+  store.includes('"ungrouped"') &&
+    store.includes('case "ungrouped":') &&
+    store.includes('return "未分组";') &&
+    ui.includes('label="未分组"') &&
+    ui.includes('icon="Inbox"') &&
+    read("app/icons.ts").includes("Inbox:"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

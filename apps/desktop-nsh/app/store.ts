@@ -156,6 +156,7 @@ export type ViewKey =
   | "done"
   | "planned"
   | "favorite"
+  | "ungrouped"
   | "project"
   | "label"
   | "stats"
@@ -834,6 +835,7 @@ const QUICK_SELECTION_VIEWS: ReadonlySet<ViewKey> = new Set<ViewKey>([
   "done",
   "planned",
   "favorite",
+  "ungrouped",
 ]);
 
 /** 记住侧栏选中位置（设置/统计/回收站等页面不覆盖上次的任务视图选中）。 */
@@ -1079,6 +1081,8 @@ export const viewTitle = computed(() => {
       return "计划内";
     case "favorite":
       return "收藏";
+    case "ungrouped":
+      return "未分组";
     case "project": {
       const id = activeProjectId();
       return projects().find((p) => p.id === id)?.title ?? "项目";
@@ -1437,6 +1441,9 @@ export const visibleTasks = computed(() => {
         break;
       case "favorite":
         matchView = (t) => t.is_favorite !== 0;
+        break;
+      case "ungrouped":
+        matchView = (t) => t.project_id == null;
         break;
       case "project": {
         const pid = activeProjectId();

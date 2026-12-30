@@ -2592,8 +2592,7 @@ mod tests {
         state.settings_section = 0;
         state.settings_data = Some(crate::service::SettingsData::default());
         state.data_dir = dir.clone();
-        state.font_family_input = rune::TextEdit::new("霞鹜文楷, Microsoft YaHei UI");
-        state.apply_font_family_input();
+        state.set_font_family_value("霞鹜文楷, Microsoft YaHei UI".to_string());
         assert_eq!(state.font_family, "霞鹜文楷, Microsoft YaHei UI");
         assert_eq!(
             crate::theme::font_family(),
@@ -2619,19 +2618,15 @@ mod tests {
         state.rebuild_rows();
         let mut rt = Runtime::new(state, app::view, (1280.0, 832.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        for key in [
-            "field-字体族",
-            "font-family-input",
-            "font-family-apply",
-            "font-family-clear",
-        ] {
+        for key in ["setting-字体族", "font-family-select"] {
             assert!(rt.find(key).is_some(), "外观页缺少 {key}");
         }
-        let (x, y) = rt.find("font-family-clear").expect("clear button");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
+        rt.update(|s, _| s.set_font_family_value(String::new()));
         rt.frame(0.0);
-        assert!(rt.state.font_family.is_empty(), "清除后应回到系统默认");
+        assert!(
+            rt.state.font_family.is_empty(),
+            "选系统默认后应回到系统默认"
+        );
         assert_eq!(crate::theme::font_family(), rune::Family::Sans);
         let prefs = crate::settings::load(&dir);
         assert_eq!(prefs.font_family.as_deref(), Some(""), "显式清空写空串镜像");

@@ -502,36 +502,40 @@ fn appearance_card(s: &State, p: &Palette) -> El {
             s.set_theme_mode(mode);
         },
     );
-    let kit = s.kit(p.dark);
-    let font_family_input = TextInput::new(&s.font_family_input)
-        .placeholder("系统默认（留空）；可逗号分隔多个候选字体")
-        .width(None)
-        .height(32.0)
-        .on_edit(|s: &mut State| &mut s.font_family_input)
-        .on_submit(|s: &mut State, _| s.apply_font_family_input())
-        .build(kit)
-        .key("font-family-input");
-    let mut font_family_control = row()
-        .w_full()
-        .gap(SPACE_MD)
-        .center_y()
-        .child(el().grow(1.0).min_w(0.0).child(font_family_input))
-        .child(widgets::action_button(
-            p,
-            "font-family-apply",
-            "应用",
-            false,
-            |s: &mut State| s.apply_font_family_input(),
-        ));
-    if !s.font_family_input.text.trim().is_empty() {
-        font_family_control = font_family_control.child(widgets::action_button(
-            p,
-            "font-family-clear",
-            "清除",
-            false,
-            |s: &mut State| s.clear_font_family(),
-        ));
-    }
+    let current_family = if s.font_family.is_empty() {
+        "系统默认".to_string()
+    } else {
+        s.font_family.clone()
+    };
+    let font_family_control = row().min_w(0.0).shrink().child(
+        row()
+            .key("font-family-select")
+            .role("button")
+            .focusable(true)
+            .label(format!("字体族：{current_family}"))
+            .help("选择系统字体族")
+            .h(CONTROL_HEIGHT)
+            .min_w(180.0)
+            .max_w(280.0)
+            .px(10.0)
+            .gap(SPACE_SM)
+            .center_y()
+            .radius(RADIUS)
+            .border(1.0, p.stroke)
+            .fill(p.control)
+            .hover(p.control_hover)
+            .press(p.press)
+            .on_press(|s: &mut State, tx: &mut rune::Tx| s.open_font_family_menu(tx))
+            .child(
+                text(current_family)
+                    .font(theme::style(theme::TEXT_UI))
+                    .color(p.ink)
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate(),
+            )
+            .child(icon(&icons::CHEVRON_DOWN, 12.0).color(p.muted)),
+    );
     let settings_path = crate::settings::path(&s.data_dir).display().to_string();
     // GPUI `appearance_card` 同序同文案：主题模式 → 字体族 → 字号 → 字重 → 界面密度
     // → 减弱动态效果 → 卡脚注设置文件路径；数据目录 / 开机自启移入「数据」分区。
@@ -540,7 +544,7 @@ fn appearance_card(s: &State, p: &Palette) -> El {
         "浅色使用飞书配色，深色使用 Linear 配色；字号与字重会立即写入本机设置。",
         vec![
             setting_row(s, p, "主题模式", Some(segment)),
-            text_field_row(s, p, "字体族", font_family_control),
+            setting_row(s, p, "字体族", Some(font_family_control)),
             setting_row(
                 s,
                 p,

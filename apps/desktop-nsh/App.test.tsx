@@ -1559,6 +1559,30 @@ test("groups completed tasks in the logbook view", async () => {
   expect(app.texts()).toContain("今天");
 });
 
+test("ungrouped virtual view lists only tasks without project", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
+  await app.waitFor("label:全部任务");
+  const stamp = Date.now();
+  const inboxTitle = `未分组任务 ${stamp}`;
+  const project = `未分组排除项目 ${stamp}`;
+  const projectTitle = `项目内任务 ${stamp}`;
+  await app.type("label:快速添加", inboxTitle);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${inboxTitle}`, { timeout: 15000 });
+  await app.press("label:新建项目");
+  await app.waitFor("label:项目名称", { timeout: 15000 });
+  await app.type("label:项目名称", project);
+  await app.press("text:创建");
+  await app.waitFor(`text:${project}`, { timeout: 15000 });
+  await app.press(`text:${project}`);
+  await app.type("label:快速添加", projectTitle);
+  await app.submit("label:快速添加");
+  await app.waitFor(`text:${projectTitle}`, { timeout: 15000 });
+  await app.press("label:未分组");
+  await app.waitFor(`text:${inboxTitle}`, { timeout: 15000 });
+  expect(app.shows(`text:${projectTitle}`)).toBe(false);
+});
+
 test("switches the five calendar modes", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
