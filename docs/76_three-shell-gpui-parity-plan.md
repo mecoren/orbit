@@ -313,4 +313,7 @@ node perf-metrics/audit-unbounded.mjs --gate
   - **Rune**：`views/settings.rs` 快捷键卡由 `setting_row`（标签左/键帽右）改为 GPUI `shortcuts_card` 版式——行 min-h 38 / px16 / gap12 / 底描边，左列宽 128 放 `widgets::kbd`、右列 14px ink 动作文案；保留 `setting-{label}` 键供帮助面板测试定位。
   - **NSH**：`settings.tsx` 快捷键键帽列改 128 宽分片键帽（`Ctrl+Enter` 按 `+` 拆分成独立 22 高 4 圆角 1px 边框+2px 下底的键帽，gap4）；`kit.tsx` Dialog 新增 `confirmDisabled`；`settings_advanced.tsx` 测试数据两步确认第 2 步加 3 秒倒计时冷静期（确认钮禁用 + 文案「请阅读后果（Ns）」，倒计时结束恢复「确认生成/确认清除」，取消/关闭/执行清理定时器，组件卸载清理）；`App.test.tsx` 对应等待 3s 倒计时后确认。
   - **验证**：Rune `cargo test --lib` 快捷键定向 1/1；`cargo fmt`；NSH `nsh check` 0 error；`nsh test --filter "supports dev test data seeding"` 1/1、`--filter "shows system integration settings"` 1/1；`rune-style-audit` **150/150**、`nsh-style-audit` **89/89**。
-- **待办**：W3 片三 日历五档/回顾/分诊残余；W5 余下设置行（数据/备份分区内容与安全重声明细项）；W6 动效无障碍/减少动效全局；W7 性能终验。
+- **W6 片一（NSH 应用内减少动效覆写原语）**：
+  - **NSH**：`kit.tsx` 全部动效原语改读 `appReduceMotion()`（应用内「开启/跟随系统/关闭」三态 + 系统偏好合成，原只读系统 `reduceMotion()`）：Button / IconButton / Toggle 轨道与拇指 / DropdownMenu 弹层 / ColorSwatches 色点追加 `transition-none`，Dialog 动画随减少动效切 `none`，Spinner rAF 相位冻结在首帧。
+  - **验证**：NSH `nsh check` 0 error；`nsh-style-audit` **90/90**（新增覆写守卫）。
+- **待办**：W3 片三 日历五档/回顾/分诊残余；W5 余下设置行（数据/备份分区内容与安全重声明细项）；W6 动效无障碍残余（NSH 页面级内联 transition 未全覆盖）；W7 性能终验与全量测试收口。

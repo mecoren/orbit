@@ -35,6 +35,7 @@ import {
   Tabs,
 } from "nsh/base";
 import { ICON_PATHS } from "./icons";
+import { appReduceMotion } from "./store";
 import { ORBIT_THEME } from "./theme";
 
 type Children = any;
@@ -173,6 +174,7 @@ export function Button(props: {
       onPress={props.onPress}
       class={cn(
         "flex-row items-center justify-center gap-[8px] rounded-[8px] font-medium transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+        appReduceMotion() && "transition-none",
         BUTTON_SIZE[props.size ?? "md"],
         BUTTON_VARIANT[props.variant ?? "default"],
         props.selected && "ring-2 ring-primary/60",
@@ -218,6 +220,7 @@ export function IconButton(props: {
       class={cn(
         // GPUI `widgets::icon_button`：透明底 + 圆角 8，hover 出浅灰面并转 ink。
         "items-center justify-center rounded-[8px] bg-transparent hover:bg-muted active:bg-accent disabled:opacity-40 transition duration-150 ease-out focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+        appReduceMotion() && "transition-none",
         props.selected && "bg-accent",
         ICON_BUTTON_BOX[props.size ?? "md"],
         props.class,
@@ -427,8 +430,14 @@ export function Toggle(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onChange={(e) => props.onChange?.(e)}
-      trackClass="w-[40px] h-[20px] rounded-full bg-muted border border-border checked:bg-primary checked:border-primary hover:border-primary/50 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none"
-      thumbClass="w-[12px] h-[12px] rounded-full bg-card shadow-sm translate-x-[4px] checked:translate-x-[24px] transition-transform duration-150 motion-reduce:transition-none"
+      trackClass={cn(
+        "w-[40px] h-[20px] rounded-full bg-muted border border-border checked:bg-primary checked:border-primary hover:border-primary/50 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+        appReduceMotion() && "transition-none",
+      )}
+      thumbClass={cn(
+        "w-[12px] h-[12px] rounded-full bg-card shadow-sm translate-x-[4px] checked:translate-x-[24px] transition-transform duration-150 motion-reduce:transition-none",
+        appReduceMotion() && "transition-none",
+      )}
     />
   );
 }
@@ -570,7 +579,7 @@ export function Spinner(props: {
 }) {
   const phase = signal(0);
   effect(() => {
-    if (reduceMotion()) {
+    if (appReduceMotion()) {
       phase.set(0);
       return;
     }
@@ -673,7 +682,7 @@ export function Dialog(props: {
   return (
     <BaseDialog
       open={props.open}
-      animation="fade"
+      animation={appReduceMotion() ? "none" : "fade"}
       role={props.destructive ? "alertdialog" : "dialog"}
       accessibilityLabel={props.title}
       accessibilityDescription={props.summary}
@@ -732,7 +741,7 @@ export function DropdownMenu(props: {
       align={props.align ?? "start"}
       offset={4}
       trigger={props.trigger}
-      popupClass={MENU_POPUP}
+      popupClass={cn(MENU_POPUP, appReduceMotion() && "transition-none")}
       popupStyle={{
         backgroundColor: token("menu-background"),
         borderColor: token("menu-border"),
@@ -973,6 +982,7 @@ export function ColorPalette(props: {
                   <View
                     class={cn(
                       "h-[22px] w-[22px] items-center justify-center rounded-full border transition-colors duration-150 hover:scale-105 active:scale-95 focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none",
+                      appReduceMotion() && "transition-none",
                       value() === hex() ? "border-primary" : "border-transparent",
                     )}
                     role="button"
