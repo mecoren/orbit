@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI R73：最新技术栈核验 / 功能对齐 / UI 优化 / 性能优化（2026-12-31）
+
+- **技术栈**：`gpui` `0.3.0` / `gpui-kit` `1.2.0` 为 2026-12-31 线上最新发布（crates.io 与 GitHub tag/main 版本一致，无更新预发布线），保持精确锁版与全链登记一致。
+- **功能对齐（Tauri 基准）**：每日摘要时刻由手输 `HH:mm` 改为时/分结构化下拉（点选即存，对齐 TimeHMSelect）；附件区补点击/拖放/Ctrl+V 与「单任务 20 个 / 单文件 50MB」可发现性提示；托盘菜单对齐为 显示循迹 / 快速新建任务 / 隐藏主窗口 / 退出；快速添加与新建描述 placeholder 对齐 Tauri 的 NLP/描述提示；清理已接线详情方法的过期 `dead_code` 注记。
+- **UI 优化**：表格内容最小宽 860 + 横向滚动（对齐 Tauri `min-w-[860px]`），打开详情栏/窄窗时列不再叠字；页头标题组可收缩截断、尾部动作组固定不被挤出；详情/侧栏分隔条与已归档项目行键盘可达（Tab/Enter/Space + 2px 焦点环 + Splitter/Button 语义），`link_button` 与清除筛选 chip 可键盘操作；项目折叠钮/待回顾点热区扩大；`motion::BASE` 修正为 180ms、toast 退场改用 `motion::EXIT`。
+- **性能**：关键词高亮 ASCII 字节快路径 + 非 ASCII 去逐字符 `Vec<char>` 分配（新增记分板 `highlightSpeedup` ≥5× / `highlightAllocRatio` ≥20× 门禁，实测 14.7–23.5× / 43.9×）；`task_labels_shared` 改固定两槽零堆分配；多选收敛按选中数分配 HashSet；`OrbitApp::now_ms` 与表格渲染时钟走 `date_utils::now_ms` SystemTime 快路径；`visible_rows` 计数/尺寸/总高合并单趟。既有 ≥1000× 比值门禁全部保持。
+- **验证**：check/clippy/fmt 0；`pure_logic` 237 / `workflow` 4 / `ui_behavior` 29 ×2；`gpui-style-audit` 129/129 ×2；`gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 / `gpui-scorecard` / `gpui-gate` / `audit-unbounded` 全绿；release exe 39,233,536 B 与到屏几何 OK ×2（详见 `docs/77`）。
+
 ### 云同步一致性、容错与代次命名空间 rekey（2026-12-30）
 
 - **水位线与账本纪律**：Pull 失败跳过的表在 Push 侧同样阻断 `last_pushed_clock_ms` 推进，防止行数不变的本轮编辑被误判干净而永久漏传；冲突恢复（`restore_conflict`）仅允许 `unresolved` 状态，杜绝已处置冲突二次覆盖当前行；`sync_configs` 保存/更新激活互斥与软删除清理凭据/会话令牌收口到同一事务语义。
