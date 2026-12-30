@@ -863,6 +863,17 @@ ok(
     ui.includes("rounded-[4px]"),
 );
 
+ok(
+  "W3 片一 NSH 看板/四象限对齐（列 248/卡片 8 圆角 12 标题/象限 3px 带与徽标）",
+  moreViews.includes("w-[248px]") &&
+    moreViews.includes("rounded-[8px] bg-card border border-border hover:bg-muted/40") &&
+    moreViews.includes("estimatedItemSize={76}") &&
+    moreViews.includes("w-[3px] h-[18px]") === false &&
+    moreViews.includes('["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"]') &&
+    moreViews.includes("h-[3px] shrink-0") &&
+    !moreViews.includes("rounded-[26px] bg-card border border-border shadow"),
+);
+
 const failed = checks.filter((check) => !check.ok);
 console.log(
   `\n${failed.length === 0 ? "NSH_STYLE_AUDIT_OK" : "NSH_STYLE_AUDIT_FAIL"}（${checks.length - failed.length}/${checks.length}）`,

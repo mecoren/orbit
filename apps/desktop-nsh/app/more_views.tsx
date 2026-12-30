@@ -445,7 +445,7 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
       dragValue={draggable() ? { kind: "task", id: props.task.id, from: "board" } : undefined}
       dragPreview={
         draggable() ? (
-          <View class="max-w-[240px] flex-col gap-[2px] p-[10px] rounded-[18px] bg-card border border-border shadow-[0_12px_28px_rgba(17,17,20,0.18)]">
+          <View class="max-w-[240px] flex-col gap-[2px] p-[10px] rounded-[8px] bg-card border border-border shadow-[0_12px_28px_rgba(17,17,20,0.18)]">
             <Text class="text-[13px] text-foreground line-clamp-2">{props.task.title}</Text>
             <Text class="text-[12px] text-muted-foreground">{projectNameFast(props.task)}</Text>
           </View>
@@ -493,8 +493,8 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
       accessibilityState={{ selected: batchMode() && selectedIds().has(props.task.id) }}
       class={
         batchMode() && selectedIds().has(props.task.id)
-          ? "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-accent border border-primary hover:bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:border-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-          : "w-full flex-col gap-[3px] p-[10px] rounded-[18px] bg-card border border-border hover:bg-muted/40 active:bg-muted data-dragging:opacity-45 data-drag-over:border-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          ? "w-full flex-col gap-[6px] p-[10px] rounded-[8px] bg-accent border border-primary hover:bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:border-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "w-full flex-col gap-[6px] p-[10px] rounded-[8px] bg-card border border-border hover:bg-muted/40 active:bg-muted data-dragging:opacity-45 data-drag-over:border-primary transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       style={cardStyle()}
       onPress={(event) => {
@@ -531,8 +531,8 @@ function BoardCard(props: { task: Task; boardGroup?: BoardGroup }) {
         <Text
           class={
             props.task.done !== 0
-              ? "flex-1 min-w-0 text-[13px] text-muted-foreground line-through line-clamp-2"
-              : "flex-1 min-w-0 text-[13px] text-foreground line-clamp-2"
+              ? "flex-1 min-w-0 text-[12px] text-muted-foreground line-through line-clamp-2"
+              : "flex-1 min-w-0 text-[12px] text-foreground line-clamp-2"
           }
         >
           {props.task.title}
@@ -669,16 +669,19 @@ export function BoardView() {
                   boardDropHint.set(null);
                   void dropTaskOnBoard(group(), payload.id, column().key, null);
                 }}
-                class="w-[260px] shrink-0 flex-col gap-[6px] p-[10px] rounded-[22px] bg-muted border border-transparent data-drag-over:border-primary data-drag-over:bg-accent/60 transition-colors duration-150 motion-reduce:transition-none"
+                class="w-[248px] shrink-0 flex-col gap-[8px] data-drag-over:bg-accent/60 rounded-[8px] transition-colors duration-150 motion-reduce:transition-none"
                 style={{
                   height: shortLayout(windowSize().height)
                     ? Math.max(72, windowSize().height - 300)
                     : Math.max(260, windowSize().height - 250),
                 }}
               >
-                <View class="shrink-0 flex-row items-center justify-between px-[4px]">
-                  <Text class="text-[13px] font-semibold text-foreground">{column().label}</Text>
-                  <Text class="text-[12px] text-muted-foreground">{column().tasks.length}</Text>
+                <View class="shrink-0 flex-row items-center gap-[6px]">
+                  <View class="w-[7px] h-[7px] rounded-full bg-primary" />
+                  <Text class="flex-1 min-w-0 text-[12px] font-semibold text-foreground line-clamp-1">
+                    {column().label}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">{column().tasks.length}</Text>
                 </View>
                 <If when={column().tasks.length === 0}>
                   <Text class="px-[4px] py-[12px] text-[12px] text-muted-foreground">暂无任务</Text>
@@ -749,21 +752,27 @@ export function MatrixView() {
       <View class="flex-row flex-wrap gap-[10px] p-[16px]">
         <Each of={meta} key={(item) => item.title}>
           {(item, index) => (
-            <View class="flex-1 min-w-[280px] flex-col gap-[6px] p-[12px] rounded-[26px] bg-card border border-border shadow-[0_8px_18px_rgba(17,17,20,0.05)]">
-              <View class="flex-row items-center gap-[6px] px-[4px]">
+            <View class="flex-1 min-w-[280px] flex-col rounded-[8px] bg-card border border-border overflow-hidden">
+              <View class="w-full h-[3px] shrink-0" style={{ backgroundColor: item().color }} />
+              <View class="flex-row items-center gap-[8px] px-[12px] pt-[8px] pb-[4px]">
                 <View
-                  class="w-[8px] h-[8px] rounded-full"
-                  style={{ backgroundColor: item().color }}
-                />
-                <Text class="flex-1 text-[13px] font-semibold text-foreground">
+                  class="w-[18px] h-[18px] shrink-0 rounded-full items-center justify-center"
+                  style={{ backgroundColor: token("muted") }}
+                >
+                  <Text class="text-[11px] font-bold" style={{ color: item().color }}>
+                    {["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"][index()]}
+                  </Text>
+                </View>
+                <Text class="flex-1 text-[14px] font-semibold text-foreground">
                   {item().title}
                 </Text>
-                <Text class="text-[12px] text-muted-foreground">
+                <Text class="text-[12px] font-semibold text-muted-foreground">
                   {quadrants()[index()]?.length ?? 0}
                 </Text>
               </View>
+              <View class="flex-1 flex-col gap-[6px] px-[12px] pb-[12px]">
               <If when={(quadrants()[index()]?.length ?? 0) === 0}>
-                <Text class="px-[4px] py-[10px] text-[12px] text-muted-foreground">暂无任务</Text>
+                <Text class="text-[12px] text-[var(--on-surface-variant-actions)]">暂无任务</Text>
               </If>
               <If when={(quadrants()[index()]?.length ?? 0) > 0}>
                 <View
@@ -785,6 +794,7 @@ export function MatrixView() {
                   </List>
                 </View>
               </If>
+              </View>
             </View>
           )}
         </Each>

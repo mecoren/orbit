@@ -13,7 +13,7 @@ use crate::ui::icons;
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ScrollWithBar};
 
-const COLUMN_WIDTH: f32 = 288.0;
+const COLUMN_WIDTH: f32 = 248.0;
 /// 卡片高度估算（实测按 key 记忆后取代；首帧占位用）。
 const CARD_ESTIMATE: f32 = 88.0;
 
@@ -208,17 +208,17 @@ pub fn render(s: &State, p: &Palette) -> El {
                     .scroll_with_bar(p)
             };
             columns = columns.child(
-                widgets::panel(p)
+                col()
                     .key(format!("board-col-{}", group.key))
                     .w(COLUMN_WIDTH)
                     .h_full()
-                    .padding(SPACE_MD)
                     .gap(SPACE_MD)
                     .child(
                         row()
-                            .gap(SPACE_SM)
+                            .key(format!("board-col-head-{}", group.key))
+                            .w_full()
+                            .gap(6.0)
                             .center_y()
-                            .h(28.0)
                             .child(el().size(7.0, 7.0).radius(3.5).fill(group.color))
                             .child(
                                 text(group.title.clone())
@@ -228,8 +228,10 @@ pub fn render(s: &State, p: &Palette) -> El {
                                     .truncate(),
                             )
                             .child(
-                                widgets::count_pill(p, group.items.len())
-                                    .key(format!("board-count-{}", group.key)),
+                                text(group.items.len().to_string())
+                                    .key(format!("board-count-{}", group.key))
+                                    .font(theme::style(theme::TEXT_TINY))
+                                    .color(p.faint),
                             ),
                     )
                     .child(cards_body),
@@ -503,7 +505,7 @@ fn board_card(
 
     // 标题行：勾选 + 标题 + 收藏（优先级/截止移到 meta 行，给中文标题留更多宽度）。
     let mut title_text = text(&*task.title)
-        .font(theme::style(theme::TEXT_SMALL_MEDIUM))
+        .font(theme::style(theme::TEXT_SMALL))
         .color(if task.done { p.faint } else { p.ink })
         .grow(1.0)
         .min_w(0.0)
@@ -554,8 +556,8 @@ fn board_card(
     let mut card = col()
         .key(format!("board-card-{id}"))
         .w_full()
-        .gap(SPACE_MD)
-        .padding(SPACE_LG)
+        .gap(6.0)
+        .padding(SPACE_TEN)
         .radius(RADIUS_CARD_INNER)
         .border(
             1.0,
