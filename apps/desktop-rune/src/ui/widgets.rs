@@ -795,36 +795,82 @@ pub fn checkbox<S: 'static>(
     r
 }
 
-/// 标准按钮（GPUI `widgets::button`）：32 高、px 16、圆角 8、14px MEDIUM；
-/// 主钮强调色实心，次钮 control 面带 1px stroke。
+/// 按钮语义档（对齐 GPUI `widgets::ButtonKind`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+    DangerGhost,
+}
+
+/// 标准按钮（GPUI `widgets::button`）：32 高、px 16、圆角 8、14px MEDIUM。
 pub fn action_button<S: 'static>(
     p: &Palette,
     key: impl Into<String>,
-    label: &'static str,
+    label: impl Into<String>,
     primary: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let (bg, fg, hover, press) = if primary {
-        (
+    action_button_kind(
+        p,
+        key,
+        label,
+        if primary {
+            ActionKind::Primary
+        } else {
+            ActionKind::Secondary
+        },
+        on_press,
+    )
+}
+
+/// 指定语义档的按钮；`height` 覆盖默认 32（行内/批量条用 26/28）。
+pub fn action_button_sized<S: 'static>(
+    p: &Palette,
+    key: impl Into<String>,
+    label: impl Into<String>,
+    kind: ActionKind,
+    height: f32,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let label: String = label.into();
+    let (bg, fg, hover, press) = match kind {
+        ActionKind::Primary => (
             p.accent,
             p.on_accent,
             crate::theme::mix(p.accent, p.on_accent, 0.08),
             crate::theme::mix(p.accent, p.on_accent, 0.14),
-        )
-    } else {
-        (p.control, p.ink, p.control_hover, p.press)
+        ),
+        ActionKind::Secondary => (p.control, p.ink, p.control_hover, p.press),
+        ActionKind::Ghost => (NONE, p.ink, p.hover, p.press),
+        ActionKind::Danger => (p.control, p.danger, p.control_hover, p.press),
+        ActionKind::DangerGhost => (
+            NONE,
+            p.danger,
+            Color {
+                a: 0.10,
+                ..p.danger
+            },
+            Color {
+                a: 0.16,
+                ..p.danger
+            },
+        ),
     };
+    let bordered = matches!(kind, ActionKind::Secondary | ActionKind::Danger);
     el().key(key.into())
         .role("button")
-        .label(label)
-        .help(label)
+        .label(label.clone())
+        .help(label.clone())
         .focusable(true)
-        .h(CONTROL_HEIGHT)
+        .h(height)
         .px(SPACE_XL)
         .center()
         .radius(RADIUS)
         .fill(bg)
-        .border(1.0, if primary { NONE } else { p.stroke })
+        .border(1.0, if bordered { p.stroke } else { NONE })
         .hover_fill(hover)
         .press_fill(press)
         .on_press(on_press)
@@ -833,6 +879,17 @@ pub fn action_button<S: 'static>(
                 .font(crate::theme::style(crate::theme::TEXT_UI_MEDIUM))
                 .color(fg),
         )
+}
+
+/// 指定语义档的默认高度按钮。
+pub fn action_button_kind<S: 'static>(
+    p: &Palette,
+    key: impl Into<String>,
+    label: impl Into<String>,
+    kind: ActionKind,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    action_button_sized(p, key, label, kind, CONTROL_HEIGHT, on_press)
 }
 
 /// 行内元信息图标 + 文本（11px faint，gap 2）。
@@ -984,8 +1041,7 @@ pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
     let angle = phase * std::f64::consts::TAU;
     let dot_x = center + orbit * angle.cos() as f32 - dot_radius;
     let dot_y = center + orbit * angle.sin() as f32 - dot_radius;
-    el()
-        .size(size, size)
+    el().size(size, size)
         // 细环：外框即占位；border 画在框内，视觉环中心线半径 = (size − stroke) / 2。
         .child(
             el().absolute(0.0, 0.0)
@@ -1002,7 +1058,8 @@ pub fn ring_spinner(p: &Palette, t: f64, size: f32) -> El {
         )
 }
 
-/// 空态：图标 22 置于 48 圆形柔和底 + 标题 15 SEMIBOLD + 说明 12 muted，垂直居中。
+/// 空态（GPUI `widgets::empty_state`）：32px faint 图标 + 15 MEDIUM muted 标题 +
+/// 12 faint 说明居中，py 48 / gap 8。
 pub fn empty_state(
     p: &Palette,
     ic: &'static Icon,
@@ -1014,23 +1071,16 @@ pub fn empty_state(
         .py(48.0)
         .gap(SPACE_MD)
         .center()
-        .child(
-            el().size(48.0, 48.0)
-                .radius(RADIUS_PILL)
-                .fill(p.on_card(p.hover))
-                .border(1.0, p.stroke)
-                .center()
-                .child(icon(ic, 22.0).color(p.muted)),
-        )
+        .child(icon(ic, 32.0).color(p.faint))
         .child(
             text(title.into())
-                .font(crate::theme::style(crate::theme::TEXT_UI_SEMIBOLD))
-                .color(p.ink),
+                .font(crate::theme::style(crate::theme::TEXT_UI_MEDIUM))
+                .color(p.muted),
         )
         .child(
             text(hint.into())
                 .font(crate::theme::style(crate::theme::TEXT_SMALL))
-                .color(p.muted)
+                .color(p.faint)
                 .max_w(320.0)
                 .wrap(),
         )

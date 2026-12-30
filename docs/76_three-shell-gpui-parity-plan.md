@@ -53,7 +53,7 @@
 | --- | --- | --- |
 | W0 基线与对照门禁 | ✅ 完成 | 两壳上游已追新并锁版；`three-shell-parity` 基线门禁 25/25 + 自检 6/6；`three-shell-visual-parity` 21 项通过 + 自检 4/4；三壳 8 场景基线截图 + Rune 布局树；Rune 294 单测 / NSH 164 测试通过 |
 | W1 基础原语与壳层 | ✅ 完成 | 壳层/侧栏/标题栏/外观设置/关于页结构已完成本轮切片（详见 §七 W1）；残余「未分组」虚拟项与减少动效全局 CSS 覆写分别并入 W2/W6 |
-| W2 待办核心视图 A | 🟡 进行中 | 已先把 NSH 表格行高改密度档 24/32/40（默认 32，表头 30，原固定 30）；列表/Logbook/回收站/详情内部待续 |
+| W2 待办核心视图 A | 🟡 进行中 | 回收站已双壳对齐 GPUI（44 固定行/勾选多选/批量恢复·彻底删除/刷新/过期清理）；NSH 表格行高改密度档 24/32/40；列表/Logbook/详情内部待续 |
 | W3 待办核心视图 B | ☐ | 看板/四象限/日历五档/统计/项目标签筛选/回顾/分诊 |
 | W4 全局层、菜单与弹层 | ☐ | 搜索/命令面板/新建/日期/标签管理/各弹层/全表面右键菜单 |
 | W5 设置、关于与系统 UI | ☐ | 13 分区/跨分区搜索/关于四标签/托盘与通知可见面 |
@@ -84,7 +84,7 @@
 | --- | --- | --- | --- | --- |
 | Todo | `app/todo_page.rs` 等 | `src/app.rs` + `views/*` | `App.tsx` + `app/*` | ◐ 外部/列表已部分对齐，内部视图见 4.3 |
 | Stats | `views/stats.rs` | `views/stats.rs` | `app/stats.tsx` | ☐ W3 |
-| Trash | `app/trash_view.rs`、`app.rs` | `views/trash.rs` | `app/trash.ts` | ☐ W2 |
+| Trash | `app/trash_view.rs`、`app.rs` | `views/trash.rs` | `app/views.tsx` TrashView | ✅ 双壳对齐：44 固定行、勾选+Shift 区间、批量恢复/彻底删除、刷新、保留期/过期文案、空态与页头（2026-12-30 W2 片一） |
 | Settings | `views/settings.rs`、`ui/settings.rs` | `views/settings.rs`、`ui/settings.rs` | `app/settings.tsx`、`app/settings_advanced.tsx` | ◐ W5；13 分区顺序已对齐，NSH 无跨分区搜索 |
 | About | `app/about_view.rs`（4 标签） | `views/settings.rs`（4 标签） | `app/about_view.tsx`（单页拼接） | ⚠ W5：NSH 需改为 4 标签 + 208 左导航 |
 
@@ -262,4 +262,8 @@ node perf-metrics/audit-unbounded.mjs --gate
   NSH 全套 **165 tests**；Rune `cargo test --lib` **295 passed / 0 failed**。
 - **W2 首片（NSH 表格）**：`store.ts` 新增 `tableRowHeight()`/`tableRowHeightClass()`（密度 24/32/40，默认 32），
   `more_views.tsx` 表格行改随密度、表头 34→30、`List.estimatedItemSize` 同步；定向表格排序用例通过。
-- **待办**：NSH 未分组项/减少动效全局覆写/原语像素复核；W2 剩余列表/Logbook/回收站/详情内部；W3–W7（各视图、弹层菜单、设置搜索/标签管理、动效无障碍、性能终验）继续按切片推进。
+- **W2 片一（回收站，Rune + NSH）**：
+  - **Rune**：`views/trash.rs` 重写为 GPUI `app/trash_view.rs` 结构——页内 12 留白 + 卡片、页头 40（Trash 图标 16 danger / 标题 14 semibold / 计数胶囊 / 保留期摘要 / 刷新 / 清理已过期 / 清空回收站）、批量条（已选 N 项 + 恢复选中/彻底删除/取消）、固定 44 行（24 勾选槽 + 标题 14 muted + 150 宽保留期 11px + 恢复/彻底删除 28 高）、空态 GPUI 文案；`State` 新增 `trash_selected`/`trash_anchor`、`toggle_trash_selected(_shift)`、`restore_trash_selected`、`purge_trash_selected`、`refresh_trash`，`ask_trash_restore/purge` 走确认弹层，`ask_trash_purge_expired` 无过期项时只提示不弹确认；`logic::trash_expires_label` 对齐 GPUI（`—`/`删除于`/`N 天后`/`即将`）；`ui/widgets.rs` 新增 `ActionKind` + `action_button_sized`（Primary/Secondary/Ghost/Danger/DangerGhost），`empty_state` 改 GPUI 口径（32 faint 图标/15 medium muted/12 faint/py48）；`icons::TRASH` 新增。
+  - **NSH**：`views.tsx` TrashView 重排为同结构（页头 40 / 批量条 / 44 行 / 空态），`store.ts` 新增 `refreshTrash`/`restoreTasks`/`purgeTasks`（批量 5s 撤销窗）；`kit.tsx` Button 增 `danger-ghost` 档与 `row` 28 高尺寸、Icon 增 `xl`(32)；`icons.ts` 补 `Trash`；`trash.ts` 补 `trashRetentionSummary` 并把缺失删除时间改 `—`；保留原有单条恢复/彻底删除/清空两段确认 Dialog 与 `trash-*` testID。
+  - **验证**：Rune `cargo test --lib` **297 passed / 0 failed**（新增回收站多选/批量/文案 2 例）；`cargo clippy --all-targets --features tooling -- -D warnings` 0；`cargo fmt -- --check` 0；`rune-style-audit` **141/141**；NSH `nsh check` ok（0 error/0 warning）；`nsh test --filter trash` **3/3**；`nsh-style-audit` 77/77；`three-shell-parity` 25/25、`cross-shell-geometry`、`ui-entry-parity`、`rune-parity`、`nsh-parity`、`audit-unbounded` 全绿。
+- **待办**：NSH 未分组项/减少动效全局覆写/原语像素复核；W2 剩余列表/Logbook/详情内部；W3–W7（各视图、弹层菜单、设置搜索/标签管理、动效无障碍、性能终验）继续按切片推进。

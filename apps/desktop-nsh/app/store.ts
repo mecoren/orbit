@@ -2902,6 +2902,63 @@ export async function emptyTrash() {
   );
 }
 
+/** 手动刷新回收站（GPUI `refresh_trash` 同入口，不改变首屏忙碌态）。 */
+export async function refreshTrash() {
+  await loadTrash();
+}
+
+/** 批量恢复（回收站多选；逐条恢复后统一刷新列表与快照）。 */
+export async function restoreTasks(tasks: Task[]) {
+  if (tasks.length === 0) return;
+  try {
+    for (const task of tasks) await request("trash.restore", { id: task.id });
+    await loadTrash();
+    await refresh();
+    showToast(
+      tasks.length === 1 ? `已恢复「${tasks[0].title}」` : `已恢复 ${tasks.length} 项`,
+    );
+  } catch (err) {
+    await loadTrash();
+    showToast(`恢复任务失败：${errText(err)}`);
+  }
+}
+
+/** 批量彻底删除（回收站多选；整批单笔 5s 撤销窗口，撤销一键整批恢复）。 */
+export async function purgeTasks(tasks: Task[]) {
+  if (tasks.length === 0) return;
+  const snapshot = sortTrashRows(tasks);
+  const ids = new Set(snapshot.map((task) => task.id));
+  trash.update((rows) => rows.filter((row) => !ids.has(row.id)));
+  const run = createDelayedRun(async () => {
+    for (const task of snapshot) pendingTrashPurges.delete(task.id);
+    try {
+      for (const task of snapshot) await request("trash.purge", { id: task.id });
+      await loadTrash();
+    } catch (err) {
+      await loadTrash();
+      showToast(`彻底删除失败：${errText(err)}`);
+    }
+  }, UNDO_DELETE_MS);
+  for (const task of snapshot) pendingTrashPurges.set(task.id, { run, task });
+  showToast(
+    snapshot.length === 1
+      ? `已彻底删除「${snapshot[0].title}」`
+      : `已彻底删除选中 ${snapshot.length} 项`,
+    "撤销",
+    () => {
+      if (!run.cancel()) {
+        showToast("已过撤销窗口，删除已提交");
+        return;
+      }
+      for (const task of snapshot) pendingTrashPurges.delete(task.id);
+      trash.set(sortTrashRows([...trash(), ...snapshot]));
+      showToast(`已撤销删除（恢复 ${snapshot.length} 项）`);
+    },
+    undefined,
+    UNDO_DELETE_MS,
+  );
+}
+
 /** 清理过期回收站任务（按保留档位到期）；如实回报未同步而保留的 guarded 条数。 */
 export async function purgeExpiredTrash(): Promise<number> {
   try {

@@ -28,11 +28,16 @@ export function trashExpiresLabel(
   now = Date.now(),
 ): string {
   const deletedAt = task.deleted_at ?? 0;
-  if (deletedAt <= 0) return "删除时间未知";
+  if (deletedAt <= 0) return "—";
   if (retentionDays === 0) return `删除于 ${ymdLocal(deletedAt)}`;
   const remain = Math.ceil((deletedAt + retentionDays * TRASH_DAY_MS - now) / TRASH_DAY_MS);
   if (remain <= 0) return "即将自动清除";
   return `${remain} 天后自动清除`;
+}
+
+/** 回收站页头保留期摘要（GPUI `trash_view.rs` 同文案）。 */
+export function trashRetentionSummary(days: number): string {
+  return days <= 0 ? "永久保留（不自动清理）" : `${days} 天后自动清理`;
 }
 
 /** 清理过期结果文案：如实告知未同步墓碑（guarded）被保留，避免误以为全清。 */

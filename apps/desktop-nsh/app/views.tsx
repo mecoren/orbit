@@ -1,11 +1,10 @@
 // 回收站 / 解锁 / 错误页（设置与统计分别在 settings.tsx / stats.tsx）。
-import { List, signal, Text, View } from "nsh";
+import { List, signal, Text, token, View } from "nsh";
 import {
   Button,
   Card,
+  Checkbox,
   Dialog,
-  DropdownMenu,
-  DropdownMenuItem,
   Icon,
   UiText,
   TextField,
@@ -16,8 +15,10 @@ import {
   emptyTrash,
   purgeExpiredTrash,
   purgeTask,
+  purgeTasks,
+  refreshTrash,
   restoreTask,
-  setTrashRetention,
+  restoreTasks,
   trash,
   trashRetentionDays,
   unlock,
@@ -26,8 +27,7 @@ import {
   unlockPassword,
 } from "./store";
 import type { Task } from "./types";
-import { priorityColor } from "./format";
-import { trashExpiresLabel, trashRetentionLabel } from "./trash";
+import { trashExpiresLabel, trashRetentionSummary } from "./trash";
 
 export function UnlockScreen() {
   return (
@@ -80,34 +80,58 @@ export function BootErrorScreen() {
   );
 }
 
-/** 任务行：标题 + 保留期文案（永久档显示删除日期；有档位显示 N 天后自动清除）。 */
+/** 任务行：对齐 GPUI 回收站行（44 高、勾选 24 槽、标题 14 muted、保留期 150 宽 11px）。 */
 function TrashRow(props: {
   task: Task;
+  selected: boolean;
+  onToggle: (task: Task) => void;
   onRestore: (task: Task) => void;
   onPurge: (task: Task) => void;
 }) {
+  const retention = trashRetentionDays();
+  const now = Date.now();
+  const expired =
+    retention > 0 &&
+    props.task.deleted_at != null &&
+    props.task.deleted_at < now - retention * 86_400_000;
   return (
-    <View class="flex-row items-center gap-[8px] h-[40px] px-[12px] rounded-[18px] bg-card border border-border hover:bg-muted/60">
-      <View
-        class="w-[3px] h-[16px] rounded-full"
-        style={{ backgroundColor: priorityColor(props.task.priority) }}
-      />
-      <View class="flex-1 min-w-0 flex-col">
-        <Text class="text-[12px] text-foreground line-clamp-1">{props.task.title}</Text>
-        <Text class="text-[12px] text-muted-foreground">
-          {trashExpiresLabel(props.task, trashRetentionDays())}
-        </Text>
+    <View
+      class={
+        props.selected
+          ? "w-full flex-row items-center gap-[10px] h-[44px] px-[12px] border-b border-border bg-accent"
+          : "w-full flex-row items-center gap-[10px] h-[44px] px-[12px] border-b border-border hover:bg-muted/60"
+      }
+    >
+      <View class="w-[24px] shrink-0 items-center justify-center">
+        <Checkbox
+          checked={props.selected}
+          onChange={() => props.onToggle(props.task)}
+          accessibilityLabel={`选择 ${props.task.title}`}
+        />
       </View>
+      <Text class="flex-1 min-w-0 text-[14px] text-muted-foreground line-clamp-1">
+        {props.task.title}
+      </Text>
+      <Text
+        class={
+          expired
+            ? "w-[150px] shrink-0 text-[11px] text-destructive"
+            : "w-[150px] shrink-0 text-[11px] text-[var(--on-surface-variant-actions)]"
+        }
+      >
+        {trashExpiresLabel(props.task, retention)}
+      </Text>
       <Button
-        size="xs"
+        variant="ghost"
+        size="row"
         accessibilityLabel={`恢复到任务列表 ${props.task.title}`}
         onPress={() => props.onRestore(props.task)}
       >
         恢复
       </Button>
       <Button
-        size="xs"
-        variant="destructive"
+        variant="danger-ghost"
+        size="row"
         accessibilityLabel={`彻底删除 ${props.task.title}`}
         onPress={() => props.onPurge(props.task)}
       >
@@ -121,77 +145,107 @@ export function TrashView() {
   const pendingAction = signal<{ task: Task; kind: "restore" | "purge" } | null>(null);
   const emptyStage = signal<"read" | "final" | null>(null);
   const expiredStage = signal<"read" | "final" | null>(null);
+  const selectedIds = signal<Set<number>>(new Set());
+  const anchorId = signal<number | null>(null);
+  const batchAction = signal<"restore" | "purge" | null>(null);
+  const selectedNow = () => trash().filter((task) => selectedIds().has(task.id));
+  const clearSelection = () => {
+    selectedIds.set(new Set());
+    anchorId.set(null);
+  };
+  const toggleSelected = (id: number, shift = false) => {
+    const next = new Set(selectedIds());
+    const anchor = anchorId();
+    if (shift && anchor != null) {
+      const rows = trash();
+      const from = rows.findIndex((task) => task.id === anchor);
+      const to = rows.findIndex((task) => task.id === id);
+      if (from >= 0 && to >= 0) {
+        const [lo, hi] = from <= to ? [from, to] : [to, from];
+        for (let i = lo; i <= hi; i += 1) next.add(rows[i].id);
+        selectedIds.set(next);
+        return;
+      }
+    }
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    anchorId.set(id);
+    selectedIds.set(next);
+  };
   return (
-    <View class="flex-1 min-h-0 flex-col px-[16px] py-[12px]">
-      <View class="w-full flex-row items-center justify-between pb-[8px]">
-        <DropdownMenu
-          trigger={
-            <View class="h-[28px] flex-row items-center gap-[4px] px-[10px] rounded-full border border-border active:bg-muted">
-              <Text class="text-[12px] text-muted-foreground">
-                保留 {trashRetentionLabel(trashRetentionDays())} · {trash().length} 项
-              </Text>
-              <Icon name="ChevronRight" size="xs" />
-            </View>
-          }
-        >
-          <Each of={[0, 7, 30, 90]} key={(days) => days}>
-            {(days) => (
-              <DropdownMenuItem
-                checked={trashRetentionDays() === days()}
-                onSelect={() => void setTrashRetention(days())}
-              >
-                {trashRetentionLabel(days())}
-              </DropdownMenuItem>
+    <View class="flex-1 min-h-0 flex-col px-[12px] py-[12px]">
+      <View class="flex-1 min-h-0 flex-col rounded-[8px] border border-border bg-card overflow-hidden">
+        <View class="w-full h-[40px] shrink-0 flex-row items-center gap-[8px] px-[12px] border-b border-border">
+          <Icon name="Trash" size="md" color={token("destructive")} />
+          <Text class="text-[14px] font-semibold text-foreground">回收站</Text>
+          <View class="h-[20px] px-[6px] rounded-[4px] bg-accent items-center justify-center">
+            <Text class="text-[11px] font-medium text-primary">{trash().length}</Text>
+          </View>
+          <Text class="text-[11px] text-[var(--on-surface-variant-actions)]">
+            {trashRetentionSummary(trashRetentionDays())}
+          </Text>
+          <View class="flex-1" />
+          <Button variant="ghost" onPress={() => void refreshTrash()}>
+            刷新
+          </Button>
+          <If when={trashRetentionDays() > 0}>
+            <Button variant="ghost" onPress={() => expiredStage.set("read")}>
+              清理已过期
+            </Button>
+          </If>
+          <If when={trash().length > 0}>
+            <Button variant="danger-ghost" onPress={() => emptyStage.set("read")}>
+              清空回收站
+            </Button>
+          </If>
+        </View>
+
+        <If when={selectedNow().length > 0}>
+          <View class="w-full shrink-0 flex-row items-center gap-[8px] px-[12px] py-[6px] border-b border-border bg-accent">
+            <Text class="text-[12px] text-foreground">已选 {selectedNow().length} 项</Text>
+            <View class="flex-1" />
+            <Button variant="ghost" size="sm" onPress={() => batchAction.set("restore")}>
+              恢复选中
+            </Button>
+            <Button variant="danger-ghost" size="sm" onPress={() => batchAction.set("purge")}>
+              彻底删除
+            </Button>
+            <Button variant="ghost" size="sm" onPress={clearSelection}>
+              取消
+            </Button>
+          </View>
+        </If>
+
+        <If when={trash().length === 0}>
+          <View class="flex-1 items-center justify-center gap-[8px] py-[48px]">
+            <Icon name="Trash" size="xl" color={token("on-surface-variant-actions")} />
+            <Text class="text-[15px] font-medium text-muted-foreground">回收站是空的</Text>
+            <Text class="max-w-[320px] text-center text-[12px] text-[var(--on-surface-variant-actions)]">
+              删除的任务会先来到这里，保留期内可以随时恢复。
+            </Text>
+          </View>
+        </If>
+
+        <If when={trash().length > 0}>
+          <List
+            testID="trash-list"
+            class="flex-1 min-h-0"
+            each={trash()}
+            keyExtractor={(task) => String(task.id)}
+            estimatedItemSize={44}
+          >
+            {(task) => (
+              <TrashRow
+                task={task()}
+                selected={selectedIds().has(task().id)}
+                onToggle={(target) => toggleSelected(target.id)}
+                onRestore={(target) => pendingAction.set({ task: target, kind: "restore" })}
+                onPurge={(target) => pendingAction.set({ task: target, kind: "purge" })}
+              />
             )}
-          </Each>
-        </DropdownMenu>
-        <View class="flex-row items-center gap-[8px]">
-          <Button
-            size="sm"
-            disabled={trash().length === 0 || trashRetentionDays() === 0}
-            onPress={() => expiredStage.set("read")}
-          >
-            清理过期
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={trash().length === 0}
-            onPress={() => emptyStage.set("read")}
-          >
-            清空回收站
-          </Button>
-        </View>
+          </List>
+        </If>
       </View>
-
-      <If when={trash().length === 0}>
-        <View class="flex-1 items-center justify-center gap-[6px]">
-          <Icon name="Delete" size="lg" />
-          <UiText textType="title4">回收站是空的</UiText>
-          <UiText textType="body2" tone="muted">
-            删除的任务会先进入这里，过期后自动清除
-          </UiText>
-        </View>
-      </If>
-
-      <If when={trash().length > 0}>
-        <List
-          testID="trash-list"
-          class="flex-1 min-h-0"
-          each={trash()}
-          keyExtractor={(task) => String(task.id)}
-          estimatedItemSize={44}
-          contentClass="gap-[6px]"
-        >
-          {(task) => (
-            <TrashRow
-              task={task()}
-              onRestore={(target) => pendingAction.set({ task: target, kind: "restore" })}
-              onPurge={(target) => pendingAction.set({ task: target, kind: "purge" })}
-            />
-          )}
-        </List>
-      </If>
 
       <Dialog
         open={pendingAction()?.kind === "restore"}
@@ -232,6 +286,41 @@ export function TrashView() {
           const action = pendingAction();
           pendingAction.set(null);
           if (action) void purgeTask(action.task);
+        }}
+      />
+      <Dialog
+        open={batchAction() === "restore"}
+        testID="trash-restore-selected-dialog"
+        title="恢复所选任务"
+        summary={`${selectedNow().length} 个任务会回到列表。确定恢复？`}
+        cancelText="取消"
+        confirmText="恢复"
+        onOpenChange={(e) => {
+          if (!e.open) batchAction.set(null);
+        }}
+        onConfirm={() => {
+          const targets = selectedNow();
+          batchAction.set(null);
+          clearSelection();
+          void restoreTasks(targets);
+        }}
+      />
+      <Dialog
+        open={batchAction() === "purge"}
+        testID="trash-purge-selected-dialog"
+        title="彻底删除任务"
+        summary="选中条目将被彻底删除，5 秒内可撤销。确定继续？"
+        cancelText="取消"
+        confirmText="彻底删除"
+        destructive
+        onOpenChange={(e) => {
+          if (!e.open) batchAction.set(null);
+        }}
+        onConfirm={() => {
+          const targets = selectedNow();
+          batchAction.set(null);
+          clearSelection();
+          void purgeTasks(targets);
         }}
       />
       <Dialog

@@ -4306,7 +4306,7 @@ test("trash, sync history, plan-day and reminder queue helpers match Tauri seman
     "即将自动清除",
   );
   expect(trashExpiresLabel({ deleted_at: now } as Task, 0, now)).toMatch(/^删除于 \d{4}-\d{2}-\d{2}$/);
-  expect(trashExpiresLabel({ deleted_at: null } as Task, 7, now)).toBe("删除时间未知");
+  expect(trashExpiresLabel({ deleted_at: null } as Task, 7, now)).toBe("—");
   expect(purgeExpiredToast({ purged: 2, guarded: 3 })).toContain("已清理 2 条过期任务");
   expect(purgeExpiredToast({ purged: 2, guarded: 3 })).toContain(
     "3 条因删除尚未同步到云端而保留",
