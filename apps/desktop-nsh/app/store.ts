@@ -8,6 +8,7 @@ import {
   Notifications,
   Picker,
   platform,
+  reduceMotion,
   setColorScheme,
   Storage,
   windowSize,
@@ -360,7 +361,7 @@ export const labels = signal<Label[]>([]);
 export const labelsByTask = signal<Record<number, Label[]>>({});
 export const todayZero = signal(todayZeroMs());
 
-export const view = signal<ViewKey>("today");
+export const view = signal<ViewKey>("all");
 export const settingsSection = signal<SettingsSectionKey>("appearance");
 export const layout = signal<LayoutKey>("list");
 export const activeProjectId = signal<number | null>(null);
@@ -389,6 +390,17 @@ export const selectionAnchorId = signal<number | null>(null);
 export const batchMode = signal(false);
 export const taskContextMenu = signal<{ x: number; y: number; taskId: number } | null>(null);
 export const sidebarCollapsed = signal(false);
+/** 窗口置顶（GPUI caption 第 4 钮；落盘 `orbit_window_pinned`，经 Window.set 改层级）。 */
+export const windowPinned = signal(false);
+export function setWindowPinned(on: boolean) {
+  windowPinned.set(on);
+  try {
+    Window.get("main")?.set({ level: on ? "aboveDock" : "normal" });
+  } catch {
+    // 无窗口环境（无头测试）只更新状态
+  }
+  void Storage.setItem("orbit_window_pinned", on ? "1" : "0");
+}
 /** 每日容量预算（分钟）；null = 未设（不做超载判定），落盘键 `orbit_capacity_budget_minutes`。 */
 export const capacityBudget = signal<number | null>(null);
 /** 描述悬停预览开关（落盘键 `orbit_desc_preview`；默认开）。 */
@@ -4063,13 +4075,54 @@ export const notifyEnabled = signal(false);
 export const appearanceMode = signal<"system" | "light" | "dark">("system");
 /** 字号五档（Argus/GPUI 0.923 / 1 / 1.077 / 1.154 / 1.231）。 */
 export const FONT_SIZE_SCALES = [0.923, 1, 1.077, 1.154, 1.231];
-export const FONT_SIZE_LABELS = ["很小", "标准", "大", "很大", "超大"];
+export const FONT_SIZE_LABELS = ["很小", "小", "标准", "大", "很大"];
 export const fontSizeLevel = signal(1);
 
 /** 字重五档（300 / 400 / 500 / 600 / 700，默认常规）。 */
 export const FONT_WEIGHTS = [300, 400, 500, 600, 700];
 export const FONT_WEIGHT_LABELS = ["细", "常规", "中粗", "半粗", "粗"];
 export const fontWeightLevel = signal(1);
+/** 界面字体族（空 = 系统默认；与 GPUI 外观「字体家族」同语义，容器继承）。 */
+export const fontFamily = signal("");
+export const FONT_FAMILY_CHOICES = [
+  { value: "", label: "系统默认" },
+  { value: "system-ui", label: "系统 UI（system-ui）" },
+  { value: "Segoe UI", label: "Segoe UI" },
+  { value: "Microsoft YaHei", label: "微软雅黑" },
+  { value: "PingFang SC", label: "苹方" },
+  { value: "Noto Sans SC", label: "Noto Sans SC" },
+  { value: "Inter", label: "Inter" },
+] as const;
+/** 界面密度三档（与 GPUI/Rune 同口径）：紧凑/标准/宽松。 */
+export type InterfaceDensity = "compact" | "standard" | "comfortable";
+export const DENSITY_LABELS: Record<InterfaceDensity, string> = {
+  compact: "紧凑",
+  standard: "标准",
+  comfortable: "宽松",
+};
+export const density = signal<InterfaceDensity>("standard");
+export function listRowHeight(): number {
+  const value = density();
+  return value === "compact" ? 44 : value === "comfortable" ? 64 : 56;
+}
+export function listRowHeightClass(): string {
+  const value = density();
+  return value === "compact" ? "h-[44px]" : value === "comfortable" ? "h-[64px]" : "h-[56px]";
+}
+export function tableRowHeight(): number {
+  const value = density();
+  return value === "compact" ? 24 : value === "comfortable" ? 40 : 32;
+}
+export function tableRowHeightClass(): string {
+  const value = density();
+  return value === "compact" ? "h-[24px]" : value === "comfortable" ? "h-[40px]" : "h-[32px]";
+}
+/** 应用内减少动效三态（跟随系统/开启/关闭；覆盖系统设置）。 */
+export type ReduceMotionPref = "system" | "on" | "off";
+export const reduceMotionPref = signal<ReduceMotionPref>("system");
+export const appReduceMotion = computed(
+  () => reduceMotionPref() === "on" || (reduceMotionPref() === "system" && reduceMotion()),
+);
 /** 强调色（CSS hex，null = 跟随 Argus 主题默认 primary）。 */
 export const accentColor = signal<string | null>(null);
 
@@ -4113,6 +4166,23 @@ export function setFontWeightLevel(level: number) {
   fontWeightLevel.set(next);
   void Storage.setItem("orbit_font_weight_level", String(next));
   void mirrorShared("font_weight_level", String(next));
+}
+
+export function setFontFamily(next: string) {
+  const value = next.trim();
+  fontFamily.set(value);
+  void Storage.setItem("orbit_font_family", value);
+  void mirrorShared("font_family", value);
+}
+
+export function setDensity(next: InterfaceDensity) {
+  density.set(next);
+  void Storage.setItem("orbit_density", next);
+}
+
+export function setReduceMotionPref(next: ReduceMotionPref) {
+  reduceMotionPref.set(next);
+  void Storage.setItem("orbit_reduce_motion", next);
 }
 
 export function setAccentColor(color: string | null) {
@@ -4240,6 +4310,9 @@ const PREFERENCE_STORAGE_KEYS = [
   "orbit_font_size_level",
   "orbit_ui_scale",
   "orbit_font_weight_level",
+  "orbit_font_family",
+  "orbit_density",
+  "orbit_reduce_motion",
   "orbit_accent",
   "orbit_theme_preset",
   "orbit_custom_themes",
@@ -4255,6 +4328,7 @@ const PREFERENCE_STORAGE_KEYS = [
   "orbit_desc_preview_delay",
   "orbit_reminder_interval_minutes",
   "orbit_overdue_collapsed",
+  "orbit_window_pinned",
 ] as const;
 
 export async function loadPreferences() {
@@ -4278,6 +4352,14 @@ export async function loadPreferences() {
     );
     const pref: Record<string, string | null> = Object.fromEntries(entries);
     notifyEnabled.set(pref.orbit_notify === "1");
+    if (pref.orbit_window_pinned === "1") {
+      windowPinned.set(true);
+      try {
+        Window.get("main")?.set({ level: "aboveDock" });
+      } catch {
+        // 无窗口环境（无头测试）只恢复状态
+      }
+    }
     const appearance = pref.orbit_appearance;
     if (appearance === "light" || appearance === "dark" || appearance === "system") {
       setAppearance(appearance);
@@ -4306,6 +4388,15 @@ export async function loadPreferences() {
     const weight = weightRaw == null || weightRaw === "" ? Number.NaN : Number(weightRaw);
     if (Number.isFinite(weight) && weight >= 0 && weight <= 4) {
       fontWeightLevel.set(weight);
+    }
+    if (pref.orbit_font_family != null) fontFamily.set(pref.orbit_font_family);
+    const densitySaved = pref.orbit_density;
+    if (densitySaved === "compact" || densitySaved === "standard" || densitySaved === "comfortable") {
+      density.set(densitySaved);
+    }
+    const motionSaved = pref.orbit_reduce_motion;
+    if (motionSaved === "system" || motionSaved === "on" || motionSaved === "off") {
+      reduceMotionPref.set(motionSaved);
     }
     const accent = pref.orbit_accent;
     if (accent && /^#[0-9a-f]{6}$/i.test(accent)) accentColor.set(accent);

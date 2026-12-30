@@ -68,8 +68,16 @@ import {
   formatBytes,
   FONT_SIZE_LABELS,
   FONT_WEIGHT_LABELS,
+  FONT_FAMILY_CHOICES,
+  DENSITY_LABELS,
+  density,
+  fontFamily,
   fontSizeLevel,
   fontWeightLevel,
+  reduceMotionPref,
+  setDensity,
+  setFontFamily,
+  setReduceMotionPref,
   initSyncPassword,
   importBusy,
   importProgress,
@@ -200,6 +208,19 @@ function Row(props: { title: string; summary?: string; children?: unknown }) {
 
 // ══════════════ 外观 ══════════════
 
+const DENSITY_OPTIONS = [
+  { value: "compact" as const, label: DENSITY_LABELS.compact },
+  { value: "standard" as const, label: DENSITY_LABELS.standard },
+  { value: "comfortable" as const, label: DENSITY_LABELS.comfortable },
+];
+const REDUCE_MOTION_OPTIONS = [
+  { value: "system" as const, label: "跟随系统" },
+  { value: "on" as const, label: "开启" },
+  { value: "off" as const, label: "关闭" },
+];
+const FONT_FAMILY_LABEL = (value: string) =>
+  FONT_FAMILY_CHOICES.find((choice) => choice.value === value)?.label ?? value;
+
 function AppearanceSection() {
   return (
     <View class="flex-col gap-[6px]">
@@ -219,7 +240,28 @@ function AppearanceSection() {
         </View>
         <DropdownMenu
           trigger={
-            <Row title="字号" summary="全局文字五档（几何不缩放）">
+            <Row title="字体家族" summary="界面文字使用的字体">
+              <Text class="text-[12px] text-muted-foreground">
+                {FONT_FAMILY_LABEL(fontFamily())}
+              </Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={FONT_FAMILY_CHOICES} key={(item) => item.value}>
+            {(item) => (
+              <DropdownMenuItem
+                checked={fontFamily() === item().value}
+                onSelect={() => setFontFamily(item().value)}
+              >
+                {item().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
+        <DropdownMenu
+          trigger={
+            <Row title="字号" summary="全局界面文字大小">
               <Text class="text-[12px] text-muted-foreground">
                 {FONT_SIZE_LABELS[fontSizeLevel()]}
               </Text>
@@ -240,7 +282,7 @@ function AppearanceSection() {
         </DropdownMenu>
         <DropdownMenu
           trigger={
-            <Row title="字重" summary="全局基础字重五档">
+            <Row title="字重" summary="全局界面文字粗细">
               <Text class="text-[12px] text-muted-foreground">
                 {FONT_WEIGHT_LABELS[fontWeightLevel()]}
               </Text>
@@ -253,6 +295,46 @@ function AppearanceSection() {
               <DropdownMenuItem
                 checked={fontWeightLevel() === item().level}
                 onSelect={() => setFontWeightLevel(item().level)}
+              >
+                {item().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
+        <DropdownMenu
+          trigger={
+            <Row title="界面密度" summary="紧凑/标准/宽松三档布局间距">
+              <Text class="text-[12px] text-muted-foreground">{DENSITY_LABELS[density()]}</Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={DENSITY_OPTIONS} key={(item) => item.value}>
+            {(item) => (
+              <DropdownMenuItem
+                checked={density() === item().value}
+                onSelect={() => setDensity(item().value)}
+              >
+                {item().label}
+              </DropdownMenuItem>
+            )}
+          </Each>
+        </DropdownMenu>
+        <DropdownMenu
+          trigger={
+            <Row title="减弱动态效果" summary="减少入场与过渡动画">
+              <Text class="text-[12px] text-muted-foreground">
+                {REDUCE_MOTION_OPTIONS.find((item) => item.value === reduceMotionPref())?.label ?? "跟随系统"}
+              </Text>
+              <Icon name="ChevronRight" size="xs" />
+            </Row>
+          }
+        >
+          <Each of={REDUCE_MOTION_OPTIONS} key={(item) => item.value}>
+            {(item) => (
+              <DropdownMenuItem
+                checked={reduceMotionPref() === item().value}
+                onSelect={() => setReduceMotionPref(item().value)}
               >
                 {item().label}
               </DropdownMenuItem>

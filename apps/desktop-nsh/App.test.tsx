@@ -347,16 +347,43 @@ test("switches the appearance theme from the official tab row", async () => {
 
   // 字号/字重五档行常驻当前值（GPUI 已撤自定义强调色/主题预设区）。
   expect(app.texts()).toContain("字号");
-  expect(app.texts()).toContain("标准");
+  expect(app.texts()).toContain("小");
   expect(app.texts()).toContain("字重");
   expect(app.texts()).toContain("常规");
   expect(app.texts().some((text) => text.includes("强调色"))).toBe(false);
 
   // 收尾恢复「跟随系统」，不把偏好留给后续用例。
-  await app.press("text:跟随系统");
+  await app.press("text:跟随系统 >> nth=0");
   await app.waitUntil(() => app.storage().orbit_appearance === "system", {
     timeout: 15000,
   });
+});
+
+test("applies appearance font family and list density from settings", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 1400 });
+  await app.waitFor("label:全部任务");
+  await app.press("label:设置");
+  await app.waitFor("text:外观", { timeout: 15000 });
+
+  await app.press("text:界面密度");
+  await app.waitFor("text:紧凑", { timeout: 15000 });
+  await app.press("text:紧凑");
+  await app.waitUntil(() => app.storage().orbit_density === "compact", { timeout: 15000 });
+  await app.press("text:界面密度");
+  await app.waitFor("text:标准", { timeout: 15000 });
+  await app.press("text:标准");
+  await app.waitUntil(() => app.storage().orbit_density === "standard", { timeout: 15000 });
+
+  await app.press("text:字体家族");
+  await app.waitFor("text:Inter", { timeout: 15000 });
+  await app.press("text:Inter");
+  await app.waitUntil(() => app.storage().orbit_font_family === "Inter", { timeout: 15000 });
+  await app.wait(50);
+  expect(app.spanStyle("text:字体家族").fontFamily).toBe("Inter");
+  await app.press("text:字体家族");
+  await app.waitFor("text:系统默认", { timeout: 15000 });
+  await app.press("text:系统默认");
+  await app.waitUntil(() => app.storage().orbit_font_family === "", { timeout: 15000 });
 });
 
 test("adapts the shell across the official width tiers", async () => {
@@ -592,6 +619,8 @@ test("initializes sync encryption and exports a local backup", async () => {
 test("links tasks and records activity", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:更多操作");
+  await app.press("label:今天");
+  await app.waitFor("text:今天", { timeout: 15000 });
 
   const first = `关联A ${Date.now()}`;
   const second = `关联B ${Date.now()}`;
@@ -1345,6 +1374,7 @@ test("shows the changelog in the standalone about view", async () => {
   await app.waitFor("label:全部任务");
   await app.press("label:关于");
   await app.waitFor("text:更新日志", { timeout: 15000 });
+  await app.press("label:更新日志");
   await app.waitFor("text:v0.1.4", { timeout: 15000 });
   expect(app.texts()).toContain("更新日志");
   // Arke 折叠口径：默认只展开最新版本，旧版本摘要默认不渲染；点击旧版本行后展开。
@@ -1375,21 +1405,28 @@ test("lays out the Argus titlebar with app-drawn window controls", async () => {
   expect(Math.round(search.y)).toBe(8);
 
   // 自绘窗口钮：Arke caption 32×32 圆角 8、间距 2、贴右 8（垂直居中于 48 标题栏），
-  // 三钮顺序 min/max/close。
+  // 四钮顺序 pin/min/max/close（GPUI caption 第 4 钮）。
   const controls = app.layout("id:window-controls")!;
-  expect(Math.round(controls.width)).toBe(108);
+  expect(Math.round(controls.width)).toBe(142);
   expect(Math.round(controls.height)).toBe(48);
-  expect(Math.round(controls.x)).toBe(1172);
+  expect(Math.round(controls.x)).toBe(1138);
   expect(Math.round(controls.y)).toBe(0);
+  const pin = app.layout("label:窗口置顶")!;
   const min = app.layout("label:最小化")!;
   const max = app.layout("label:最大化")!;
   const close = app.layout("label:关闭")!;
+  expect(Math.round(pin.width)).toBe(32);
+  expect(Math.round(pin.height)).toBe(32);
+  expect(Math.round(pin.x)).toBe(1138);
+  expect(Math.round(pin.y)).toBe(8);
   expect(Math.round(min.width)).toBe(32);
   expect(Math.round(min.height)).toBe(32);
   expect(Math.round(min.x)).toBe(1172);
   expect(Math.round(min.y)).toBe(8);
   expect(Math.round(max.x)).toBe(1206);
   expect(Math.round(close.x)).toBe(1240);
+  await app.press("label:窗口置顶");
+  await app.waitFor("label:取消窗口置顶");
 
   // 缩窄窗口：搜索随视口重算并保持居中（960*30% = 288，left = 336）。
   await app.setViewport(960, 832);
@@ -1398,11 +1435,11 @@ test("lays out the Argus titlebar with app-drawn window controls", async () => {
   expect(Math.round(resized.width)).toBe(288);
   expect(Math.round(resized.x)).toBe(336);
 
-  // 更窄：搜索隐藏，窗口钮仍在（600 - 108 = 492）。
+  // 更窄：搜索隐藏，窗口钮仍在（600 - 142 = 458）。
   await app.setViewport(600, 832);
   await app.wait(50);
   expect(app.layout("id:titlebar-search")).toBe(null);
-  expect(Math.round(app.layout("id:window-controls")!.x)).toBe(492);
+  expect(Math.round(app.layout("id:window-controls")!.x)).toBe(458);
 });
 
 test("toggles the detail sidebar closed from the header button", async () => {
@@ -1426,29 +1463,29 @@ test("scales text with the font size level without scaling geometry", async () =
   await app.press("label:设置");
   await app.waitFor("text:外观", { timeout: 15000 });
 
-  const baseText = app.spanStyle("text:全局文字五档（几何不缩放）");
+  const baseText = app.spanStyle("text:全局界面文字大小");
   const baseNav = app.layout("id:settings-nav")!;
   expect(Math.round(baseNav.width)).toBe(208);
 
   await app.press("text:字号");
-  await app.waitFor("text:很大", { timeout: 15000 });
-  await app.press("text:很大");
+  await app.waitFor("text:大", { timeout: 15000 });
+  await app.press("text:大");
   await app.waitUntil(() => app.storage().orbit_font_size_level === "3", { timeout: 15000 });
   await app.wait(50);
 
   // nsh 0.10 setFontScale：文字按档放大，壳层几何不变（设置左导航仍 208）。
-  const scaled = app.spanStyle("text:全局文字五档（几何不缩放）");
+  const scaled = app.spanStyle("text:全局界面文字大小");
   expect(scaled.fontSize).toBeGreaterThan(baseText.fontSize);
   expect(Math.round(app.layout("id:settings-nav")!.width)).toBe(208);
   expect(Math.round(app.layout("id:titlebar")!.height)).toBe(48);
 
   // 收尾恢复标准档，不把偏好留给后续用例。
   await app.press("text:字号");
-  await app.waitFor("text:标准", { timeout: 15000 });
-  await app.press("text:标准");
+  await app.waitFor("text:小", { timeout: 15000 });
+  await app.press("text:小");
   await app.waitUntil(() => app.storage().orbit_font_size_level === "1", { timeout: 15000 });
   await app.wait(50);
-  expect(Math.round(app.spanStyle("text:全局文字五档（几何不缩放）").fontSize * 10)).toBe(
+  expect(Math.round(app.spanStyle("text:全局界面文字大小").fontSize * 10)).toBe(
     Math.round(baseText.fontSize * 10),
   );
 });
@@ -1468,7 +1505,7 @@ test("updates the appearance tab row selection reactively", async () => {
   expect(app.accessibility("role:tab[跟随系统]")?.selected).toBe(false);
 
   // 收尾恢复「跟随系统」。
-  await app.press("text:跟随系统");
+  await app.press("text:跟随系统 >> nth=0");
   await app.waitUntil(() => app.storage().orbit_appearance === "system", { timeout: 15000 });
 });
 
@@ -2007,6 +2044,8 @@ test("edits a multiline description and renders markdown blocks", async () => {
 test("nests and lifts subtasks from the detail panel", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
+  await app.press("label:今天");
+  await app.waitFor("text:今天", { timeout: 15000 });
   const title = `子任务嵌套 ${Date.now()}`;
   await app.type("label:快速添加", title);
   await app.submit("label:快速添加");
@@ -2029,6 +2068,8 @@ test("nests and lifts subtasks from the detail panel", async () => {
 test("searches tasks in the relation picker dialog", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
   await app.waitFor("label:全部任务");
+  await app.press("label:今天");
+  await app.waitFor("text:今天", { timeout: 15000 });
   const stamp = Date.now();
   const a = `关联搜索A ${stamp}`;
   const b = `关联搜索B ${stamp}`;
@@ -2077,6 +2118,8 @@ test("toggles table sort direction and persists layout preferences", async () =>
 test("opens the task context menu with priority and project panels", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
+  await app.press("label:今天");
+  await app.waitFor("text:今天", { timeout: 15000 });
   const project = `右键项目 ${Date.now()}`;
   await createProjectInSidebar(app, project);
   const title = `右键任务 ${Date.now()}`;
@@ -2275,6 +2318,8 @@ test("reschedules and resizes a task on the timeline", async () => {
 test("navigates lists and the command palette with the keyboard", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
   await app.waitFor("label:全部任务");
+  await app.press("label:今天");
+  await app.waitFor("text:今天", { timeout: 15000 });
   // 共享存储可能保留上一用例的视图档：显式切回列表（j/k/Enter 绑定只在列表档挂载）。
   await app.press("label:更多操作");
   await app.waitFor("text:列表", { timeout: 15000 });
@@ -3375,7 +3420,7 @@ for (const size of [
             colorScheme: scheme,
             storage: { orbit_font_size_level: String(level), orbit_appearance: scheme },
           });
-          await app.waitFor("text:今天", { timeout: 15000 });
+          await app.waitFor("text:全部任务", { timeout: 15000 });
           const listEscapes = layoutEscapes(app, size.width, size.height);
           expect(listEscapes).toEqual([]);
           await app.press("label:设置");
@@ -3416,7 +3461,7 @@ for (const size of [
       colorScheme: "dark",
       storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
     });
-    await app.waitFor("text:今天", { timeout: 15000 });
+    await app.waitFor("text:全部任务", { timeout: 15000 });
     await app.press("label:设置");
     await app.waitFor("text:外观", { timeout: 15000 });
     for (const key of sections) {
@@ -3429,14 +3474,14 @@ for (const size of [
 
 test("stores and reads sync password via Windows Credential Manager", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400, platform: "windows" });
-  await app.waitFor("text:今天");
+  await app.waitFor("text:全部任务");
   const result = JSON.parse(await OrbitCore.request("keystore.selftest", "{}"));
   expect(result.ok).toBe(true);
 });
 
 test("merges shared ui_preferences preserving unknown keys", async () => {
   const app = await open("./App.tsx", { width: 1280, height: 1400 });
-  await app.waitFor("text:今天");
+  await app.waitFor("text:全部任务");
   const first = JSON.parse(
     await OrbitCore.request(
       "prefs.merge",
@@ -3752,7 +3797,7 @@ test("all primary layouts survive 900x600 max font and 175% zoom", async () => {
     colorScheme: "dark",
     storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
   });
-  await app.waitFor("text:今天", { timeout: 15000 });
+  await app.waitFor("text:全部任务", { timeout: 15000 });
   const title = `布局矩阵 ${Date.now()}`;
   await app.press("label:新建任务");
   await app.waitFor("label:任务标题", { timeout: 15000 });
@@ -4709,7 +4754,7 @@ test("board cards switch to selection in batch mode and short windows keep colum
     colorScheme: "dark",
     storage: { orbit_font_size_level: "4", orbit_appearance: "dark" },
   });
-  await short.waitFor("text:今天", { timeout: 15000 });
+  await short.waitFor("text:全部任务", { timeout: 15000 });
   await short.press("label:全部任务");
   await short.waitFor("label:更多操作", { timeout: 15000 });
   await short.press("label:更多操作");
@@ -5088,7 +5133,6 @@ test("shows overdue handling bar, done progress line and supports rollover", asy
   // 快速添加触发壳层刷新，并作为未完成任务出现在收件箱列表。
   await app.type("label:快速添加", openTitle);
   await app.submit("label:快速添加");
-  await app.press("label:收件箱 >> nth=0");
   await app.waitFor(`text:${overdueTitle}`, { timeout: 15000 });
   const beforeSnap = JSON.parse(await OrbitCore.request("snapshot", "{}"));
   expect(beforeSnap.tasks.some((task: Task) => task.title === openTitle)).toBe(true);

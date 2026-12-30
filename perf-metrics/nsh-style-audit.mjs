@@ -637,7 +637,8 @@ ok(
 ok(
   "列表双行 56 高/元信息/行动作（逾期徽标、行尾 56 槽位、我的一天/收藏、主题循环、Esc 项目菜单、持久化侧栏）",
   ui.includes("已逾期") &&
-    ui.includes("h-[56px]") &&
+    ui.includes("listRowHeightClass()") &&
+    store.includes('"h-[56px]"') &&
     ui.includes("w-[56px]") &&
     ui.includes("我的一天") &&
     ui.includes("toggleFavorite") &&

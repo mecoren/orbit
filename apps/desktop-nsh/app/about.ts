@@ -1,7 +1,7 @@
 // 关于页 / 诊断页的运行时信息格式化（纯函数；壳版本随 nsh nightly 升级单点更新）。
 
 /** 本轮锁定并在“关于”页展示的 nsh 运行时版本（与 nsh --version / nsh-core 同版）。 */
-export const NSH_SHELL_VERSION = "0.11.1 (64ccb79 nightly 2026-12-26)";
+export const NSH_SHELL_VERSION = "0.11.1 (152dd30 nightly 2026-12-29)";
 export const NSH_SHELL_LABEL = `Native Shell ${NSH_SHELL_VERSION}`;
 export const ORBIT_LICENSE = "MIT";
 export const ORBIT_STACK_LABEL = "Rust orbit-core · nsh 原生原语 · nsh/base";

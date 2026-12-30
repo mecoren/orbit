@@ -306,6 +306,7 @@ export function TextField(props: {
 export function SearchBar(props: {
   value?: string;
   placeholder?: string;
+  shortcut?: string;
   accessibilityLabel?: string;
   inputRef?: (ref: { focus(): void } | null) => void;
   onInput?: (value: string) => void;
@@ -343,6 +344,11 @@ export function SearchBar(props: {
           </View>
         </If>
       </View>
+      <If when={!filled && props.shortcut != null}>
+        <View class="h-[20px] px-[6px] shrink-0 items-center justify-center rounded-[4px] border border-border bg-card">
+          <Text class="text-[11px] text-muted-foreground">{props.shortcut}</Text>
+        </View>
+      </If>
       <If when={(props.value ?? "") !== ""}>
         <IconButton
           icon="Close"
@@ -1014,6 +1020,7 @@ export function ThemeScope(props: {
   class?: string;
   appearance?: "light" | "dark" | null;
   fontScale?: number;
+  fontFamily?: string;
   tokens?: Record<string, string>;
   children?: Children;
 }) {
@@ -1074,7 +1081,10 @@ export function ThemeScope(props: {
   });
 
   return (
-    <View class={cn("w-full h-full flex-1 min-h-0 flex-col bg-background", props.class)}>
+    <View
+      class={cn("w-full h-full flex-1 min-h-0 flex-col bg-background", props.class)}
+      style={props.fontFamily ? ({ fontFamily: props.fontFamily } as never) : undefined}
+    >
       {props.children}
     </View>
   );

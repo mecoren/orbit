@@ -1,5 +1,6 @@
 // 壳层与列表：标题栏、侧栏、视图头、任务行/分组、空态、轻提示宿主。
-import { appInfo, computed, effect, keymap, List, signal, Text, token, untracked, View, windowSize } from "nsh";
+import { appInfo, computed, effect, Image, keymap, List, signal, Text, token, untracked, View, windowSize } from "nsh";
+import appIcon from "../assets/icon.png";
 import { TitleBar, Tooltip } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import {
@@ -28,6 +29,8 @@ import {
   addComment,
   addReminder,
   appearanceMode,
+  setWindowPinned,
+  windowPinned,
   clearThemePreset,
   customThemeId,
   setAppearance,
@@ -44,6 +47,8 @@ import {
   createTaskFromQuickInput,
   descPreviewDelayMs,
   descPreviewEnabled,
+  listRowHeight,
+  listRowHeightClass,
   dismissToast,
   archiveProject,
   deleteProject,
@@ -59,6 +64,7 @@ import {
   weeklyReviewProjectId,
   priorityFilter,
   quickDue,
+  refresh as refreshData,
   setMyDay,
   setPriorityFilter,
   statusFilters,
@@ -190,16 +196,16 @@ export function closeProjectContextMenu() {
   projectContextMenu.set(null);
 }
 
-const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey: keyof Counts }[] = [
+const NAV_ITEMS: { key: ViewKey; label: string; icon: string; countKey?: keyof Counts }[] = [
   { key: "myday", label: "我的一天", icon: "HomeScreen", countKey: "myDay" },
-  { key: "today", label: "今天", icon: "Schedule", countKey: "today" },
-  { key: "week", label: "最近 7 天", icon: "Date", countKey: "week" },
-  { key: "inbox", label: "收件箱", icon: "Email", countKey: "inbox" },
-  { key: "planned", label: "计划内", icon: "Calendar", countKey: "planned" },
-  { key: "all", label: "全部任务", icon: "All", countKey: "undone" },
+  { key: "all", label: "全部任务", icon: "All", countKey: "all" },
   { key: "undone", label: "未完成", icon: "ListTodo", countKey: "undone" },
   { key: "done", label: "已完成", icon: "Logbook", countKey: "done" },
+  { key: "today", label: "今天", icon: "Schedule", countKey: "today" },
+  { key: "planned", label: "计划内", icon: "Calendar", countKey: "planned" },
+  { key: "week", label: "近7天", icon: "Date", countKey: "week" },
   { key: "favorite", label: "收藏", icon: "Favorites", countKey: "favorite" },
+  { key: "review", label: "回顾", icon: "Review" },
 ];
 
 const BOTTOM_ITEMS: { key: ViewKey; label: string; icon: string; countKey?: keyof Counts }[] = [
@@ -265,6 +271,35 @@ function WindowButton(props: {
       onMouseLeave={() => hover.set(false)}
     >
       <Icon name={props.icon()} size="md" color={iconColor()} />
+    </View>
+  );
+}
+
+/** 窗口置顶钮：GPUI caption 第 4 钮（位于三窗控之前，开启时强调色图标）。 */
+function WindowPinButton() {
+  const hover = signal(false);
+  const label = () => (windowPinned() ? "取消窗口置顶" : "窗口置顶");
+  return (
+    <View
+      testID="window-pin"
+      class="w-[32px] h-[32px] shrink-0 items-center justify-center rounded-[8px]"
+      style={{ backgroundColor: hover() ? token("tile") : "transparent" }}
+      role="button"
+      accessibilityLabel={label()}
+      tooltip={
+        <View class="rounded-[8px] bg-primary px-[8px] py-[4px]">
+          <Text class="text-[12px] text-primary-foreground">{label()}</Text>
+        </View>
+      }
+      onMouseEnter={() => hover.set(true)}
+      onMouseLeave={() => hover.set(false)}
+      onPress={() => setWindowPinned(!windowPinned())}
+    >
+      <Icon
+        name="Pin"
+        size="md"
+        color={windowPinned() ? token("primary") : token("muted-foreground")}
+      />
     </View>
   );
 }
@@ -364,16 +399,27 @@ export function Titlebar() {
   return (
     <TitleBar testID="titlebar" class="relative h-[48px] w-full flex-row items-center bg-transparent">
       <View class="w-[248px] shrink-0 flex-row items-center gap-[10px] pl-[16px]">
-        <View class="w-[24px] h-[24px] rounded-[8px] bg-primary items-center justify-center">
-          <Text class="text-[12px] font-bold text-primary-foreground">O</Text>
-        </View>
+        <Image src={appIcon} class="w-[24px] h-[24px] shrink-0" />
         <Text class="text-[14px] text-foreground">循迹</Text>
       </View>
       <View class="flex-1" />
       <View class="flex-row items-center gap-[2px] pr-[4px]">
         <SyncStatusButton />
         <IconButton
-          icon="Palette"
+          icon="Refresh"
+          size="sm"
+          glass={false}
+          accessibilityLabel="刷新数据"
+          onPress={() => void refreshData()}
+        />
+        <IconButton
+          icon={
+            appearanceMode() === "light"
+              ? "Sun"
+              : appearanceMode() === "dark"
+                ? "Moon"
+                : "Monitor"
+          }
           size="sm"
           glass={false}
           accessibilityLabel={`切换主题（当前${
@@ -389,18 +435,10 @@ export function Titlebar() {
             setAppearance(next);
           }}
         />
-        <If when={railExpanded()}>
-          <IconButton
-            icon={sidebarCollapsed() ? "SidebarExpand" : "SidebarCollapse"}
-            size="sm"
-            glass={false}
-            accessibilityLabel={sidebarCollapsed() ? "展开侧栏" : "折叠侧栏"}
-            onPress={() => setSidebarCollapsed(!sidebarCollapsed())}
-          />
-        </If>
       </View>
       <View class="h-[20px] w-[1px] mx-[6px] bg-border" />
       <View testID="window-controls" class="h-[48px] flex-row items-center gap-[2px] pr-[8px]">
+        <WindowPinButton />
         <WindowButton
           control="minimize"
           icon={() => "Minus"}
@@ -430,6 +468,7 @@ export function Titlebar() {
           <SearchBar
             value={searchQuery()}
             placeholder="搜索任务名称、项目或标签"
+            shortcut="Ctrl+F"
             accessibilityLabel="全局搜索"
             inputRef={(ref) => {
               titlebarSearchInput = ref;
@@ -545,8 +584,8 @@ function DataRow(props: {
       }
       class={
         props.selected
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] bg-primary data-dragging:opacity-45 transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[6px] pr-[8px] rounded-[12px] hover:bg-muted active:bg-accent data-dragging:opacity-45 transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          ? "h-[32px] mx-[8px] shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[8px] border border-border bg-[var(--surface-container-high)] data-dragging:opacity-45 transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          : "h-[32px] mx-[8px] shrink-0 flex-row items-center gap-[8px] pr-[8px] rounded-[8px] hover:bg-muted active:bg-accent data-dragging:opacity-45 transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
       }
       style={rowStyle()}
       role="button"
@@ -556,18 +595,15 @@ function DataRow(props: {
       onContextMenu={props.onContextMenu}
     >
       <View
-        class="w-[24px] h-[24px] shrink-0 rounded-[8px] items-center justify-center"
-        style={{ backgroundColor: props.selected ? "transparent" : token("tile") }}
+        class="w-[24px] h-[24px] shrink-0 items-center justify-center"
+        style={{ backgroundColor: "transparent" }}
       >
-        <View
-          class="w-[7px] h-[7px] rounded-full"
-          style={{ backgroundColor: props.dotColor }}
-        />
+        <Icon name="Folder" size="sm" color={props.dotColor} />
       </View>
       <Text
         class={
           props.selected
-            ? "flex-1 min-w-0 text-[14px] font-medium text-primary-foreground line-clamp-1"
+            ? "flex-1 min-w-0 text-[14px] font-medium text-foreground line-clamp-1"
             : "flex-1 min-w-0 text-[14px] text-foreground line-clamp-1"
         }
       >
@@ -575,11 +611,7 @@ function DataRow(props: {
       </Text>
       <If when={(props.count ?? 0) > 0}>
         <Text
-          class={
-            props.selected
-              ? "shrink-0 text-[12px] text-primary-foreground"
-              : "shrink-0 text-[12px] text-muted-foreground"
-          }
+          class="shrink-0 text-[12px] text-muted-foreground"
         >
           {props.count}
         </Text>
@@ -756,14 +788,14 @@ function FilterRow(props: { filter: SavedFilter }) {
       testID={`filter-row-${props.filter.id}`}
       class={
         active()
-          ? "h-[30px] w-full shrink-0 flex-row items-center gap-[2px] pr-[4px] rounded-[12px] bg-primary transition-colors duration-150 motion-reduce:transition-none"
-          : "h-[30px] w-full shrink-0 flex-row items-center gap-[2px] pr-[4px] rounded-[12px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none"
+          ? "h-[32px] mx-[8px] shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[8px] border border-border bg-[var(--surface-container-high)] transition-colors duration-150 motion-reduce:transition-none"
+          : "h-[32px] mx-[8px] shrink-0 flex-row items-center gap-[8px] px-[8px] rounded-[8px] hover:bg-muted active:bg-accent transition-colors duration-150 motion-reduce:transition-none"
       }
       onMouseEnter={() => hover.set(true)}
       onMouseLeave={() => hover.set(false)}
     >
       <View
-        class="flex-1 min-w-0 h-full flex-row items-center gap-[6px] pl-[8px] rounded-[12px] focus-visible:ring-2 focus-visible:ring-primary/50"
+        class="flex-1 min-w-0 h-full flex-row items-center gap-[8px] rounded-[8px] focus-visible:ring-2 focus-visible:ring-primary/50"
         role="button"
         accessibilityLabel={props.filter.name}
         accessibilityState={{ selected: active() }}
@@ -773,18 +805,14 @@ function FilterRow(props: { filter: SavedFilter }) {
         }}
       >
         <View
-          class="w-[24px] h-[24px] shrink-0 rounded-[8px] items-center justify-center"
-          style={{ backgroundColor: active() ? "transparent" : token("tile") }}
+          class="w-[24px] h-[24px] shrink-0 items-center justify-center"
         >
-          <View
-            class="w-[7px] h-[7px] rounded-full"
-            style={{ backgroundColor: active() ? token("primary-foreground") : token("primary") }}
-          />
+          <Icon name="Filter" size="sm" color={token("muted-foreground")} />
         </View>
         <Text
           class={
             active()
-              ? "flex-1 min-w-0 text-[14px] font-medium text-primary-foreground line-clamp-1"
+              ? "flex-1 min-w-0 text-[14px] font-medium text-foreground line-clamp-1"
               : "flex-1 min-w-0 text-[14px] text-foreground line-clamp-1"
           }
         >
@@ -888,19 +916,51 @@ export function Sidebar() {
                 : "pb-[6px] flex-col gap-[2px]"
             }
           >
+          <If when={collapsed() && railExpanded()}>
+            <IconButton
+              icon="SidebarExpand"
+              size="sm"
+              glass={false}
+              accessibilityLabel="展开侧栏"
+              onPress={() => setSidebarCollapsed(false)}
+            />
+          </If>
+          <If when={!collapsed()}>
+            <View
+              testID="sidebar-section-视图"
+              class="h-[32px] flex-row items-center justify-between px-[8px]"
+            >
+              <Text class="text-[14px] font-semibold text-muted-foreground">视图</Text>
+              <IconButton
+                icon="SidebarCollapse"
+                size="xs"
+                glass={false}
+                accessibilityLabel="折叠侧栏"
+                onPress={() => setSidebarCollapsed(true)}
+              />
+            </View>
+          </If>
           <Each of={NAV_ITEMS} key={(item) => item.key}>
               {(item) => (
                 <NavRow
                   label={item().label}
                   icon={item().icon}
                   selected={view() === item().key}
-                  count={counts()[item().countKey]}
+                  count={item().countKey ? counts()[item().countKey!] : undefined}
                   collapsed={collapsed()}
                   onPress={() => selectView(item().key)}
                 />
               )}
             </Each>
             <If when={!collapsed()}>
+              <SidebarSection
+                title="筛选器"
+                actionLabel="保存当前筛选"
+                action={() => openSavedFilterEditor()}
+              />
+              <Each of={savedFilters()} key={(filter) => filter.id}>
+                {(filter) => <FilterRow filter={filter()} />}
+              </Each>
               <SidebarSection
                 title="项目"
                 actionLabel="新建项目"
@@ -968,12 +1028,6 @@ export function Sidebar() {
                 </If>
               </If>
 
-              <If when={savedFilters().length > 0}>
-                <SidebarSection title="筛选器" />
-                <Each of={savedFilters()} key={(filter) => filter.id}>
-                  {(filter) => <FilterRow filter={filter()} />}
-                </Each>
-              </If>
             </If>
           </View>
         </ScrollArea>
@@ -1379,11 +1433,12 @@ function TaskRow(props: { task: Task }) {
       role="button"
       accessibilityLabel={props.task.title}
       class={
-        selectedTaskId() === props.task.id
-          ? "h-[56px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+        `${listRowHeightClass()} w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border ` +
+        (selectedTaskId() === props.task.id
+          ? "bg-accent active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
           : selected()
-            ? "h-[56px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-            : "h-[56px] w-full shrink-0 flex-row items-center gap-[8px] px-[16px] border-b border-border hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            ? "bg-accent/60 active:bg-accent data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+            : "hover:bg-muted/60 active:bg-muted data-dragging:opacity-45 data-drag-over:bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50")
       }
       style={rowStyle()}
       onMouseEnter={() => hovered.set(true)}
@@ -2041,7 +2096,7 @@ export function TaskList() {
           return;
         }
         step += 1;
-        const maxOffset = Math.max(0, taskRows().length * 56 - 480);
+        const maxOffset = Math.max(0, taskRows().length * listRowHeight() - 480);
         const workStarted = performance.now();
         node.scrollToOffset({
           offset: Math.round((maxOffset * step) / totalSteps),
@@ -2062,7 +2117,7 @@ export function TaskList() {
   const scrollToActive = (rowIndex: number) => {
     const node = listNode;
     if (node == null) return;
-    const visibleRows = Math.max(1, Math.floor((windowSize().height - 280) / 56));
+    const visibleRows = Math.max(1, Math.floor((windowSize().height - 280) / listRowHeight()));
     void node
       .measureScrollPosition()
       .then((pos) => {
@@ -2315,7 +2370,7 @@ export function TaskList() {
             class="flex-1 min-h-0"
             each={listRows()}
             keyExtractor={(row) => row.key}
-            estimatedItemSize={56}
+            estimatedItemSize={listRowHeight()}
           >
             {(row) => {
               // 回收单元格：按行类型 computed 分支，复用换行时才重建分支。

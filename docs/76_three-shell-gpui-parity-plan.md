@@ -1,0 +1,265 @@
+# Rune / NSH 全量复刻 GPUI 计划与对照台账（2026-12-30 起）
+
+> 本文件是「Rune + NSH 在样式/布局/UI/动效/性能/菜单/图标/展示效果上与 `apps/desktop-gpui` 1:1」的
+> 唯一施工计划与状态台账。视觉与交互真值只取 GPUI；两壳用各自最新上游能力原生复刻，不复刻业务逻辑、
+> 不引入共享渲染库。历史对齐记录见 [`docs/72`](72_rune-nsh-gpui-parity-2026-12-29.md) 与
+> [`docs/74`](74_rune-1000x-upgrade.md)。
+
+## 一、基线（W0）
+
+| 项 | 值 | 锁定位置 |
+| --- | --- | --- |
+| GPUI 视觉真值 | `127a20cfdaacb479f8ac862a500d075a3e1e6ba6`（2026-12-30，含 R72；相对 `fd05882a` 仅多密钥包/升级会话缓存无 UI 变更） | `perf-metrics/three-shell-baseline.json#gpui`；11 个参考源文件 Git blob sha256 + 已提交 `src` 无漂移 |
+| Rune / Rune Kit | dev `6346b81f25e4edb0dd250752346fdb8bce78de80`（2026-12-30 12:19 +1100 拉取，`refs/heads/dev`） | `apps/desktop-rune/Cargo.toml` 五处 rev；`src/views/settings.rs` 关于/OSS 串 `dev 6346b81f` |
+| Rune 工具链 | Rust `1.99.1` | `apps/desktop-rune/rust-toolchain.toml` |
+| NSH | `nsh 0.11.1 (152dd30 nightly 2026-12-29)`（`nsh upgrade nightly` 升级） | `apps/desktop-nsh/app/about.ts` |
+| NSH 核心 | `nsh-core = "=0.11.1"` | `apps/desktop-nsh/ext/orbit-native/Cargo.toml` |
+| NSH 工具链 | Rust `1.99.1` | `apps/desktop-nsh/rust-toolchain.toml` |
+| 当前门禁 | `node perf-metrics/three-shell-parity.mjs` → `THREE_SHELL_PARITY_OK（25/25）`；`--self-test` 6/6 | 新增，W0 |
+
+信息架构以 GPUI 当前源码为准：**设置 13 分区 + 独立关于页 4 标签**（[`views/settings.rs`](../apps/desktop-gpui/src/views/settings.rs)
+`SettingsSection::ALL`、[`app.rs`](../apps/desktop-gpui/src/app.rs) `AboutTab`）。`docs/72` 的“14 分区”为旧记录，不再采用。
+`docs/72 §八` 的 Rune 上游 `4cade4172` / NSH `5bed94a` 已被本轮基线取代。
+
+### 状态图例
+
+- `✅` 已有当前基线的截图/几何/交互或静态门禁证据，可关闭；
+- `◐` token/外层结构已对齐，但内部结构、状态或动效未逐项验证；
+- `☐` 尚未按 GPUI 逐项复刻；
+- `⚠` 已知缺口（仍须修，不属于宿主例外）。
+
+## 二、验收口径
+
+1. **视觉**：应用自绘区域（含自绘标题栏、纸面、详情与全部弹层）的尺寸、位置、间距、圆角、色/透明度、
+   描边、阴影、字体族/回退链/字重/字号/行高、图标路径/尺寸/描边、截断换行、滚动条、焦点环与 GPUI 一致；
+   结构几何 0px 偏差。仅系统窗口外阴影、原生文件选择器/系统通知外观可作宿主差异；文字抗锯齿差异须落在
+   GPUI 自身复拍噪声带内，且差异图证明无布局/颜色/图标偏移。不得靠放宽阈值掩盖差异。
+2. **场景矩阵**：明暗；900×600 / 1280×832 / 1920×1080；100% / 125% / 150% DPI；字号档 0/2/4；三档密度；
+   减少动效；普通/空/加载/错误/选中/多选/悬停/按下/键盘焦点/拖拽/长文本/大数据。
+3. **交互**：所有菜单、弹层、按钮、快捷键、Tab 顺序、焦点归还、Esc、点外关闭、子菜单、日期/时间选择、
+   拖拽阈值、滚动惯性、输入法、剪贴板与错误态一致；菜单逐项核对动作、顺序、分隔、图标、快捷键、勾选与
+   禁用条件。
+4. **性能**：同机同夹具同窗口对照 GPUI：冷/暖启动、工作集、空闲 CPU、20k/50k/100k、切换/搜索/筛选、
+   交互/render/present p95、滚动帧耗时；默认红线是不慢于 GPUI 同场景基线（含预注册噪声带）且满足 60fps；
+   既有阈值不得放宽，宿主边界单列实测与归因。
+5. **最新技术**：阶段开工与终验前检查最新 Rune/Rune Kit dev HEAD 与 NSH nightly，全部锁定；
+   用最新原生渲染/布局/动效/无障碍能力，不保留旧路径作为默认，不用旧版/降级替代。
+6. **范围边界**：不改 `orbit-core` 业务与数据模型；不改 Tauri/移动；不引入 WebView/嵌入式 GPUI；
+   NSH 只用 nsh 原生元素 + `nsh/base`；不升版本、不发版、不推送/tag。UI 验收只用测试数据目录。
+
+## 三、阶段进度
+
+| 阶段 | 状态 | 交付摘要 |
+| --- | --- | --- |
+| W0 基线与对照门禁 | ✅ 完成 | 两壳上游已追新并锁版；`three-shell-parity` 基线门禁 25/25 + 自检 6/6；`three-shell-visual-parity` 21 项通过 + 自检 4/4；三壳 8 场景基线截图 + Rune 布局树；Rune 294 单测 / NSH 164 测试通过 |
+| W1 基础原语与壳层 | ✅ 完成 | 壳层/侧栏/标题栏/外观设置/关于页结构已完成本轮切片（详见 §七 W1）；残余「未分组」虚拟项与减少动效全局 CSS 覆写分别并入 W2/W6 |
+| W2 待办核心视图 A | 🟡 进行中 | 已先把 NSH 表格行高改密度档 24/32/40（默认 32，表头 30，原固定 30）；列表/Logbook/回收站/详情内部待续 |
+| W3 待办核心视图 B | ☐ | 看板/四象限/日历五档/统计/项目标签筛选/回顾/分诊 |
+| W4 全局层、菜单与弹层 | ☐ | 搜索/命令面板/新建/日期/标签管理/各弹层/全表面右键菜单 |
+| W5 设置、关于与系统 UI | ☐ | 13 分区/跨分区搜索/关于四标签/托盘与通知可见面 |
+| W6 动效、交互与无障碍收口 | ☐ | motion 逐帧、焦点/键盘/IME/UIA |
+| W7 性能、最终追新与终验 | ☐ | 三壳同表实测、最终基线刷新、全量门禁 |
+
+每个切片 **Rune 先对齐 → NSH 同片对齐 → 对照门禁通过** 才关闭；动效与性能随切片接入，不在末尾补。
+
+## 四、逐项台账
+
+### 4.1 壳层
+
+| 项 | GPUI 真值 | Rune | NSH | 状态 / 下一步 |
+| --- | --- | --- | --- | --- |
+| 亮暗色板 / Arke token / 字号档 / 密度 | `skin.rs`、`theme.rs`、`ui/tokens.rs` | `src/theme.rs`、`src/ui/tokens.rs` | `themes/orbit.json`、`app/theme.ts`、`app/layout.ts` | ◐ 常量与色板由 `cross-shell-geometry` 锁；高对比/密度切换交互待截图验证 |
+| 标题栏 48 / 品牌 248 / 搜索 30% clamp 280–480 / 3 窗控 | `app/chrome.rs` | `src/app.rs` | `App.tsx`、`app/ui.tsx` | ◐ 基础已对齐；NSH 搜索聚焦/填充态与标题栏拖动待核 |
+| 窗控第 4 钮（置顶） | `window_pin.rs` + caption | 已有 | W1 已补（`Window.set level` + `orbit_window_pinned`；测试覆盖） | 🟡 交互/图标待截图对照 |
+| 标题栏动作组（云同步/刷新/主题）与品牌图 | `app/chrome.rs` | 已有（云/刷新/主题） | W1 已补刷新钮/主题图标/`Image` 品牌图；仍有侧栏钮、搜索 Ctrl+F 键帽待对齐 | 🟡 |
+| 侧栏 248/52、项目树、rail、调宽 180–420 | `app/sidebar.rs` | `src/app.rs` | `app/ui.tsx` | ◐ 基本几何已对齐；项目树/rail 全状态与滚动条待截图 |
+| 纸面 gap 4 / r8 / 1px stroke / 轻投影 | `app.rs` | `src/app.rs` | `App.tsx` | ◐ 需逐状态截图（窄窗/暗色） |
+| 详情栏 348、22% 默认、280–640、<620 覆盖 | `app/detail_pane.rs` | `src/app.rs`、`views/detail.rs` | `app/detail.tsx` | ◐ 宽度函数已对齐；内部字段排版见 4.4 |
+| 自绘滚动条 / 惯性 / 焦点环 / Tooltip 宿主 | `ui/{scrollbar,smooth_scroll,tooltip}.rs` | `src/ui/widgets.rs` | `app/kit.tsx` | ☐ W1 原语统一后逐页验证 |
+| 旧主题预设 / 自定义强调色入口清理 | GPUI 已移除 | 保留 no-op / legacy 数据 | `themeTokens` 恒 undefined | ◐ W1/W5 清可见入口并锁测试 |
+
+### 4.2 顶层页面
+
+| GPUI 页面 | GPUI 源 | Rune | NSH | 状态 |
+| --- | --- | --- | --- | --- |
+| Todo | `app/todo_page.rs` 等 | `src/app.rs` + `views/*` | `App.tsx` + `app/*` | ◐ 外部/列表已部分对齐，内部视图见 4.3 |
+| Stats | `views/stats.rs` | `views/stats.rs` | `app/stats.tsx` | ☐ W3 |
+| Trash | `app/trash_view.rs`、`app.rs` | `views/trash.rs` | `app/trash.ts` | ☐ W2 |
+| Settings | `views/settings.rs`、`ui/settings.rs` | `views/settings.rs`、`ui/settings.rs` | `app/settings.tsx`、`app/settings_advanced.tsx` | ◐ W5；13 分区顺序已对齐，NSH 无跨分区搜索 |
+| About | `app/about_view.rs`（4 标签） | `views/settings.rs`（4 标签） | `app/about_view.tsx`（单页拼接） | ⚠ W5：NSH 需改为 4 标签 + 208 左导航 |
+
+### 4.3 Todo 视图
+
+| 视图 | GPUI 源 | Rune | NSH | 状态 |
+| --- | --- | --- | --- | --- |
+| 列表 + TodayStrip + 分组头 | `app/todo_page.rs`、`app/task_row.rs` | `views/list.rs` | `app/ui.tsx` TaskRow | ◐ 双行 56 已对齐；分组头/今日条/全状态待截图 |
+| 悬浮快速添加 + NLP chips | `app/todo_page.rs` | `src/app.rs`、`quick_input.rs` | `app/actions.tsx`、`app/nlp.ts` | ◐ 功能已对齐；结构/动效待核 |
+| 表格 5 列 + 尾部 160 | `views/table.rs` | `views/table.rs` | `app/views.tsx`（表格） | ◐ 列宽/行高基础；完整状态 W2 |
+| 看板 | `app/kanban_view.rs`、`views/kanban.rs` | `views/board.rs` | `app/views.tsx` | ☐ W3 |
+| 四象限 | `app/matrix_view.rs`、`views/matrix.rs` | `views/matrix.rs` | `app/views.tsx` | ☐ W3 |
+| 日历五档（月/周/时间线/年/议程） | `app/calendar_view.rs` | `views/calendar.rs` | `app/calendar.tsx` | ☐ W3 |
+| Logbook | `app/todo_page.rs` / `cards.rs` | `views/list.rs` | `app/views.tsx` | ◐ W2 |
+| 项目 / 标签 / 保存筛选器管理 | `views/{saved_filter,label_manager}.rs`、`app/sidebar.rs` | `src/app.rs`、`views/settings.rs` | `app/settings.tsx`、`app/saved_filter_dialog.tsx` | ☐ W3/W4；NSH 标签管理层级需改独立弹层 |
+| 项目回顾 / 周回顾 / 规划今天 / 分诊 | `views/{review,weekly_review,plan_day,triage}.rs` | `views/review.rs`、`views/dialogs.rs` | `app/actions.tsx`、`app/plan_day.ts` | ☐ W3 |
+
+### 4.4 弹层、辅助页与菜单
+
+| 项 | GPUI 源 | 状态 / 下一步 |
+| --- | --- | --- |
+| 全局搜索 2.0 / 命令面板 2.0 | `views/{search,command_palette}.rs` | ☐ W4（功能已有，内部结构/高亮/动效未逐像素验证） |
+| 新建抽屉 / 日期时间 / 重复规则 / Markdown / 评论 / 附件 | `views/{create,date_picker,repeat_editor,markdown}.rs` | ☐ W4 |
+| 标签管理 / 保存筛选器 / 项目回顾 / 周回顾 / 规划日 / 分诊 | `views/*.rs` | ☐ W4；NSH 标签管理当前在设置「待办」 |
+| 确认 / 输入 / 项目编辑 / 设置全窗模态 / 同步恢复 / 退出遮罩 | `app/overlays.rs`、`ui/{scrim,presence}.rs` | ☐ W4/W5 |
+| Toast / 撤销条 / Tooltip | `ui/{toast,tooltip}.rs` | ☐ W4 |
+| 统一菜单宿主与全表面右键/左键菜单（列表/看板/日历/项目树/标签/回收站/附件/评论/表格） | `app/menus.rs`、`ui/menu.rs` | ☐ W1 建原语，W4 逐表面按 GPUI 条目核对 |
+| 动效原语与减少动效 | `ui/motion.rs`、`scrim/presence/flip/icon_motion` | ◐ Rune 已有部分弹簧/方向；NSH 仅 CSS 150ms + reduceMotion；W1/W6 补齐 |
+
+### 4.5 设置 13 分区（GPUI `SettingsSection::ALL`）
+
+| # | 分区 | Rune | NSH | 状态 |
+| --- | --- | --- | --- | --- |
+| 1 | 外观 | `views/settings.rs` | `app/settings.tsx` | 🟡 NSH 已补字体家族/密度/减少动效三行（字体族继承与列表密度已运行测试）；Rune 字体族仍是输入+应用（GPUI 下拉），NSH 减少动效仅落盘待 W6 全局 CSS 覆写 |
+| 2 | 数据 | 同上 | 同上 | ◐ |
+| 3 | 待办 | 同上 | 同上 | ◐ NSH 标签新建入口已补，独立弹层待 W4 |
+| 4 | 日历 | 同上 | 同上 | ◐ |
+| 5 | 安全 | 同上 | 同上 | ☐ 危险确认/密码弹层统一 |
+| 6 | 同步 | 同上 | 同上 | ☐ 同步表单/恢复/账本状态 |
+| 7 | 备份 | 同上 | 同上 | ☐ |
+| 8 | 快捷键 | 同上 | 同上 | ☐ |
+| 9 | 模板 | 同上 | 同上 | ☐ |
+| 10 | 冲突记录 | 同上 | 同上 | ☐ |
+| 11 | 通知 | 同上 | 同上 | ☐ |
+| 12 | 诊断 | 同上 | 同上 | ◐ NSH 运行时信息已有，层级待核 |
+| 13 | 测试数据 | 同上 | 同上 | ◐ DEV 步骤/确认已在；状态一致待核 |
+
+另：NSH **无跨分区设置搜索**（Rune/GPUI 已有）→ W5。`SettingsTitle` 24/600/38 已对齐（`app/kit.tsx`）。
+
+### 4.6 关于页
+
+| 项 | GPUI | Rune | NSH | 状态 |
+| --- | --- | --- | --- | --- |
+| 独立页 208 左导航 + max 1000 + H1 24 | `app/about_view.rs` | 4 页签分段 + 关于卡 | W1 已改 208 左导航 | 🟡 Rune 仍为分段页签，W5 统一左导航 |
+| 4 标签：应用信息/更新日志/开源许可/开源组件 | 4 | 4（`const TABS`） | W1 已补 4 标签（`TABS` + 左导航） | 🟡 内容细项 W5 |
+| 更新日志折叠行 + 分类计数 | 已有 | 已有 | 已有（`about_view.tsx` 折叠） | ◐ 结构是否一致待截图 |
+| 版本/通道/检查更新/链接 | 已有 | 已有 | 已有 | ◐ W5 截图核对 |
+
+### 4.7 图标 / 动效 / 性能
+
+- **图标**：GPUI = Lucide SVG（`gpui_kit::assets::AllAssets`）+ 16×16/1.3 描边窗控；Rune = `src/ui/icons.rs` 静态子集；
+  NSH = `app/icons.ts` Canvas Path2D。☐ W0/W1 提取 GPUI 实际引用清单为契约，统一 path/尺寸/描边并加清单门禁。
+- **动效**：GPUI `ui/motion.rs` 为唯一源（时长/曲线/弹簧/焦点环/阴影）。Rune 已有 `theme.rs` 部分弹簧/方向转场；
+  NSH 无统一时间线。☐ W1 建原语，W6 逐帧采样收口。
+- **性能**：GPUI 记分板/探针（`gpui-scorecard`、`present-probe`、`perf-probe`）；Rune（`rune-scorecard`、`perf_interact`、
+  `perf_probe.py`、`present_probe.py`）；NSH（`perf-probe*.mjs`）。☐ W7 统一夹具与同表对照；
+  W0 先补两壳截图/几何采集。
+
+### 4.8 已登记宿主边界（非豁免 UI 差异）
+
+- 非 Windows 真机（macOS/Linux 托盘/keyring/IME/UIA）、真实签名升级、系统原生文件选择器/通知外观、窗口外阴影。
+- 其余差异（含 NSH 置顶缺失、关于页结构、设置搜索、标签管理层级）均为待修项，不得写成平台边界。
+
+## 五、关键文件
+
+- GPUI 真值：`apps/desktop-gpui/src/{skin,theme}.rs`、`ui/{tokens,motion,widgets,scrollbar,settings}.rs`、
+  `app/{chrome,sidebar,overlays,menus,todo_page,task_row,kanban_view,matrix_view,calendar_view,detail_pane,about_view}.rs`、
+  `views/*.rs`、`assets.rs`。
+- Rune：`apps/desktop-rune/src/{app,theme,state,service}.rs`、`src/ui/{tokens,widgets,icons,settings}.rs`、`src/views/*.rs`、
+  `Cargo.toml`、`rust-toolchain.toml`、`scripts/{perf_probe,present_probe}.py`、`examples/{scorecard,perf_interact}.rs`。
+- NSH：`apps/desktop-nsh/App.tsx`、`app/{kit,ui,store,layout,theme,icons,settings,settings_advanced,about_view,views,calendar,detail,dialogs,actions,more_views}.tsx|ts`、
+  `themes/orbit.json`、`scripts/gen-theme.mjs`、`nsh.json`、`ext/orbit-native/Cargo.toml`。
+- 对照门禁：`perf-metrics/{three-shell-parity,cross-shell-geometry,gpui-style-audit,rune-style-audit,nsh-style-audit,ui-entry-parity,rune-parity,nsh-parity}.mjs`；
+  新增 `perf-metrics/three-shell-baseline.json`。
+
+## 六、验证命令
+
+```bash
+# 三壳基线（W0 新增）
+node perf-metrics/three-shell-parity.mjs --self-test
+node perf-metrics/three-shell-parity.mjs
+node perf-metrics/three-shell-visual-parity.mjs --self-test
+node perf-metrics/three-shell-visual-parity.mjs
+
+# 三壳 1280×832 基础场景截图（写入 gitignore 的 docs/screenshots/parity/；测试夹具）
+# GPUI（apps/desktop-gpui 下）：powershell -ExecutionPolicy Bypass -File scripts/capture-parity-scenes.ps1
+# Rune（apps/desktop-rune 下）：powershell -ExecutionPolicy Bypass -File scripts/capture-screens.ps1
+# NSH（apps/desktop-nsh 下）：powershell -ExecutionPolicy Bypass -File scripts/capture-screens.ps1
+
+# Rune
+cd apps/desktop-rune
+cargo check --all-targets --features tooling
+cargo clippy --all-targets --features tooling -- -D warnings
+cargo test --lib -- --test-threads=1
+cargo fmt -- --check
+
+# NSH（必须应用目录执行）
+cd apps/desktop-nsh
+nsh check . --format json
+node scripts/test.mjs
+node scripts/perf-probe.mjs
+
+# 现有门禁
+node perf-metrics/cross-shell-geometry.mjs
+node perf-metrics/gpui-style-audit.mjs
+node perf-metrics/rune-style-audit.mjs
+node perf-metrics/nsh-style-audit.mjs
+node perf-metrics/ui-entry-parity.mjs
+node perf-metrics/rune-parity.mjs
+node perf-metrics/nsh-parity.mjs
+node perf-metrics/gpui-scorecard.mjs --gate
+node perf-metrics/rune-scorecard.mjs --gate
+node perf-metrics/audit-unbounded.mjs --gate
+```
+
+## 七、施工记录
+
+### W0（2026-12-30，完成）
+
+- **上游追新**：
+  - Rune / Rune Kit `4cade417` → **`6346b81f`**（五处 Cargo rev、关于/OSS 版本串、`.cargo/local.toml` 本地补丁路径）；
+    `cargo check --all-targets --features tooling` 0；`cargo clippy --all-targets --features tooling -- -D warnings` 0（仅 `orbit-core` 既有 deprecated 警告）；
+    `cargo test --lib -- --test-threads=1` **294 passed / 0 failed**（22.37s）。上游库自身有 unused/dead_code 警告（非本壳代码，未改上游）。
+  - NSH `5bed94a` → **`152dd30`（nightly 2026-12-29）**（`nsh upgrade nightly`，0.11.1）；`app/about.ts` 版本串更新；
+    `nsh check` ok；`node scripts/test.mjs` **164/164**（8m34s，需 `TEMP/TMP`+`OPENSSL_DIR` 复用 GPUI 预构建 OpenSSL，否则 MSYS perl 配置失败）。
+- **契约校准**：GPUI 当前设置 13 分区 + 独立关于 4 标签；`three-shell-parity` 锁 GPUI 11 个参考源文件 Git blob 哈希 +
+  已提交 `src` 相对基线无漂移（并发未提交 WIP 不触发误报；主线已前进到 `127a20cf` 的密钥包会话缓存提交，无 UI 变更，基线随之重定）、Rune 五处 rev/工具链/版本串、NSH 版本/nsh-core/工具链、三壳设置分区顺序、
+  GPUI/Rune 关于页签。结果 **25/25**，自检 **6/6**。
+- **三壳截图/几何基线**：
+  - 共享场景清单 `perf-metrics/three-shell-scenes.json` 8 场景（明暗列表、看板、日历、设置外观、关于、统计、回收站）。
+  - 新增采集脚本：GPUI `scripts/capture-parity-scenes.ps1`、Rune `scripts/capture-screens.ps1`（`--snap --tree --script`，每场景独立数据目录 + 固定主题）、
+    NSH `scripts/capture-screens.ps1`（UIA 点击 + 前台屏幕拷贝，规避 Mica 上 PrintWindow 长阻塞）。
+  - 产物落 `docs/screenshots/parity/{gpui,rune,nsh}/`（gitignore）：GPUI 8×2264×1468、Rune 8×2560×1664、
+    NSH 5×2264×1470；Rune 另出 8 份 `*.tree.json` 布局树。
+  - `three-shell-visual-parity`：Rune 布局树锚点校验（标题栏 48 / 搜索 384×32 / 侧栏 248×784 / 置顶钮 32×32）
+    + GPUI/NSH 产物校验，**21 项通过 / 0 失败**，自检 **4/4**（1px/2px/缺锚点均被拦）。
+  - GPUI 同场景重拍像素级一致（100% 像素差为 0；PNG 字节哈希因编码/元数据不同），W0 静态场景噪声带取 0。
+- **现场发现的差距（已回填台账）**：
+  - NSH 默认/列表页结构：视图标题区重复（页面头 + 卡头两套「今天/最近7天」）、无 GPUI 页工具行（新建/模板/视图分段）、
+    侧栏快捷视图顺序与图标不同（缺「回顾」「未分组」，收件箱归位不同）、空态与底部快速添加不同；默认快捷视图为今天/最近7天而 GPUI 默认全部任务。
+  - NSH 外观设置缺字体族下拉/密度/减少动效；关于页无 4 标签左导航（单页堆叠）。
+  - Rune 设置外观：字体族是输入+应用而非 GPUI 下拉、页首多一行说明；标题栏动作组与 GPUI 接近。
+  - Rune/NSH 的截图像素比例不同（Rune `--snap` 2.0×；GPUI 2264×1468；NSH 2264×1470）→ 后续像素对照需先按逻辑尺寸归一。
+
+### W1（2026-12-30，主体完成）
+
+- **默认视图对齐 GPUI**：Rune `quick: QuickView::Today` 与 NSH `view="today"` 均改为默认「全部任务」（GPUI 默认 `QuickView::All`）。
+- **NSH 置顶钮**：`app/store.ts` 新增 `windowPinned`/`setWindowPinned`（`Window.get("main")?.set({ level: "aboveDock" | "normal" })`，
+  持久化 `orbit_window_pinned`，启动 `loadPreferences` 恢复）；`app/ui.tsx` 标题栏 4 钮顺序 pin/min/max/close，
+  `app/icons.ts` 补 Pin；宽 142（4×32+3×2+右 8）、组 x=1138；`App.test.tsx` 断言同步并覆盖切换后无障碍名「取消窗口置顶」。
+- **NSH 标题栏补齐**：品牌图改 `Image`（`assets/icon.png`，对齐 GPUI 使用真实应用图标）、主题钮图标随模式
+  Monitor/Sun/Moon（原 Palette）、补刷新钮（`refreshData`）；侧栏折叠钮从标题栏移到侧栏「视图」分组头（GPUI chrome 口径），
+  折叠轨补「展开侧栏」按钮；`kit.tsx` SearchBar 补 `Ctrl+F` 键帽并接入标题栏搜索。
+- **NSH 侧栏**：快捷视图顺序/标签对齐 GPUI（我的一天/全部任务/未完成/已完成/今天/计划内/近7天/收藏/回顾；补「回顾」入口），
+  分区改「视图 → 筛选器 → 项目」；筛选器分组常驻 + 添加按钮；项目行由色点改 folder 图标、选中改中性纸面底+描边
+  （原蓝底白字）、筛选器行同口径。**剩余**：「未分组」虚拟项目项（需 store 增加 ungrouped 视图过滤）。
+- **NSH 外观设置**：`AppearanceSection` 重排为 GPUI 同序文案（字体家族/字号/字重/界面密度/减弱动态效果）；
+  `fontFamily`/`density`/`reduceMotionPref` 信号 + 持久化 + 共享偏好镜像 `font_family`；`ThemeScope` 注入字体族（容器继承），
+  默认值 `ThemeScope` 用运行时验证 `spanStyle.fontFamily=Inter`；字号标签对齐 GPUI「很小/小/标准/大/很大」；
+  密度联动列表行高 44/56/64 与虚拟列表估计高度。**剩余**：减少动效三态已落盘/暴露 `appReduceMotion`，但既有 CSS `motion-reduce:`
+  仍只跟系统媒体查询，全局覆写并入 W6 统一动效引擎；表格/日历密度档并入 W2/W3。
+- **NSH 关于页**：改为 208 左导航 + 4 标签（应用信息/更新日志/开源许可/开源组件），默认应用信息；更新日志标签保留折叠版本行与
+  「展开 vX 更新日志」无障碍名；`App.test.tsx` 更新为点击「更新日志」标签后断言折叠；补 `MIT` 文本断言。
+- **单测**：新增「applies appearance font family and list density from settings」覆盖字体族/密度持久化与 `spanStyle` 继承；
+  NSH 全套 **165 tests**；Rune `cargo test --lib` **295 passed / 0 failed**。
+- **W2 首片（NSH 表格）**：`store.ts` 新增 `tableRowHeight()`/`tableRowHeightClass()`（密度 24/32/40，默认 32），
+  `more_views.tsx` 表格行改随密度、表头 34→30、`List.estimatedItemSize` 同步；定向表格排序用例通过。
+- **待办**：NSH 未分组项/减少动效全局覆写/原语像素复核；W2 剩余列表/Logbook/回收站/详情内部；W3–W7（各视图、弹层菜单、设置搜索/标签管理、动效无障碍、性能终验）继续按切片推进。

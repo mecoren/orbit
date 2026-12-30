@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "baselineDate": "2026-12-30",
+  "gpui": {
+    "commit": "f9d92448d321751e857d2c84f33a05df0dc88d12",
+    "referenceFiles": {
+      "apps/desktop-gpui/src/skin.rs": "e622a7a9a0f2b4adda61f25eeaa8356d1ed1f8c0ae6a69589cd6fead21a9253b",
+      "apps/desktop-gpui/src/theme.rs": "60fd1de33fac0af1f9608efdbbb97e629ec6a20d42b672fc63578cf24fe2c78a",
+      "apps/desktop-gpui/src/ui/tokens.rs": "22bedc59a0b35ee92d2cb1a2da272f291a84320e3a8b2a85b3b29ccb7db57209",
+      "apps/desktop-gpui/src/ui/motion.rs": "0f64e3f53bfe008ab4659ce00a2296ae32f81ed027bf4ddeb565dc06d6a67ce8",
+      "apps/desktop-gpui/src/ui/widgets.rs": "b190753f416c94bf37e457327195474edd7fab0d9cac8115a613388d211cea3a",
+      "apps/desktop-gpui/src/views/settings.rs": "4a648c7b55266c40225d8956107cb0450bb46f0047ce32af6eed1bca5f9b0628",
+      "apps/desktop-gpui/src/views/table.rs": "eab38e985a3362c988b1aba509a34b9e94f98f151f99e954332a22fa960ab949",
+      "apps/desktop-gpui/src/app.rs": "c3bd96081e9f7f0993a99dee3ddc510b542876f3874b92d99a99a37bf8b1ce78",
+      "apps/desktop-gpui/src/app/task_row.rs": "1b4bc2cd92db67a1652ca2892b01644e7bd6e8e66dc376934886731825672d4d",
+      "apps/desktop-gpui/src/app/about_view.rs": "81001e24471354103e87dc63ca551bc116ae32b8f7116d6acdec01ac9450b7a2",
+      "apps/desktop-gpui/src/app/chrome.rs": "43b40cf7c6dfbbad0c769ce507fb244ffb43580dc04ae667e812549394043f0d"
+    }
+  },
+  "upstream": {
+    "rune": {
+      "repo": "https://github.com/anomalyco/rune",
+      "rev": "6346b81f25e4edb0dd250752346fdb8bce78de80",
+      "shortRev": "6346b81f",
+      "toolchain": "1.99.1",
+      "aboutStrings": [
+        "Rune dev 6346b81f",
+        "dev 6346b81f"
+      ]
+    },
+    "nsh": {
+      "versionLabel": "0.11.1 (152dd30 nightly 2026-12-29)",
+      "nshCore": "0.11.1",
+      "toolchain": "1.99.1"
+    }
+  },
+  "inventory": {
+    "topPages": [
+      "Todo",
+      "Stats",
+      "Trash",
+      "Settings",
+      "About"
+    ],
+    "settingsSections": [
+      "外观",
+      "数据",
+      "待办",
+      "日历",
+      "安全",
+      "同步",
+      "备份",
+      "快捷键",
+      "模板",
+      "冲突记录",
+      "通知",
+      "诊断",
+      "测试数据"
+    ],
+    "aboutTabs": [
+      "应用信息",
+      "更新日志",
+      "开源许可",
+      "开源组件"
+    ]
+  },
+  "sceneMatrix": {
+    "windows": [
+      [
+        900,
+        600
+      ],
+      [
+        1280,
+        832
+      ],
+      [
+        1920,
+        1080
+      ]
+    ],
+    "dpiScales": [
+      1.0,
+      1.25,
+      1.5
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "fontScaleLevels": [
+      0,
+      2,
+      4
+    ],
+    "densities": [
+      "compact",
+      "standard",
+      "comfortable"
+    ],
+    "motion": [
+      "normal",
+      "reduced"
+    ]
+  },
+  "anchors": {
+    "window": [
+      1280,
+      832
+    ],
+    "titlebar": [
+      0,
+      0,
+      1280,
+      48
+    ],
+    "globalSearch": [
+      448,
+      8,
+      384,
+      32
+    ],
+    "sidebar": [
+      0,
+      48,
+      248,
+      784
+    ],
+    "windowPin": [
+      32,
+      32,
+      8
+    ]
+  }
+}

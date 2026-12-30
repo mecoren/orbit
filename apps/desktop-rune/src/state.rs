@@ -1535,7 +1535,7 @@ impl Default for State {
             density: theme::Density::Standard,
             reduce_motion_pref: ReduceMotionPref::System,
             page: Page::Todo,
-            quick: QuickView::Today,
+            quick: QuickView::All,
             logbook_range: 0,
             logbook_project: None,
             logbook_summary_cache: std::cell::RefCell::new((u64::MAX, LogbookSummary::default())),

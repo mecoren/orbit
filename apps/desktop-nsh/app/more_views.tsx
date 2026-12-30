@@ -27,6 +27,8 @@ import {
   sortDir,
   sortKey,
   taskContextMenu,
+  tableRowHeight,
+  tableRowHeightClass,
   taskReminders,
   todayZero,
   toggleSelectTask,
@@ -130,7 +132,7 @@ export function TableView() {
           <Text class="text-[12px] text-muted-foreground">{visibleTasks().length} 项</Text>
         </View>
         <BatchActionBar />
-        <View class="h-[34px] shrink-0 flex-row items-center gap-[8px] px-[22px] border-b border-border">
+        <View class="h-[30px] shrink-0 flex-row items-center gap-[8px] px-[22px] border-b border-border">
           <View class="w-[18px] shrink-0" />
           <View
             class="flex-1 min-w-0 rounded-[6px] focus-visible:ring-2 focus-visible:ring-primary/50"
@@ -195,7 +197,7 @@ export function TableView() {
           contentClass="px-[12px]"
           each={visibleTasks()}
           keyExtractor={(task) => String(task.id)}
-          estimatedItemSize={30}
+          estimatedItemSize={tableRowHeight()}
         >
           {(task) => (
             <View
@@ -204,9 +206,10 @@ export function TableView() {
               accessibilityLabel={task().title}
               accessibilityState={{ selected: selectedIds().has(task().id) && batchMode() }}
               class={
-                selectedIds().has(task().id) && batchMode()
-                  ? "h-[30px] flex-row items-center gap-[8px] px-[10px] bg-accent border-b border-border transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                  : "h-[30px] flex-row items-center gap-[8px] px-[10px] border-b border-border hover:bg-muted/60 active:bg-muted transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                `${tableRowHeightClass()} flex-row items-center gap-[8px] px-[10px] border-b border-border ` +
+                (selectedIds().has(task().id) && batchMode()
+                  ? "bg-accent transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  : "hover:bg-muted/60 active:bg-muted transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/50")
               }
               onPress={(event) => {
                 if (batchMode()) toggleSelectTask(task().id, event.modifiers.shift);

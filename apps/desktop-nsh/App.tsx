@@ -36,6 +36,7 @@ import {
   newProjectOpen,
   FONT_SIZE_SCALES,
   fontSizeLevel,
+  fontFamily,
   fontWeightLevel,
   globalSearchOpen,
   layout,
@@ -348,6 +349,7 @@ function App() {
       }`}
       appearance={forcedAppearance()}
       fontScale={FONT_SIZE_SCALES[fontSizeLevel()]}
+      fontFamily={fontFamily()}
       tokens={themeTokens()}
     >
       <Titlebar />

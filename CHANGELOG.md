@@ -33,6 +33,14 @@
 - **传输协议与备份容错**：GET 请求纳入响应头总超时且响应体读取失败标可重试；S3 CompleteMultipartUpload HTTP 200 但响应体含 `<Error>` 时判失败并 Abort，HEAD 错误头分类时钟偏差/限流、分片 `assets_parts` 的 `head.json` 不计入密文体积也不误标 Both；WebDAV PROPFIND 409 归一为不存在/空目录，消除 href 二次解码破坏字面 `%20` 并归一 `list_assets` 的整条 `display_name`；`backup_prefs` 在加密文件缺失或仅 CEK 不可用时才回退明文，非 CEK IO 错误上抛并原子写明文；v2 备份恢复（`import_full_sync_backup` 的 v2 分支）补齐失效本地同步账本，并移除 `write_records` 误拒超大单条记录的校验（`read_records` 本就以换行符聚合跨帧行，超大记录可跨有界帧安全往返；帧明文上限读侧硬顶与截断帧序号校验保留）。
 - **回归用例**：补齐 S3 Complete 200 `<Error>` + Abort、WebDAV 409 / 二次解码 / `list_assets` display_name 归一、GET 响应头超时、v1 包装上传云端路径与可解性、200k 陈旧云端配置自愈、代次 rekey 失败保旧内容且重试原子切换、rekey 墓碑保留、`Pull` 新代次寻址、`restore_conflict` 已处置守卫、偏好明文降级边界与 `sync_configs` 全字段 SQL 往返用例；此前已补 `skipped_table_does_not_advance_push_watermark`、失败表水位线不推进与 Pull 失败不推进 `last_pulled_at` 用例。
 
+### Rune / NSH 全量复刻 GPUI：W0 基线、追新与对照门禁（2026-12-30）
+
+- **上游追新**：Rune / Rune Kit dev `4cade417` → **`6346b81f`**（`Cargo.toml` 五处 rev、关于/OSS 版本串、`.cargo/local.toml` 本地补丁；`cargo check --all-targets --features tooling` 0，`cargo test --lib` **295 passed / 0 failed**）；NSH `5bed94a` → **`0.11.1 (152dd30 nightly 2026-12-29)`**（`nsh upgrade nightly`；`nsh check` 0 error，`node scripts/test.mjs` **165/165**）。
+- **对照契约与门禁**：新增 `docs/76_three-shell-gpui-parity-plan.md`（W0–W7 计划 + 逐项台账）与 `perf-metrics/three-shell-baseline.json`（GPUI `127a20cf` 与 11 个参考源文件 Git blob 哈希、两壳上游/工具链、设置 13 分区与关于 4 标签、场景矩阵）；新增 `perf-metrics/three-shell-parity.mjs`（25 项基线校验 + 6 项自检）。按 GPUI 源码校准为 **13 设置分区 + 独立关于页 4 标签**（纠正旧记录 14 分区）。
+- **三壳视觉基线**：新增 `perf-metrics/three-shell-scenes.json`（8 基础场景）与三个采集脚本（GPUI `capture-parity-scenes.ps1` / Rune `capture-screens.ps1` 走 `--snap --tree --script` + 每场景独立数据目录 / NSH `capture-screens.ps1` 走 UIA + 前台屏幕拷贝）；`three-shell-visual-parity.mjs` 校验 Rune 布局树壳层锚点（标题栏 48 / 搜索 384×32 / 侧栏 248×784 / 置顶 32×32）与三壳产物，**21 项通过 + 自检 4/4**；GPUI 同场景重拍像素差 0。产物在 gitignore 的 `docs/screenshots/parity/`。
+- **W1 壳层收口（NSH）+ W2 首片**：默认视图改「全部任务」（Rune 同步）；标题栏 4 钮含置顶（`Window.set level` + `orbit_window_pinned` 持久化）、真实品牌图、Monitor/Sun/Moon 主题图标、刷新钮、搜索 `Ctrl+F` 键帽；侧栏折叠移到「视图」分组头、快捷视图顺序/标签/回顾入口对齐、筛选器分组常驻、项目 folder 图标与中性选中行；外观页补字体家族/界面密度/减弱动态效果（字体族容器继承与密度驱动列表行高 44/56/64，`spanStyle.fontFamily` 运行测试）；关于页改 208 左导航 + 4 标签；表格行高改密度档 24/32/40（默认 32，表头 30）。`App.test.tsx` 新增字体/密度测试，最终 **165/165**；`nsh check` 0 error；Rune `cargo test --lib` **295 passed**。
+- **已知缺口入账**：NSH 侧栏「未分组」虚拟项、减少动效全局 CSS 覆写、设置跨分区搜索、标签管理独立弹层、逐页内部结构、统一弹簧/时间线与性能终验仍待 W2–W7；均记入 `docs/76` 台账，不写成平台边界。
+
 ### CMP 第四十八轮端到端交付：依赖最新线 / 参考交互 2 / 运行时性能 5.0（2026-12-30）
 
 - **依赖最新线**：Miuix 全家桶 `0.9.5-rc06 → 0.9.5-rc07`（Maven Central 2026-12-29，7 模块同版本），其余依赖线上核验均最新稳定线；新增 `scripts/deps-check.mjs` 依赖新鲜度巡检（SemVer 预发布排序/稳定与预发布通道规则/7 模块版本交集/fail-closed，18 项正负向自检），`--check` 实跑 13 项 `DEPS_LATEST_OK`；`parity-report` 13→**14 项**门禁、`mobile-cmp-nightly.yml` 每日实跑 `deps-check --check`、`release-readiness --self-test` 11→**12 项**。

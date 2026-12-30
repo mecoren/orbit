@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "defaultWindow": { "width": 1280, "height": 832 },
+  "scenes": [
+    {
+      "id": "01-todo-list-light",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "todo", "ORBIT_START_VIEW": "list" },
+      "rune": { "taps": [] },
+      "nsh": { "clicks": [], "capture": true }
+    },
+    {
+      "id": "02-todo-list-dark",
+      "theme": "dark",
+      "gpui": { "ORBIT_START_PAGE": "todo", "ORBIT_START_VIEW": "list", "ORBIT_THEME": "dark" },
+      "rune": { "taps": [] },
+      "nsh": { "clicks": [], "capture": false },
+      "note": "NSH/W0 尚无启动主题钩子，暗色采集待 W1 补测试钩子"
+    },
+    {
+      "id": "03-todo-board",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "todo", "ORBIT_START_VIEW": "kanban" },
+      "rune": { "taps": ["view-board"] },
+      "nsh": { "clicks": [], "capture": false },
+      "note": "NSH 看板切换待 W1/W3 场景驱动"
+    },
+    {
+      "id": "04-todo-calendar",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "todo", "ORBIT_START_VIEW": "calendar", "ORBIT_START_CAL_MODE": "month" },
+      "rune": { "taps": ["view-calendar"] },
+      "nsh": { "clicks": [], "capture": false },
+      "note": "NSH 日历切换待 W1/W3 场景驱动"
+    },
+    {
+      "id": "05-settings-appearance",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "settings", "ORBIT_START_SETTINGS_SECTION": "appearance" },
+      "rune": { "taps": ["footer-settings", "set-appearance"] },
+      "nsh": { "clicks": ["设置"], "capture": true }
+    },
+    {
+      "id": "06-about",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "about" },
+      "rune": { "taps": ["footer-about"] },
+      "nsh": { "clicks": ["关于"], "capture": true }
+    },
+    {
+      "id": "07-stats",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "stats" },
+      "rune": { "taps": ["footer-stats"] },
+      "nsh": { "clicks": ["统计"], "capture": true }
+    },
+    {
+      "id": "08-trash",
+      "theme": "light",
+      "gpui": { "ORBIT_START_PAGE": "trash" },
+      "rune": { "taps": ["footer-trash"] },
+      "nsh": { "clicks": ["回收站"], "capture": true }
+    }
+  ]
+}
