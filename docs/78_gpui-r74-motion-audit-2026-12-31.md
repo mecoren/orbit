@@ -104,3 +104,4 @@
 - 本机安全策略禁止 `reg.exe`（`vcvars64.bat` 不可用）与 PowerShell `Add-Type`：构建改用仓库既有 `target/tmp/gpui_env.sh` 同款环境变量直连 MSVC 工具链；截图/注入改用 Python ctypes 探针（不依赖 `Add-Type` 的 `capture-screens.ps1` 在本会话不可运行）。`capture-screens.ps1` 本身未改动。
 - 键盘 `SendInput` 在本会话不能送达 GPUI 窗口（焦点/前台限制），键盘闭环由 `ui_behavior` 无头测试覆盖；未重跑仓库既有 `e2e-smoke.ps1`（依赖 PowerShell UIA/SendKeys）。
 - 未在 macOS / Linux 真机验收；未重录 150% DPI 视觉基线；未重打 NSIS 安装包。
+- 未重跑 release 构建 / release 到屏几何探针 / 20k 探针：本轮为动效与交互修正（不触发布局几何与热路径分配），按仓库「启动与写数据默认用测试环境」口径以 debug 构建完成实测与截图；`gpui-gate` 基线与 `gpui-parity` / `ui-entry-parity` / `parity-report` 静态门禁全绿。
