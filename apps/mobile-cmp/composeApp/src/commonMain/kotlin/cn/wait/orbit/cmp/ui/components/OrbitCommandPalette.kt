@@ -53,8 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.animateColorAsState
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTransition
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.model.NavModule
@@ -220,6 +223,9 @@ private fun executeCommand(
         }
         CommandId.TOGGLE_REDUCE_MOTION -> {
             state.repo.updateSettings { it.copy(reduceMotion = !it.reduceMotion) }
+        }
+        CommandId.TOGGLE_HAPTIC -> {
+            state.repo.updateSettings { it.copy(hapticFeedback = !it.hapticFeedback) }
         }
         CommandId.SHORTCUT_HELP -> Unit
         CommandId.GO_TRIAGE -> state.navigate(Screen.Triage)
@@ -533,6 +539,23 @@ private fun paletteRowView(
     val colors = OrbitTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val bringIntoView = remember { BringIntoViewRequester() }
+    // 选中行底色 / 图标 / 标题随键盘上下移动平滑过渡（减弱动效由 orbitTransition 直接落位）。
+    val colorSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard)
+    val rowBackground by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = colorSpec,
+        label = "palette-row-bg",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else colors.iconText,
+        animationSpec = colorSpec,
+        label = "palette-row-icon",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else colors.titleText,
+        animationSpec = colorSpec,
+        label = "palette-row-title",
+    )
     LaunchedEffect(selected) {
         if (selected) runCatching { bringIntoView.bringIntoView() }
     }
@@ -543,7 +566,7 @@ private fun paletteRowView(
                 .heightIn(min = 48.dp)
                 .bringIntoViewRequester(bringIntoView)
                 .clip(OrbitShapes.small)
-                .background(if (selected) colors.accent.copy(alpha = 0.12f) else Color.Transparent)
+                .background(rowBackground)
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
                 .semantics {
                     contentDescription = "命令: ${item.title}"
@@ -551,13 +574,13 @@ private fun paletteRowView(
                 }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OrbitIcon(item.icon, if (selected) colors.accent else colors.iconText, size = 20.dp)
+        OrbitIcon(item.icon, iconColor, size = 20.dp)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             paletteHighlightedText(
                 text = item.title,
                 ranges = item.match?.ranges ?: emptyList(),
-                color = if (selected) colors.accent else colors.titleText,
+                color = titleColor,
                 highlightColor = colors.accent,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
