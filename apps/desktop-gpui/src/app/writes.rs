@@ -355,6 +355,44 @@ impl OrbitApp {
         })
         .detach();
     }
+    /// 展示新的撤销条：清掉旧退场残影并作废旧清理定时器。
+    pub(super) fn show_undo(&mut self, entry: UndoEntry) {
+        self.undo_exit = None;
+        self.undo_exit_seq = self.undo_exit_seq.wrapping_add(1);
+        self.undo_delete = Some(entry);
+    }
+    /// 收起撤销条：进入 120ms 右滑淡出退场窗；减少动效直接清空，不留残影。
+    pub(super) fn retire_undo(&mut self, cx: &mut Context<Self>) {
+        let Some(entry) = self.undo_delete.take() else {
+            return;
+        };
+        self.undo_exit_seq = self.undo_exit_seq.wrapping_add(1);
+        if crate::theme::reduced_motion() {
+            self.undo_exit = None;
+            cx.notify();
+            return;
+        }
+        let seq = self.undo_exit_seq;
+        self.undo_exit = Some(UndoExit {
+            entry,
+            at: std::time::Instant::now(),
+            seq,
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(motion::OVERLAY_EXIT_MS))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.undo_exit.as_ref().is_some_and(|exit| exit.seq == seq) {
+                    this.undo_exit = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
     /// 挂 5 秒撤销条；token 防止旧计时器清掉新一条（历史仍留在撤销栈）。
     pub(super) fn arm_undo(&mut self, id: i64, title: String, cx: &mut Context<Self>) {
         self.undo_seq += 1;
@@ -364,7 +402,7 @@ impl OrbitApp {
             token,
         };
         self.push_undo_stack(entry.clone());
-        self.undo_delete = Some(entry);
+        self.show_undo(entry);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
@@ -375,8 +413,7 @@ impl OrbitApp {
                     .as_ref()
                     .is_some_and(|undo| undo.token == token)
                 {
-                    this.undo_delete = None;
-                    cx.notify();
+                    this.retire_undo(cx);
                 }
             })
             .ok();
@@ -411,7 +448,7 @@ impl OrbitApp {
             token,
         };
         self.push_undo_stack(entry.clone());
-        self.undo_delete = Some(entry);
+        self.show_undo(entry);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
@@ -429,7 +466,7 @@ impl OrbitApp {
                     .as_ref()
                     .is_some_and(|entry| entry.token == token)
                 {
-                    this.undo_delete = None;
+                    this.retire_undo(cx);
                 }
                 cx.notify();
             })
@@ -900,7 +937,7 @@ impl OrbitApp {
             .as_ref()
             .is_some_and(|undo| undo.token == entry.token)
         {
-            self.undo_delete = None;
+            self.retire_undo(cx);
         }
         match entry.kind {
             UndoKind::RestoreTask { id, title } => {
@@ -1080,7 +1117,7 @@ impl OrbitApp {
         );
         let entry = UndoEntry { kind, token };
         self.push_undo_stack(entry.clone());
-        self.undo_delete = Some(entry);
+        self.show_undo(entry);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(5))
@@ -1094,8 +1131,7 @@ impl OrbitApp {
                     .as_ref()
                     .is_some_and(|undo| undo.token == token)
                 {
-                    this.undo_delete = None;
-                    cx.notify();
+                    this.retire_undo(cx);
                 }
             })
             .ok();

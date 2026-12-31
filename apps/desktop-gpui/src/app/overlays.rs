@@ -15,11 +15,20 @@ impl OrbitApp {
         &self,
         _p: &Palette,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = crate::ui::toast::stack_width(window.viewport_size().width);
-        // 撤销条高约 50（py8/pb10 + 32 按钮），栈让到它上方。
-        let bottom = if self.undo_delete.is_some() { 98. } else { 40. };
+        // 撤销条在场或处于 120ms 退场窗时，Toast 栈让到其上方（底距 40 → 98）；
+        // 经 180ms ease_move 连续让位，不再随撤销条出现/消失瞬跳 58px。
+        let undo_visible = self.undo_delete.is_some() || self.undo_exit.is_some();
+        let bottom_target = if undo_visible { 98. } else { 40. };
+        let bottom = gpui_kit::base::motion::transition(
+            "undo-toast-stack-bottom",
+            bottom_target,
+            motion::transition_ms(180, motion::ease_move()),
+            window,
+            cx,
+        );
         // Toast 栈是独立 Entity：倒计时/退场只重绘它自己，不唤醒整棵树（P14）。
         div()
             .absolute()
@@ -28,6 +37,95 @@ impl OrbitApp {
             .w(width)
             .child(self.toast_host.clone())
             .into_any_element()
+    }
+
+    /// 撤销条卡面：`live` 为真挂「撤销」按钮与 180ms 上移淡入；假值为
+    /// 120ms 退场窗内的纯静态残影（无 id / role / 监听，不拦点击）。
+    ///
+    /// 宽度由外层 380 容器决定（与 Toast 栈同右缘 20）。借用而非克隆
+    /// `UndoEntry`：批量撤销载荷可能含数千 patch，5s 提示期每帧深拷贝代价高。
+    pub(super) fn undo_bar(
+        &self,
+        p: &Palette,
+        undo: &UndoEntry,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let text = match &undo.kind {
+            UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
+            UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
+            UndoKind::BatchRestoreFields { patches, label, .. } => {
+                format!("已{label} {} 条", patches.len())
+            }
+            UndoKind::BatchRestoreDeleted { ids } => {
+                format!("已删除 {} 个任务", ids.len())
+            }
+            UndoKind::ToggleDone { prev_done, .. } => {
+                if *prev_done == 1 {
+                    "已取消完成".to_string()
+                } else {
+                    "已完成任务".to_string()
+                }
+            }
+            UndoKind::BatchLabels {
+                label, restores, ..
+            } => {
+                format!("已更新标签「{label}」{} 条", restores.len())
+            }
+        };
+        let card = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .py(px(10.))
+            .rounded(px(crate::theme::radius_card()))
+            .border_1()
+            .border_color(p.stroke_strong)
+            .bg(p.flyout.opacity(1.))
+            .child(widgets::icon(icons::CHECK, 16., p.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(p.ink)
+                    .child(text),
+            );
+        if live {
+            let token = undo.token;
+            card.child(
+                widgets::button_small(p, "undo-delete", "撤销", ButtonKind::Secondary).on_click(
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.undo_last_delete(cx)),
+                ),
+            )
+            .with_animation(
+                ("undo-enter", token),
+                Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
+                move |toast, delta| toast.relative().top(px(-(1. - delta) * 16.)).opacity(delta),
+            )
+            .into_any_element()
+        } else {
+            card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(CONTROL_SMALL))
+                    .px(px(SPACE_LG))
+                    .rounded(px(p.radius_button()))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.control)
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(p.ink)
+                    .child("撤销"),
+            )
+            .into_any_element()
+        }
     }
     pub(super) fn center_card(&self, p: &Palette, children: Vec<AnyElement>) -> AnyElement {
         div()

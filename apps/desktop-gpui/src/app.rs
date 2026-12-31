@@ -650,6 +650,14 @@ struct UndoEntry {
     token: u64,
 }
 
+/// 撤销条退场窗：保留卡面文案快照做 120ms 右滑淡出；`seq` 防旧定时器误清。
+#[derive(Clone)]
+struct UndoExit {
+    entry: UndoEntry,
+    at: std::time::Instant,
+    seq: u64,
+}
+
 /// 根级日期选择器本次要写回的目标（任务截止日期 / 任务提醒时间）。
 #[derive(Clone, Copy)]
 enum PickerTarget {
@@ -940,6 +948,10 @@ pub struct OrbitApp {
     selection_pruned_for: std::cell::RefCell<Option<std::rc::Rc<Vec<usize>>>>,
     /// 屏幕上可见的撤销条（5 秒后自动收起；历史项仍在 `undo_stack`）。
     undo_delete: Option<UndoEntry>,
+    /// 撤销条退场窗快照（120ms 右滑淡出，与 Toast 退场同曲线；期间不可交互）。
+    undo_exit: Option<UndoExit>,
+    /// 撤销条退场代次：新撤销条 / 新退场都会作废旧清理定时器。
+    undo_exit_seq: u64,
     /// 撤销历史（Tauri undo-stack 同口径：30 条 LIFO，软删/批量/顺延/排程共用）。
     undo_stack: logic::UndoStack<UndoEntry>,
     /// 自写事件抑制：乐观补丁写过的任务 id → 记录时刻。db-change 回来时
@@ -1652,6 +1664,8 @@ impl OrbitApp {
             selection_anchor: None,
             selection_pruned_for: std::cell::RefCell::new(None),
             undo_delete: None,
+            undo_exit: None,
+            undo_exit_seq: 0,
             undo_stack: logic::UndoStack::new(30),
             self_events: std::cell::RefCell::new(HashMap::new()),
             undo_seq: 0,
@@ -5241,79 +5255,39 @@ impl Render for OrbitApp {
             if let Some(command) = self.command_view.clone() {
                 root_children.push(command.into_any_element());
             }
+            // 撤销条（右下 20/40、380 宽）：在场走上移淡入，收起进入 120ms 退场窗
+            // （右滑淡出，与 Toast 退场同曲线），窗内残影为纯静态卡面、不拦点击。
             if let Some(undo) = self.undo_delete.as_ref() {
-                let text = match &undo.kind {
-                    UndoKind::RestoreTask { title, .. } => format!("已删除「{title}」"),
-                    UndoKind::Purge { label, .. } => format!("已彻底删除 {label}"),
-                    UndoKind::BatchRestoreFields { patches, label, .. } => {
-                        format!("已{label} {} 条", patches.len())
-                    }
-                    UndoKind::BatchRestoreDeleted { ids } => {
-                        format!("已删除 {} 个任务", ids.len())
-                    }
-                    UndoKind::ToggleDone { prev_done, .. } => {
-                        if *prev_done == 1 {
-                            "已取消完成".to_string()
-                        } else {
-                            "已完成任务".to_string()
-                        }
-                    }
-                    UndoKind::BatchLabels {
-                        label, restores, ..
-                    } => {
-                        format!("已更新标签「{label}」{} 条", restores.len())
-                    }
-                };
-                // 借用而非 clone：批量撤销载荷可能含数千 patch，5s 提示期每帧深拷贝代价高。
-                let token = undo.token;
-                // Argus toast：右下 20/40、380 宽、flyout 底 + stroke_strong、
-                // 无投影；pl12/pr8/py10、gap10、13px、图标 16；进 250ms 上移淡入。
-                // 底部状态栏已撤，撤销条与普通 Toast 栈同口径贴右下 20/40。
-                let base_bottom = 40.;
                 root_children.push(
                     div()
                         .absolute()
                         .right(px(20.))
-                        .bottom(px(base_bottom))
+                        .bottom(px(40.))
                         .w(px(380.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .pl(px(12.))
-                        .pr(px(8.))
-                        .py(px(10.))
-                        .rounded(px(crate::theme::radius_card()))
-                        .border_1()
-                        .border_color(p.stroke_strong)
-                        .bg(p.flyout.opacity(1.))
-                        .child(widgets::icon(icons::CHECK, 16., p.accent))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(crate::theme::font(FONT_SM))
-                                .text_color(p.ink)
-                                .child(text),
-                        )
-                        .child(
-                            widgets::button_small(&p, "undo-delete", "撤销", ButtonKind::Secondary)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.undo_last_delete(cx)
-                                })),
-                        )
-                        .with_animation(
-                            ("undo-enter", token),
-                            Animation::new(motion::duration(motion::SLOW))
-                                .with_easing(motion::ease_out()),
-                            move |toast, delta| {
-                                toast
-                                    .bottom(px(base_bottom + (1. - delta) * 16.))
-                                    .opacity(delta)
-                            },
-                        )
+                        .child(self.undo_bar(&p, undo, true, cx))
                         .into_any_element(),
                 );
+            } else if let Some(exit) = self.undo_exit.as_ref() {
+                let elapsed_ms = exit.at.elapsed().as_secs_f32() * 1000.;
+                let pose = crate::ui::toast::toast_exit_pose(elapsed_ms, theme::reduced_motion());
+                if !pose.done {
+                    window.request_animation_frame();
+                    root_children.push(
+                        div()
+                            .absolute()
+                            .right(px(20.))
+                            .bottom(px(40.))
+                            .w(px(380.))
+                            .child(
+                                div()
+                                    .relative()
+                                    .left(px(pose.offset_x))
+                                    .opacity(pose.opacity)
+                                    .child(self.undo_bar(&p, &exit.entry, false, cx)),
+                            )
+                            .into_any_element(),
+                    );
+                }
             }
             root_children.push(self.toast_layer(&p, window, cx));
             root_children.push(self.shortcut_help_overlay(&p, cx));
