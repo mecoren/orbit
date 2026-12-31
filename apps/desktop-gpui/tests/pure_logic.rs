@@ -5519,8 +5519,8 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     };
     assert_eq!(
         Command::ALL.len(),
-        34,
-        "命令面板 34 条（设置分区直达移除关于，保留打开关于）"
+        35,
+        "命令面板 35 条（R79 新增切换减弱动态效果；设置分区直达移除关于，保留打开关于）"
     );
     let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
     ids.sort_unstable();
@@ -5533,6 +5533,19 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
         assert_eq!(Command::from_id(command.id()), Some(command));
     }
 
+    let reduce_motion_hits = filter_commands("减弱动态", &[]);
+    assert_eq!(
+        reduce_motion_hits.first().map(|item| item.command),
+        Some(Command::ToggleReduceMotion),
+        "搜索「减弱动态」应命中切换减弱动态效果命令"
+    );
+    assert_eq!(
+        filter_commands("reduce motion", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::ToggleReduceMotion),
+        "英文关键词应命中切换减弱动态效果命令"
+    );
     let label_hit = fuzzy_match("切视", "切换到列表视图", "").expect("标签子序列命中");
     assert_eq!(label_hit.label_ranges.len(), 2);
     assert_eq!(&"切换到列表视图"[label_hit.label_ranges[0].clone()], "切");

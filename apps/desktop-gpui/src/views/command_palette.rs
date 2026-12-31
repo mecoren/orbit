@@ -14,6 +14,7 @@
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
+use gpui_kit::{Animation, ElementId};
 use gpui_kit::{
     AnimationExt as _, AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, Role, ScrollHandle, SharedString, Subscription, Window, div, px,
@@ -57,6 +58,7 @@ pub enum Command {
     ToggleDetails,
     ToggleHideDone,
     CycleDensity,
+    ToggleReduceMotion,
     FocusSearch,
     Reload,
     NewProject,
@@ -74,7 +76,7 @@ pub enum Command {
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 34] = [
+    pub const ALL: [Command; 35] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
@@ -99,6 +101,7 @@ impl Command {
         Command::ToggleDetails,
         Command::ToggleHideDone,
         Command::CycleDensity,
+        Command::ToggleReduceMotion,
         Command::FocusSearch,
         Command::Reload,
         Command::SettingsAppearance,
@@ -135,6 +138,7 @@ impl Command {
             Self::ToggleDetails => "toggle_details",
             Self::ToggleHideDone => "toggle_hide_done",
             Self::CycleDensity => "cycle_density",
+            Self::ToggleReduceMotion => "toggle_reduce_motion",
             Self::FocusSearch => "focus_search",
             Self::Reload => "reload",
             Self::NewProject => "new_project",
@@ -183,6 +187,7 @@ impl Command {
             | Self::ToggleDetails
             | Self::ToggleHideDone
             | Self::CycleDensity
+            | Self::ToggleReduceMotion
             | Self::FocusSearch
             | Self::Reload => "设置与导航",
             Self::SettingsAppearance
@@ -220,6 +225,7 @@ impl Command {
             Self::ToggleDetails => "显示 / 隐藏详情面板",
             Self::ToggleHideDone => "隐藏 / 显示已完成",
             Self::CycleDensity => "切换界面密度",
+            Self::ToggleReduceMotion => "切换减弱动态效果",
             Self::FocusSearch => "聚焦搜索框",
             Self::Reload => "重新载入数据",
             Self::NewProject => "新建项目",
@@ -260,6 +266,7 @@ impl Command {
             Self::ToggleDetails => "details toggle panel",
             Self::ToggleHideDone => "hide done completed",
             Self::CycleDensity => "density compact standard spacious 密度 紧凑 标准 宽松",
+            Self::ToggleReduceMotion => "reduce motion animation 减弱动态 动效 动画",
             Self::FocusSearch => "search focus",
             Self::Reload => "reload refresh",
             Self::NewProject => "new project create project 项目",
@@ -1062,10 +1069,28 @@ impl Render for CommandPalette {
                 .px(px(SPACE_LG))
                 .rounded(px(crate::theme::radius_control()))
                 .cursor_pointer()
-                .when(highlighted, |style| style.bg(p.accent_soft()))
                 .hover(|style| style.bg(p.hover))
                 .when(highlighted, |row| {
+                    // R79：选中行底色与左侧强调条随键盘上下移动 120ms 淡入（减弱动效 duration=0 直接落位）。
+                    let fade_ms = motion::duration(std::time::Duration::from_millis(120));
                     row.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(0.))
+                            .right(px(0.))
+                            .bottom(px(0.))
+                            .rounded(px(crate::theme::radius_control()))
+                            .bg(p.accent_soft())
+                            .with_animation(
+                                ElementId::Name(
+                                    format!("command-item-hl-{index}-{}", self.cursor).into(),
+                                ),
+                                Animation::new(fade_ms),
+                                |el, delta| el.opacity(delta),
+                            ),
+                    )
+                    .child(
                         div()
                             .absolute()
                             .left(px(0.))
@@ -1073,7 +1098,14 @@ impl Render for CommandPalette {
                             .bottom(px(SPACE_MD))
                             .w(px(SPACE_XXS))
                             .rounded(px(crate::theme::radius_pill()))
-                            .bg(p.accent),
+                            .bg(p.accent)
+                            .with_animation(
+                                ElementId::Name(
+                                    format!("command-item-bar-{index}-{}", self.cursor).into(),
+                                ),
+                                Animation::new(fade_ms),
+                                |el, delta| el.opacity(delta),
+                            ),
                     )
                 })
                 .child(

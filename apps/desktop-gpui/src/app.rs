@@ -3019,6 +3019,7 @@ impl OrbitApp {
             }
             Command::ToggleHideDone => self.toggle_hide_done(cx),
             Command::CycleDensity => self.cycle_density(cx),
+            Command::ToggleReduceMotion => self.toggle_reduce_motion(cx),
             Command::FocusSearch => {
                 let handle = self.search.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);

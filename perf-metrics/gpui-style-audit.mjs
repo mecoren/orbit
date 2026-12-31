@@ -420,8 +420,8 @@ ok(
   );
 }
 ok(
-  "命令面板 2.0（模糊匹配/跨会话记忆/34 命令/设置分区直达）",
-  /pub const ALL: \[Command; 34\]/.test(read("views/command_palette.rs")) &&
+  "命令面板 2.0（模糊匹配/跨会话记忆/35 命令/设置分区直达）",
+  /pub const ALL: \[Command; 35\]/.test(read("views/command_palette.rs")) &&
     /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
     /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
     /set_recent_commands/.test(read("views/command_palette.rs")) &&
@@ -795,6 +795,15 @@ ok(
     /my_day_zero == today_zero/.test(serviceSrc) &&
     /snapshot\.quick_view_special_counts\(today_zero\)/.test(read("app/queries.rs")) &&
     /snapshot_quick_view_special_counts_match_full_scan_across_local_writes/.test(pureLogic),
+);
+
+ok(
+  "R79 命令面板减弱动态效果命令 + 选中行淡入过渡",
+  /ToggleReduceMotion/.test(read("views/command_palette.rs")) &&
+    /Command::ToggleReduceMotion => self\.toggle_reduce_motion\(cx\)/.test(app) &&
+    /fn toggle_reduce_motion\(/.test(read("app/navigation.rs")) &&
+    /command-item-hl-/.test(read("views/command_palette.rs")) &&
+    /Animation::new\(fade_ms\)/.test(read("views/command_palette.rs")),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
