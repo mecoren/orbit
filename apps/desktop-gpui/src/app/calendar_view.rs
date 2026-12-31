@@ -1775,7 +1775,7 @@ impl OrbitApp {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let Some(task) = snapshot.tasks.iter().find(|task| task.id == drag.task_id) else {
+        let Some(task) = snapshot.task(drag.task_id) else {
             return;
         };
         let Some(block) = logic::task_time_block(task) else {
@@ -1854,13 +1854,12 @@ impl OrbitApp {
             return;
         };
         self.timeline_drag_origin = None;
-        let Some(task) = self.snapshot.as_ref().and_then(|snapshot| {
-            snapshot
-                .tasks
-                .iter()
-                .find(|task| task.id == preview.task_id)
-                .cloned()
-        }) else {
+        let Some(task) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.task(preview.task_id))
+            .cloned()
+        else {
             cx.notify();
             return;
         };

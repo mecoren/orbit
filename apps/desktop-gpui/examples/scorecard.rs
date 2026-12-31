@@ -467,6 +467,44 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         }
         median(&mut runs)
     };
+    // 任务按 id 查找（R80）：全表线性扫描最坏情形（表尾命中，整表扫一遍）vs 快照 task_by_id 下标表 O(1)。
+    let lookup_id = local_snapshot.tasks.last().expect("snapshot tasks").id;
+    assert_eq!(
+        local_snapshot
+            .tasks
+            .iter()
+            .find(|task| task.id == lookup_id)
+            .map(|task| task.id),
+        local_snapshot.task(lookup_id).map(|task| task.id),
+        "task 查找必须与线性扫描逐项一致"
+    );
+    let task_lookup_scan_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let found = local_snapshot
+                .tasks
+                .iter()
+                .find(|task| task.id == lookup_id)
+                .map_or(0, |task| task.id);
+            black_box(found);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        median(&mut runs)
+    };
+    let task_lookup_indexed_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let mut acc = 0i64;
+            for _ in 0..1000 {
+                acc += local_snapshot.task(lookup_id).map_or(0, |task| task.id);
+            }
+            black_box(acc);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0 / 1000.0);
+        }
+        median(&mut runs)
+    };
     let now_ms = Local::now().timestamp_millis();
     let base_id = 900_000_000_i64 + tasks;
     let mut local_create_ms = Vec::new();
@@ -993,6 +1031,14 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "quickCountsO1Ms".into(),
         json!(round_precise(quick_counts_o1_ms, 7)),
+    );
+    out.insert(
+        "taskLookupScanMs".into(),
+        json!(round_precise(task_lookup_scan_ms, 4)),
+    );
+    out.insert(
+        "taskLookupIndexedMs".into(),
+        json!(round_precise(task_lookup_indexed_ms, 7)),
     );
     out.insert(
         "taskCreateMs".into(),

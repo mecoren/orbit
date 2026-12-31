@@ -17,7 +17,7 @@ impl OrbitApp {
         let prev_done_at = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
+            .and_then(|snapshot| snapshot.task(id))
             .and_then(|task| task.done_at);
         let prev_done = if done { 1 } else { 0 };
         if done {
@@ -143,7 +143,7 @@ impl OrbitApp {
         let title = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == id))
+            .and_then(|snapshot| snapshot.task(id))
             .map(|task| task.title.clone())
             .unwrap_or_else(|| "任务".to_string());
         let handle = self.service.handle();
@@ -1690,7 +1690,7 @@ impl OrbitApp {
         let Some(task) = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == task_id))
+            .and_then(|snapshot| snapshot.task(task_id))
         else {
             return;
         };

@@ -1,7 +1,7 @@
 {
   "$comment": "GPUI 壳无窗口三线性能记分板（examples/scorecard.rs release 产出）。thresholds 是防数量级回归的拦停值（约 4–5× 抖动余量），targets/门槛由 gates.ratioGates 表达；--record 只回写 datasets.measured，不动 thresholds/gates。",
   "schema": 1,
-  "measuredAt": "2026-12-30",
+  "measuredAt": "2027-01-01",
   "$measuredSource": "apps/desktop-gpui/examples/scorecard.rs（release，Windows 11 本机 1000/20000/100000 夹具，--record 回写）",
   "gates": {
     "requiredDatasets": [
@@ -54,7 +54,9 @@
       "highlightLegacyMs",
       "highlightFastMs",
       "highlightLegacyAllocBytes",
-      "highlightFastAllocBytes"
+      "highlightFastAllocBytes",
+      "taskLookupScanMs",
+      "taskLookupIndexedMs"
     ],
     "ratioGates": [
       {
@@ -216,6 +218,24 @@
           "20000",
           "100000"
         ]
+      },
+      {
+        "name": "taskLookupSpeedup20k",
+        "numerator": "taskLookupScanMs",
+        "denominator": "taskLookupIndexedMs",
+        "min": 400,
+        "datasets": [
+          "20000"
+        ]
+      },
+      {
+        "name": "taskLookupSpeedup",
+        "numerator": "taskLookupScanMs",
+        "denominator": "taskLookupIndexedMs",
+        "min": 1000,
+        "datasets": [
+          "100000"
+        ]
       }
     ],
     "maxGates": []
@@ -247,7 +267,9 @@
       "searchIndexBytes": 2097152,
       "searchIndexQueryAllocBytes": 65536,
       "quickCountsScanMs": 2,
-      "quickCountsO1Ms": 0.01
+      "quickCountsO1Ms": 0.01,
+      "taskLookupScanMs": 2,
+      "taskLookupIndexedMs": 0.01
     },
     "20000": {
       "snapshotLoadMs": 200,
@@ -275,7 +297,9 @@
       "searchIndexBytes": 16777216,
       "searchIndexQueryAllocBytes": 65536,
       "quickCountsScanMs": 10,
-      "quickCountsO1Ms": 0.01
+      "quickCountsO1Ms": 0.01,
+      "taskLookupScanMs": 10,
+      "taskLookupIndexedMs": 0.01
     },
     "100000": {
       "snapshotLoadMs": 1200,
@@ -303,7 +327,9 @@
       "searchIndexBytes": 67108864,
       "searchIndexQueryAllocBytes": 65536,
       "quickCountsScanMs": 40,
-      "quickCountsO1Ms": 0.01
+      "quickCountsO1Ms": 0.01,
+      "taskLookupScanMs": 40,
+      "taskLookupIndexedMs": 0.01
     }
   },
   "datasets": {
@@ -330,22 +356,22 @@
       "statsAfterToggleMs": 0.0021,
       "statsAfterToggleAllocBytes": 0,
       "summaryFullScanMs": 0.0088,
-      "summaryAfterWriteMs": 1.38e-05,
+      "summaryAfterWriteMs": 0.0000138,
       "visibleCloneMs": 0.1031,
       "visibleCloneAllocBytes": 287942,
-      "viewBindMs": 2e-06,
+      "viewBindMs": 0.000002,
       "viewBindAllocBytes": 0,
       "searchIndexBuildMs": 2.705,
       "searchIndexQueryMs": 0.000532,
       "searchIndexBytes": 237368,
       "searchIndexQueryAllocBytes": 40,
       "labelFilterScanMs": 0.0084,
-      "labelFilterIndexMs": 1.68e-05,
+      "labelFilterIndexMs": 0.0000168,
       "labelFilterIndexAllocBytes": 0,
       "labelProjectionScanMs": 0.0147,
       "labelProjectionIndexMs": 0.000397,
       "projectFilterScanMs": 0.0099,
-      "projectFilterIndexMs": 1.65e-05,
+      "projectFilterIndexMs": 0.0000165,
       "projectFilterIndexAllocBytes": 0,
       "projectProjectionScanMs": 0.0127,
       "projectProjectionIndexMs": 0.000366,
@@ -354,7 +380,9 @@
       "highlightLegacyAllocBytes": 2808,
       "highlightFastAllocBytes": 64,
       "quickCountsScanMs": 0.0209,
-      "quickCountsO1Ms": 1.58e-05
+      "quickCountsO1Ms": 0.0000158,
+      "taskLookupScanMs": 0.0014,
+      "taskLookupIndexedMs": 0.0000525
     },
     "20000": {
       "tasks": 20000,
@@ -379,31 +407,33 @@
       "statsAfterToggleMs": 0.0058,
       "statsAfterToggleAllocBytes": 0,
       "summaryFullScanMs": 0.1438,
-      "summaryAfterWriteMs": 1.04e-05,
+      "summaryAfterWriteMs": 0.0000104,
       "visibleCloneMs": 4.5874,
       "visibleCloneAllocBytes": 4828930,
-      "viewBindMs": 1e-06,
+      "viewBindMs": 0.000001,
       "viewBindAllocBytes": 0,
       "searchIndexBuildMs": 40.86,
       "searchIndexQueryMs": 0.000438,
       "searchIndexBytes": 4359772,
       "searchIndexQueryAllocBytes": 40,
       "labelFilterScanMs": 0.2061,
-      "labelFilterIndexMs": 1.07e-05,
+      "labelFilterIndexMs": 0.0000107,
       "labelFilterIndexAllocBytes": 0,
       "labelProjectionScanMs": 0.331,
       "labelProjectionIndexMs": 0.000165,
       "projectFilterScanMs": 0.1744,
-      "projectFilterIndexMs": 9.6e-06,
+      "projectFilterIndexMs": 0.0000096,
       "projectFilterIndexAllocBytes": 0,
       "projectProjectionScanMs": 0.211,
       "projectProjectionIndexMs": 0.000169,
       "highlightLegacyMs": 0.002151,
-      "highlightFastMs": 9.5e-05,
+      "highlightFastMs": 0.000095,
       "highlightLegacyAllocBytes": 2808,
       "highlightFastAllocBytes": 64,
       "quickCountsScanMs": 0.3808,
-      "quickCountsO1Ms": 9.8e-06
+      "quickCountsO1Ms": 0.0000098,
+      "taskLookupScanMs": 0.0272,
+      "taskLookupIndexedMs": 0.0000507
     },
     "100000": {
       "tasks": 100000,
@@ -428,31 +458,33 @@
       "statsAfterToggleMs": 0.0054,
       "statsAfterToggleAllocBytes": 0,
       "summaryFullScanMs": 1.196,
-      "summaryAfterWriteMs": 1.27e-05,
+      "summaryAfterWriteMs": 0.0000127,
       "visibleCloneMs": 24.6754,
       "visibleCloneAllocBytes": 35596578,
-      "viewBindMs": 1e-06,
+      "viewBindMs": 0.000001,
       "viewBindAllocBytes": 0,
       "searchIndexBuildMs": 158.105,
       "searchIndexQueryMs": 0.000388,
       "searchIndexBytes": 21861892,
       "searchIndexQueryAllocBytes": 40,
       "labelFilterScanMs": 2.81,
-      "labelFilterIndexMs": 1.06e-05,
+      "labelFilterIndexMs": 0.0000106,
       "labelFilterIndexAllocBytes": 0,
       "labelProjectionScanMs": 3.3045,
       "labelProjectionIndexMs": 0.000221,
       "projectFilterScanMs": 0.8585,
-      "projectFilterIndexMs": 1.16e-05,
+      "projectFilterIndexMs": 0.0000116,
       "projectFilterIndexAllocBytes": 0,
       "projectProjectionScanMs": 1.2816,
       "projectProjectionIndexMs": 0.000213,
       "highlightLegacyMs": 0.001999,
-      "highlightFastMs": 8.5e-05,
+      "highlightFastMs": 0.000085,
       "highlightLegacyAllocBytes": 2808,
       "highlightFastAllocBytes": 64,
       "quickCountsScanMs": 1.4592,
-      "quickCountsO1Ms": 9.7e-06
+      "quickCountsO1Ms": 0.0000097,
+      "taskLookupScanMs": 0.3648,
+      "taskLookupIndexedMs": 0.0000842
     }
   },
   "$r64Phase2": "写路径本地增量补丁门禁：20k/100k 本地创建刷新相对整快照重拉耗时 ≥1000×、分配字节 ≥1000×；本地删除分配字节 ≥1000×且耗时 ≥50×；源码守卫覆盖写路径禁止 reload。",
@@ -461,5 +493,6 @@
   "$r68Phase3": "搜索索引槽位化压缩：posting Vec<i64> → Vec<u32> 槽位（slot_for_index / index_for_slot / free_slots），swap_remove 只改映射不重写 posting，构建期复用 grams 临时缓冲；100k searchIndexBytes 19,389,688→10,484,692（-45.9%）、searchIndexBuildMs 196.2→101.4ms（-48.3%），searchIndexSpeedup 20k 3053× / 100k 19345×；源码守卫锁定 u32 槽位与 grams 复用。",
   "$r69Phase3": "列表投影行模型紧凑化（ListRow 段头装箱，枚举 16B 级）：100k listProjectionAllocBytes 6,088,848→2,728,720（-55.2%）、20k 1,139,344→467,216（-59.0%）、1k 58,864→25,136（-57.3%）。搜索索引 GramHasher（u64 二元组键折叠高低 32 位 + Fx rotate-multiply）：100k searchIndexBuildMs 101.441→92.851（-8.5%）、searchIndexQueryMs 0.000718→0.000468（-34.8%），searchIndexBytes 不变；源码守卫锁定段头装箱与 GramMap/GramHasher。",
   "$r70Phase3": "标签反查索引门禁：Snapshot 新增 label_task_index（标签 id → 升序快照下标）与本地差量维护（insert/remove swap_remove 搬移/attach/detach/remove_label_local）；build_list_projection_indexed 增加 extra_candidates，与关键词倒排索引取较短候选集；标签筛选查询对照全表逐任务扫 task_label_index（稀有标签命中 3 条）20k 0.9438→0.00002ms 47,190× / 100k 7.3462→0.0000237ms 309,966×，索引查找 0 分配；端到端标签候选投影 100k 19.3997→0.006003ms 3,232×（20k 377×，未设 20k 门禁）；源码守卫锁定 label_task_index/label_task_indices/extra_candidates 与 queries 候选路径。",
-  "$r79Phase1": "侧栏「我的一天 / 计划内」计数 O(1) 门禁（2027-01-01）：quickCountsScanMs 为 logic::special_quick_view_counts 全表扫描基线，quickCountsO1Ms 为 Snapshot 增量字段读取；两项均为本机 dev profile（deps opt-level=3）1000/20000/100000 实测（20k 38,857× / 100k 150,433×，相对倍率不依赖构建档位），其余既有指标沿用 release 基线。"
+  "$r79Phase1": "侧栏「我的一天 / 计划内」计数 O(1) 门禁（2027-01-01）：quickCountsScanMs 为 logic::special_quick_view_counts 全表扫描基线，quickCountsO1Ms 为 Snapshot 增量字段读取；两项均为本机 dev profile（deps opt-level=3）1000/20000/100000 实测（20k 38,857× / 100k 150,433×，相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
+  "$r80Phase1": "任务按 id 查找门禁（2027-01-01）：taskLookupScanMs 为旧全表 tasks.iter().find（表尾命中最坏情形），taskLookupIndexedMs 为 Snapshot::task（task_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 536× / 100k 4,332×；own crate 未优化放大 O(1) 查找固定开销，100k 硬门禁 ≥1000×，20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。"
 }

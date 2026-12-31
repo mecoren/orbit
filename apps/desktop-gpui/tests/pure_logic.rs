@@ -6855,3 +6855,43 @@ fn calendar_month_and_year_view_adapt_to_short_viewport() {
         assert!(!density.lunar || density.dots);
     }
 }
+
+#[test]
+fn snapshot_task_lookup_matches_linear_scan_across_local_writes() {
+    let mut snapshot = orbit_gpui::service::Snapshot::default();
+    for id in [7_i64, 11, 13, 19] {
+        snapshot.insert_task_local(local_item(id, 0, None), &[], None, 0);
+    }
+    let assert_matches = |snapshot: &orbit_gpui::service::Snapshot| {
+        for id in [7_i64, 11, 13, 19, 404] {
+            let expected = snapshot
+                .tasks
+                .iter()
+                .find(|task| task.id == id)
+                .map(|task| task.id);
+            assert_eq!(
+                snapshot.task(id).map(|task| task.id),
+                expected,
+                "Snapshot::task 必须与线性扫描逐项一致（id={id}）"
+            );
+        }
+    };
+    assert_matches(&snapshot);
+    assert!(snapshot.task(11).is_some());
+    assert!(snapshot.task(404).is_none());
+
+    // 替换：内容变化后下标表仍指向同一行。
+    let mut replaced = snapshot.task(13).cloned().expect("task 13");
+    replaced.title = "替换后的标题".into();
+    snapshot.replace_task_local(replaced, 0);
+    assert_eq!(
+        snapshot.task(13).map(|task| task.title.as_str()),
+        Some("替换后的标题")
+    );
+    assert_matches(&snapshot);
+
+    // 删除：摘除后查不到，其余行下标不串位。
+    assert!(snapshot.remove_task_local(11, 0).is_some());
+    assert!(snapshot.task(11).is_none());
+    assert_matches(&snapshot);
+}
