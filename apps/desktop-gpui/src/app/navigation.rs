@@ -724,6 +724,25 @@ impl OrbitApp {
         );
         cx.notify();
     }
+    /// 命令面板切换「减弱动态效果」：按当前生效值取反并写入本机设置，即时作用于全局动效。
+    pub(super) fn toggle_reduce_motion(&mut self, cx: &mut Context<Self>) {
+        let next = !theme::reduced_motion();
+        theme::set_reduced_motion_override(Some(next));
+        cx.set_reduce_motion(theme::reduced_motion());
+        let mut settings = settings::load();
+        settings.reduce_motion = Some(next);
+        settings::save_debounced(&settings);
+        self.push_toast(
+            if next {
+                "已开启减弱动态效果"
+            } else {
+                "已关闭减弱动态效果"
+            },
+            crate::ui::toast::ToastKind::Info,
+            cx,
+        );
+        cx.notify();
+    }
     /// 指定排序键（页签栏「⋯」菜单里的六档单选；与 React SortMenu 同语义）。
     pub(super) fn set_sort_key(&mut self, key: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort_key = key;
