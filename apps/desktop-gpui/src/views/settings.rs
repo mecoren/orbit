@@ -435,6 +435,14 @@ pub struct SettingsPage {
     csv_import_busy: bool,
     /// 立即备份在途：`Some(upload_cloud)` 表示哪一枚按钮正在导出（两按钮共享重入守卫）。
     backup_exporting: Option<bool>,
+    /// 明文导出在途：`Some(csv)` 表示哪一枚按钮正在导出（共享重入守卫）。
+    plaintext_exporting: Option<bool>,
+    /// ICS 导出在途（按钮转圈 + 重入守卫）。
+    ics_exporting: bool,
+    /// 未引用附件扫描在途。
+    unused_scanning: bool,
+    /// 未引用附件清理在途。
+    unused_cleaning: bool,
     /// 可取消导入任务的 id 与最近一次进度快照（F25）。
     csv_job_id: Option<String>,
     csv_job: Option<orbit_core::api::csv_import_api::ImportJobStatus>,
@@ -903,6 +911,10 @@ impl SettingsPage {
             csv_import_preview: None,
             csv_import_busy: false,
             backup_exporting: None,
+            plaintext_exporting: None,
+            ics_exporting: false,
+            unused_scanning: false,
+            unused_cleaning: false,
             csv_job_id: None,
             csv_job: None,
             sync_ledger: None,
@@ -1861,6 +1873,9 @@ impl SettingsPage {
 
     /// 明文导出 JSON / CSV：先选保存路径，再在后台读库并写文件。
     fn export_plaintext(&mut self, csv: bool, cx: &mut Context<Self>) {
+        if self.plaintext_exporting.is_some() {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -1880,6 +1895,8 @@ impl SettingsPage {
         let label = extension.to_uppercase();
         let write_path = path.clone();
         let exclude_deleted = self.export_exclude_deleted;
+        self.plaintext_exporting = Some(csv);
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
@@ -1891,6 +1908,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.plaintext_exporting = None;
                 match result {
                     Ok((counts, bytes)) => {
                         let rows: usize = counts.values().sum();
@@ -1910,6 +1928,9 @@ impl SettingsPage {
 
     /// 导出 ICS（VTODO 日历）：先选保存路径，再在后台生成内容并写文件。
     fn export_ics(&mut self, cx: &mut Context<Self>) {
+        if self.ics_exporting {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -1925,6 +1946,8 @@ impl SettingsPage {
         };
         let handle = self.service.clone();
         let write_path = path.clone();
+        self.ics_exporting = true;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
                 .spawn(async move {
@@ -1936,6 +1959,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.ics_exporting = false;
                 match result {
                     Ok(bytes) => {
                         this.section_message =
@@ -4309,10 +4333,15 @@ impl SettingsPage {
 
     /// 扫描未引用附件（账本行无存活任务关联；只读），清单供逐项勾选清理。
     fn scan_unused_attachments(&mut self, cx: &mut Context<Self>) {
+        if self.unused_scanning || self.unused_cleaning {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
         let handle = self.service.clone();
+        self.unused_scanning = true;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let loaded = handle
                 .spawn(async move {
@@ -4324,6 +4353,7 @@ impl SettingsPage {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
             this.update(cx, |this, cx| {
+                this.unused_scanning = false;
                 match loaded {
                     Ok(rows) => {
                         let count = rows.len();
@@ -4378,7 +4408,7 @@ impl SettingsPage {
 
     /// 发起删除：先记下待删 hash 并展开行内二次确认。
     fn request_clean_unused(&mut self, hashes: Vec<String>, cx: &mut Context<Self>) {
-        if hashes.is_empty() {
+        if hashes.is_empty() || self.unused_cleaning || self.unused_scanning {
             return;
         }
         self.pending_unused = Some(hashes);
@@ -4389,6 +4419,9 @@ impl SettingsPage {
 
     /// 删除确认的未引用附件（执行时 core 复核关联，避免过期清单误删活跃附件）。
     fn clean_unused_attachments(&mut self, cx: &mut Context<Self>) {
+        if self.unused_cleaning || self.unused_scanning {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -4408,6 +4441,8 @@ impl SettingsPage {
             .to_string_lossy()
             .into_owned();
         let removing = hashes.clone();
+        self.unused_cleaning = true;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let cleaned = handle
                 .spawn(async move {
@@ -4423,6 +4458,7 @@ impl SettingsPage {
                 .map_err(|error| error.to_string())
                 .and_then(|result| result);
             this.update(cx, |this, cx| {
+                this.unused_cleaning = false;
                 match cleaned {
                     Ok(count) => {
                         this.section_message = Some(format!("已清理 {count} 个未引用附件"));
@@ -7034,10 +7070,12 @@ impl SettingsPage {
                         })
                         .when(!self.confirm_clean_unused, |row| {
                             row.child(
-                                widgets::button(
+                                widgets::button_busy(
                                     p,
                                     "settings-unused-scan",
                                     "扫描",
+                                    "扫描中…",
+                                    self.unused_scanning,
                                     ButtonKind::Ghost,
                                 )
                                 .on_click(cx.listener(
@@ -7050,10 +7088,12 @@ impl SettingsPage {
                                 unused_count.is_some_and(|count| count > 0),
                                 |row| {
                                     row.child(
-                                        widgets::button(
+                                        widgets::button_busy(
                                             p,
                                             "settings-unused-clean-selected",
                                             format!("删除选中（{unused_selected}）"),
+                                            "清理中…",
+                                            self.unused_cleaning,
                                             ButtonKind::DangerGhost,
                                         )
                                         .on_click(
@@ -7065,10 +7105,12 @@ impl SettingsPage {
                                         ),
                                     )
                                     .child(
-                                        widgets::button(
+                                        widgets::button_busy(
                                             p,
                                             "settings-unused-clean",
                                             "全部删除",
+                                            "清理中…",
+                                            self.unused_cleaning,
                                             ButtonKind::DangerGhost,
                                         )
                                         .on_click(
@@ -7109,30 +7151,38 @@ impl SettingsPage {
                                 .child("导出全部业务表（不含附件内容）"),
                         )
                         .child(
-                            widgets::button(
+                            widgets::button_busy(
                                 p,
                                 "export-plaintext-json",
                                 "JSON",
+                                "导出中…",
+                                self.plaintext_exporting == Some(false),
                                 ButtonKind::Secondary,
                             )
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, _window, cx| {
-                                    this.pending_plaintext_export = Some(false);
-                                    cx.notify();
+                                    if this.plaintext_exporting.is_none() {
+                                        this.pending_plaintext_export = Some(false);
+                                        cx.notify();
+                                    }
                                 },
                             )),
                         )
                         .child(
-                            widgets::button(
+                            widgets::button_busy(
                                 p,
                                 "export-plaintext-csv",
                                 "CSV",
+                                "导出中…",
+                                self.plaintext_exporting == Some(true),
                                 ButtonKind::Secondary,
                             )
                             .on_click(cx.listener(
                                 |this, _: &ClickEvent, _window, cx| {
-                                    this.pending_plaintext_export = Some(true);
-                                    cx.notify();
+                                    if this.plaintext_exporting.is_none() {
+                                        this.pending_plaintext_export = Some(true);
+                                        cx.notify();
+                                    }
                                 },
                             )),
                         )
@@ -7225,10 +7275,17 @@ impl SettingsPage {
                                 .child("ICS VTODO，可导入系统日历"),
                         )
                         .child(
-                            widgets::button(p, "export-ics", "ICS", ButtonKind::Secondary)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.export_ics(cx)
-                                })),
+                            widgets::button_busy(
+                                p,
+                                "export-ics",
+                                "ICS",
+                                "导出中…",
+                                self.ics_exporting,
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.export_ics(cx)
+                            })),
                         ),
                 ),
             )
