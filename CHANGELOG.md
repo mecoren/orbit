@@ -30,7 +30,7 @@
 - **弹层程序化关闭退场**：`OrbitOverlayState` 为每层下发 `OrbitOverlayLayer`，`OrbitSheet` 登记 `show=false` 动画关闭入口；按钮/选择行/确认回调调用 `overlay.dismiss()` 不再瞬时摘层，先播 Miuix 退场动画，结束后按层 id 收口（不误摘退场窗内新压入的顶层）；新增 `closingLayers` 保持同步栈口径，连续 `dismiss()` 一次推进一层（快速添加「更多 → 全屏」连续关两层）。
 - **居中浮层进出场**：新增 `OrbitModalPresence`（220ms decelerate 淡入 / 150ms accelerate 退场，`graphicsLayer` 绘制阶段读进度不逐帧重组）与 `Modifier.orbitModalCard`（96%→100% 缩放 + 12dp 上浮）；命令面板与快捷键帮助接入，减弱动效直落终态。
 - **回归用例**：新增 `Round49InteractionUiTest` 4 例（弹层退场保留层、新层保留、居中浮层退场、连续 dismiss 两层）；定向回归 `Round27ListUiTest`（快速添加全屏链路）、`Round39CommandPaletteUiTest`、`CsvImportSheetTest`、`PlanDaySheetTest`、`Round28InteractionUiTest`、`Round38MotionUiTest`、`OrbitUiSmokeTest` 全绿。
-- **验证**：`style-check` / `ktlint-check` / `parity-check` / `token-parity` 85/85 / `release-readiness` / `parity-report` 14/14 通过；全量 `desktopTest --rerun-tasks` **520/520**（0 fail / 0 skip）；详见 `apps/mobile-cmp/docs/PLAN-2026-12-31-round49.md`。
+- **验证**：`style-check` / `ktlint-check` / `parity-check` / `token-parity` 85/85 / `release-readiness` / `parity-report` 14/14 通过；全量 `desktopTest --rerun-tasks` **520/520**（0 fail / 0 skip，145 suites）；`:androidApp:assembleDebug` 成功（APK 21,445,507 B）；详见 `apps/mobile-cmp/docs/PLAN-2026-12-31-round49.md`。
 
 ### GPUI R78：剩余异步操作在途态与悬停反馈补齐（2026-12-31）
 
