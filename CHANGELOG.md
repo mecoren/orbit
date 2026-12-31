@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI R75：浮层非阻塞退场与 Toast 平滑重排深化（2026-12-31）
+
+- **三主浮层非阻塞退场**：命令面板 / 全局搜索 / 新建抽屉原先关闭当帧直接摘除（1 帧瞬切，与入场不对称）；新增 `motion::overlay_exit_pose`（120ms，opacity/scrim 线性淡出 + Center 上收 4px / Drawer 右收 12px，`ExitKind` 曲线统一）。关闭时交互立即生效（当帧 `is_open=false`、释放 `intercept_keystrokes`、清草稿并发 `Closed` 或 `restore_root_focus`、业务命令立即执行），视觉残影由纯静态快照 `render_exit_ghost` 承担（零 id/role/occlude/监听器/hover/focus_trap/track_scroll/输入实体，点击与滚轮穿透底层，仅残影在场时 `request_animation_frame` 标脏本浮层 Entity）。
+- **重入竞态守卫**：三浮层引入 `leave_seq` 代次令牌（`open`/`close` 递增，`open` 清旧残影；后台关闭定时器仅当 `leave_seq` 未变且仍在退场时才摘层），修复 120ms 窗口内重开或交叉打开被旧定时器误拆。
+- **Toast 精确退场与连续槽位收起**：`LEAVE_DURATION_MS` 对齐 `motion::EXIT`（120ms，替换 167ms 硬编码）；`dismiss`/溢出/停留到期统一走 `begin_leave_by_id` + 精确 120ms 移除定时器，`advance_dwell_reporting` 只扣非退场未悬停卡，退场卡去 `occlude`/hover/click 与旧 `toast-out` 双动画；实测高度驱动退场槽 `h(h0*slot)` + 负下边距抵消 8px 间距连续收起，内层右滑 24px 淡出，消除「淡出后空盒停留再瞬跳」。
+- **减少动效零残影**：开启减少动效时不设 `leaving_at`（浮层当帧消失）、Toast 当场移除；测试同步 `cx.set_reduce_motion` 修复 `with_animation` 时长归零触发 GPUI NaN 断言的问题。菜单与 Tooltip 关闭仍保持即时，静态终态像素与布局几何不变。
+- **验证**：`cargo fmt --check`、`cargo check --bins --examples` 与 `clippy --lib -D warnings` 全 0（新增测试行段 clippy 告警亦 0）；`pure_logic` **240/240**、`workflow` **4/4**、`ui_behavior` **31/31**（推翻 R74「SQLite 新建库必失败」结论：PowerShell 直跑 + 预建工作区 `TEMP` 即可全过）；`gpui-style-audit` **137/137**，`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 全绿。PrintWindow 逐帧 + onset 锚定实测：面板/搜索/抽屉关闭 4–5 个可视步、跨度 102.5–133.8ms、收敛后相邻差 0.0（减少动效 1 步 0.0ms 零残影）；残影期穿透点击切页、50ms 重开跨旧定时器、脏草稿确认/放弃、Toast 2→1 精确少一条且下方卡不跳位、悬停暂停 5.2s 后移开自动消失、勾选撤销、真实右键菜单/Tooltip/快捷键均实测通过；900×600 与字号 4 横向溢出全 0。工具链真相修正（键盘可正常 SendInput，先前失败为控制台抢前台/置顶遮罩/未建内部焦点/密集 UIA 轮询所致）与边界详见 `docs/79_gpui-r75-motion-exit-audit-2026-12-31.md`。
+
 ### GPUI R74：核心交互走查与动效体系修正（2026-12-31）
 
 - **走查（测试环境实测）**：debug 构建 + 真实鼠标注入（Python ctypes 探针，PrintWindow 截图）在 1280×832 与 900×600 最小窗下走查点击（行选中/详情/勾选完成/视图切换/新建抽屉/⋯ 菜单/四页导航）、悬停（行快捷动作/图标微动效/提示浮层）、滚动、切换（五档视图/页面/日历密度档/详情换任务）、表单、弹层（命令面板/确认框/视图选项）与减弱动效闸门；键盘 `SendInput` 在本会话不能送达 GPUI 窗口，键盘路径由 `ui_behavior` 无头测试覆盖（如实登记）。
