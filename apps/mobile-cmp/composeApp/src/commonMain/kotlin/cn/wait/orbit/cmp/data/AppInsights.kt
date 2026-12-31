@@ -78,28 +78,59 @@ object AppInsightsCalc {
     private fun offerWidget(
         current: ArrayList<Task>,
         task: Task,
-    ) {
-        if (current.size >= cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.LIMIT &&
-            compareWidget(task, current.last()) >= 0
-        ) {
-            return
-        }
-        var index = 0
-        while (index < current.size && compareWidget(current[index], task) <= 0) index++
-        current.add(index, task)
-        if (current.size > cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.LIMIT) {
-            current.removeAt(current.size - 1)
-        }
-    }
+    ) = offerWidgetTop(current, task)
 
     private fun compareWidget(
         a: Task,
         b: Task,
-    ): Int {
-        if (a.priority != b.priority) return b.priority.compareTo(a.priority)
-        val ad = a.dueDate ?: Int.MAX_VALUE
-        val bd = b.dueDate ?: Int.MAX_VALUE
-        if (ad != bd) return ad.compareTo(bd)
-        return a.id.compareTo(b.id)
+    ): Int = compareWidgetOrder(a, b)
+}
+
+/**
+ * 小组件 Top-7 排序口径（第五十轮抽为共享原语）：优先级降序、截止日升序、id 升序。
+ * [AppInsightsCalc.compute] 与仓库增量缓存 `WidgetTopState` 共用，避免两套比较器漂移。
+ */
+internal fun compareWidgetOrder(
+    a: Task,
+    b: Task,
+): Int {
+    if (a.priority != b.priority) return b.priority.compareTo(a.priority)
+    val ad = a.dueDate ?: Int.MAX_VALUE
+    val bd = b.dueDate ?: Int.MAX_VALUE
+    if (ad != bd) return ad.compareTo(bd)
+    return a.id.compareTo(b.id)
+}
+
+/** 有界 Top-7 插入（与 [AppInsightsCalc.compute] 的 `offerWidget` 同口径）。 */
+internal fun offerWidgetTop(
+    current: ArrayList<Task>,
+    task: Task,
+) {
+    val limit = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.LIMIT
+    if (current.size >= limit && compareWidgetOrder(task, current.last()) >= 0) {
+        return
     }
+    var index = 0
+    while (index < current.size && compareWidgetOrder(current[index], task) <= 0) index++
+    current.add(index, task)
+    if (current.size > limit) {
+        current.removeAt(current.size - 1)
+    }
+}
+
+/**
+ * 小组件 Top-7 全量口径：未完成且截止日 <= [today] 的任务按 [compareWidgetOrder]
+ * 取前 7（[AppInsightsCalc.compute] 单遍扫描的等价候选集）。
+ */
+internal fun computeWidgetTop(
+    tasks: List<Task>,
+    today: Int,
+): List<Task> {
+    val out = ArrayList<Task>(8)
+    for (task in tasks) {
+        if (task.inTrash || task.done) continue
+        val due = task.dueDate ?: continue
+        if (due <= today) offerWidgetTop(out, task)
+    }
+    return out
 }
