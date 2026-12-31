@@ -227,6 +227,9 @@ private fun executeCommand(
         CommandId.TOGGLE_HAPTIC -> {
             state.repo.updateSettings { it.copy(hapticFeedback = !it.hapticFeedback) }
         }
+        CommandId.TOGGLE_DIGEST -> {
+            state.repo.updateSettings { it.copy(digestEnabled = !it.digestEnabled) }
+        }
         CommandId.SHORTCUT_HELP -> Unit
         CommandId.GO_TRIAGE -> state.navigate(Screen.Triage)
         CommandId.GO_REVIEW_CENTER -> state.navigate(Screen.ReviewCenter())

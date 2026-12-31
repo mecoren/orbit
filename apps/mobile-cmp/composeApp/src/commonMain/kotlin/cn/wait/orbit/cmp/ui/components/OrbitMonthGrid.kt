@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.lunar.LunarCalendar
 import cn.wait.orbit.cmp.data.model.HolidayEntry
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTransition
 import kotlinx.datetime.LocalDate
 import cn.wait.orbit.cmp.core.time.number
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -118,6 +121,29 @@ fun OrbitMonthGrid(
                                 isWorkday -> colors.warning.copy(alpha = 0.08f)
                                 else -> Color.Transparent
                             }
+                            val dayColor = when {
+                                isToday -> colors.onAccent
+                                isSelected -> colors.accent
+                                col >= 5 -> colors.calendarWeekend
+                                else -> colors.titleText
+                            }
+                            // 第五十一轮：选中日/今日切换时底色、描边与日号色平滑过渡（减弱动效由 orbitTransition 直落终态）。
+                            val colorSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard)
+                            val animatedCellBackground by animateColorAsState(
+                                targetValue = cellBackground,
+                                animationSpec = colorSpec,
+                                label = "month-cell-bg",
+                            )
+                            val animatedBorderColor by animateColorAsState(
+                                targetValue = if (isSelected && !isToday) colors.accent else Color.Transparent,
+                                animationSpec = colorSpec,
+                                label = "month-cell-border",
+                            )
+                            val animatedDayColor by animateColorAsState(
+                                targetValue = dayColor,
+                                animationSpec = colorSpec,
+                                label = "month-cell-day",
+                            )
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -137,25 +163,14 @@ fun OrbitMonthGrid(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(cellShape)
-                                        .background(cellBackground)
-                                        .then(
-                                            if (isSelected && !isToday) {
-                                                Modifier.border(1.5.dp, colors.accent, cellShape)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
+                                        .background(animatedCellBackground)
+                                        .border(1.5.dp, animatedBorderColor, cellShape)
                                         .padding(vertical = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
                                         text = day.toString(),
-                                        color = when {
-                                            isToday -> colors.onAccent
-                                            isSelected -> colors.accent
-                                            col >= 5 -> colors.calendarWeekend
-                                            else -> colors.titleText
-                                        },
+                                        color = animatedDayColor,
                                         fontSize = 19.5.sp,
                                         fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,

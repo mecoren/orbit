@@ -906,6 +906,22 @@ check('第五十轮：insights Top-7 增量缓存 + 触感反馈命令 + 命令�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round50RuntimeTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round50FeatureTest.kt')));
 
+// 第五十一轮：设置页小组件刷新/每日摘要预览 O(1) + 每日摘要命令 + 月历选中过渡
+const r51Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r51Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+const r51Palette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r51PaletteUi = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+const r51MonthGrid = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMonthGrid.kt');
+check('第五十一轮：设置页 O(1) + 每日摘要命令 + 月历选中过渡',
+  r51Repo.includes('fun digestBody(') && r51Repo.includes('fun widgetSnapshot(') &&
+  r51Settings.includes('state.repo.digestBody(') && r51Settings.includes('state.repo.widgetSnapshot(') &&
+  r51Palette.includes('TOGGLE_DIGEST') && r51PaletteUi.includes('CommandId.TOGGLE_DIGEST') &&
+  r51MonthGrid.includes('animateColorAsState') && r51MonthGrid.includes('orbitTransition<Color>') &&
+  r50ScorecardScript.includes('widget refresh speedup below 1000x fails') &&
+  r50ScorecardScript.includes('settings digest speedup below 1000x fails') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round51RuntimeTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round51FeatureTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
