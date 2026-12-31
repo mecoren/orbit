@@ -433,6 +433,8 @@ pub struct SettingsPage {
     csv_import_preset: String,
     csv_import_preview: Option<orbit_core::api::csv_import_api::CsvImportPreview>,
     csv_import_busy: bool,
+    /// 立即备份在途：`Some(upload_cloud)` 表示哪一枚按钮正在导出（两按钮共享重入守卫）。
+    backup_exporting: Option<bool>,
     /// 可取消导入任务的 id 与最近一次进度快照（F25）。
     csv_job_id: Option<String>,
     csv_job: Option<orbit_core::api::csv_import_api::ImportJobStatus>,
@@ -509,6 +511,8 @@ pub struct SettingsPage {
     sync_warning: Option<String>,
     /// 手动同步在途：150ms 轮询 core 进度并刷新文案。
     sync_running: bool,
+    /// 手动「测试连接」在途：防重入并驱动按钮转圈（与 `sync_running` 独立）。
+    sync_testing: bool,
     /// 增量同步历史（最近 20 条）。
     sync_history: Vec<orbit_core::models::business::SyncHistory>,
     /// 当前同步密钥方案（None = 未设置；v1 存量设备可升级）。
@@ -779,6 +783,7 @@ impl SettingsPage {
             security_restart_required: false,
             sync_warning: None,
             sync_running: false,
+            sync_testing: false,
             sync_history: Vec::new(),
             sync_change_open: false,
             sync_old_password,
@@ -897,6 +902,7 @@ impl SettingsPage {
             csv_import_preset: "orbit".into(),
             csv_import_preview: None,
             csv_import_busy: false,
+            backup_exporting: None,
             csv_job_id: None,
             csv_job: None,
             sync_ledger: None,
@@ -3113,6 +3119,9 @@ impl SettingsPage {
 
     /// 测试连接（不落盘）：凭据留空时沿用已存激活配置。
     fn test_sync_connection(&mut self, cx: &mut Context<Self>) {
+        if self.sync_testing {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             self.sync_message = Some("数据库未初始化".into());
             cx.notify();
@@ -3147,6 +3156,7 @@ impl SettingsPage {
         };
         let handle = self.service.clone();
         self.sync_message = Some("正在测试连接…".into());
+        self.sync_testing = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -3154,6 +3164,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.sync_testing = false;
                 this.sync_message = Some(match result {
                     Ok(count) => format!("连接成功：云端根目录 {count} 个对象"),
                     Err(error) => error,
@@ -3206,6 +3217,9 @@ impl SettingsPage {
     /// `[key_mismatch]` 是恢复流程的唯一入口：重输密码无效（密码本身正确，
     /// 是 Data Key 与云端密文不匹配），必须自动展开恢复浮层给出三条出路。
     fn run_sync_now(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.sync_running {
+            return;
+        }
         let (Some(engine), Some(record)) = (self.engine.clone(), self.record.clone()) else {
             self.sync_message = Some("请先保存同步配置".into());
             cx.notify();
@@ -3796,6 +3810,9 @@ impl SettingsPage {
 
     /// 立即导出全量备份到本地 backups/；`upload_cloud` 额外上传云端副本。
     fn export_backup(&mut self, upload_cloud: bool, cx: &mut Context<Self>) {
+        if self.backup_exporting.is_some() {
+            return;
+        }
         let (Some(pool), Some(crypto)) = (self.pool.clone(), self.crypto.clone()) else {
             self.sync_message = Some("数据库未初始化".into());
             cx.notify();
@@ -3813,6 +3830,7 @@ impl SettingsPage {
         } else {
             "备份中…".into()
         });
+        self.backup_exporting = Some(upload_cloud);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -3822,6 +3840,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.backup_exporting = None;
                 match result {
                     Ok(export) => {
                         let size = export.file_size;
@@ -8709,10 +8728,17 @@ impl SettingsPage {
                         .justify_end()
                         .gap(px(SPACE_MD))
                         .child(
-                            widgets::button(p, "sync-test", "测试连接", ButtonKind::Ghost)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.test_sync_connection(cx)
-                                })),
+                            widgets::button_busy(
+                                p,
+                                "sync-test",
+                                "测试连接",
+                                "测试中…",
+                                self.sync_testing,
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.test_sync_connection(cx)
+                            })),
                         )
                         .child(
                             widgets::button(p, "sync-save", "保存配置", ButtonKind::Secondary)
@@ -8721,10 +8747,17 @@ impl SettingsPage {
                                 })),
                         )
                         .child(
-                            widgets::button(p, "sync-run", "立即同步", ButtonKind::Primary)
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.run_sync_now(window, cx)
-                                })),
+                            widgets::button_busy(
+                                p,
+                                "sync-run",
+                                "立即同步",
+                                "同步中…",
+                                self.sync_running,
+                                ButtonKind::Primary,
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.run_sync_now(window, cx)
+                            })),
                         )
                         .child(
                             widgets::button(p, "sync-cancel", "取消同步", ButtonKind::Ghost)
@@ -9257,16 +9290,25 @@ impl SettingsPage {
                     .justify_end()
                     .gap(px(SPACE_MD))
                     .child(
-                        widgets::button(p, "backup-export", "导出本地", ButtonKind::Primary)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.export_backup(false, cx)
-                            })),
+                        widgets::button_busy(
+                            p,
+                            "backup-export",
+                            "导出本地",
+                            "备份中…",
+                            self.backup_exporting == Some(false),
+                            ButtonKind::Primary,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| this.export_backup(false, cx),
+                        )),
                     )
                     .child(
-                        widgets::button(
+                        widgets::button_busy(
                             p,
                             "backup-export-cloud",
                             "导出并上传云端",
+                            "备份中…",
+                            self.backup_exporting == Some(true),
                             ButtonKind::Secondary,
                         )
                         .on_click(cx.listener(

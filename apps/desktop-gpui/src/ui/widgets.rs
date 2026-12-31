@@ -147,6 +147,37 @@ fn button_face(
     )
 }
 
+/// 在途按钮：外观与 [`button`] 同档；`busy = true` 时左侧显示转圈 + `busy_label`，
+/// 读屏标签同步切换。点击重入守卫仍由调用方在 handler 内负责（本原语只做呈现）。
+pub fn button_busy(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    busy_label: impl Into<SharedString>,
+    busy: bool,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    let busy_label: SharedString = busy_label.into();
+    let accessible: SharedString = if busy {
+        busy_label.clone()
+    } else {
+        label.clone()
+    };
+    let spinner_color = match kind {
+        ButtonKind::Primary => palette.on_accent,
+        ButtonKind::Danger | ButtonKind::DangerGhost => palette.danger,
+        ButtonKind::Secondary | ButtonKind::Ghost => palette.ink,
+    };
+    let face = button_face(palette, id, accessible, kind);
+    if busy {
+        face.child(super::spinner::spinner_colored(spinner_color, 14.))
+            .child(busy_label)
+    } else {
+        face.child(label)
+    }
+}
+
 /// 带图标的按钮（图标 14px）。
 ///
 /// Argus widgets.rs 972-977：任何带 glyph 的按钮 hover 都播一次图标动效
