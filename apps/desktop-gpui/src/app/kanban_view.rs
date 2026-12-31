@@ -820,12 +820,12 @@ impl OrbitApp {
                         return card
                             .with_animation(
                                 ("kanban-completion-flash", seq),
+                                // R74：浅底淡出是单调衰减，用一次 ease_out（原先弹簧二次套用）。
                                 Animation::new(motion::duration(std::time::Duration::from_millis(
                                     motion::POP_MS,
                                 )))
-                                .with_easing(motion::spring_ease()),
-                                move |card, delta| {
-                                    let progress = motion::spring_progress(delta);
+                                .with_easing(motion::ease_out()),
+                                move |card, progress| {
                                     let base = selected_bg.unwrap_or_else(|| {
                                         accent.opacity(0.20 * motion::flash_opacity(progress))
                                     });

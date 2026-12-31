@@ -5159,8 +5159,10 @@ impl DetailDrawer {
         scrolled
             .with_animation(
                 ("detail-reveal", reveal_key),
-                Animation::new(Duration::from_millis(motion::REVEAL_TOTAL_MS))
-                    .with_easing(motion::ease_out()),
+                // R74：错峰时钟线性（每项局部进度自带 ease-out）。
+                Animation::new(motion::duration(Duration::from_millis(
+                    motion::REVEAL_TOTAL_MS,
+                ))),
                 move |element, delta| {
                     let local = motion::reveal_progress_or(delta, 0, false);
                     element

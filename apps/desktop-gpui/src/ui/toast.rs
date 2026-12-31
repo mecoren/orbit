@@ -431,8 +431,12 @@ pub fn card(
     } else {
         card.with_animation(
             ("toast-in", id),
-            Animation::new(motion::duration(motion::SLOW)).with_easing(motion::ease_out()),
-            |toast, delta| toast.top(px((1. - delta) * 16.)).opacity(delta),
+            // R74：弹簧单次驱动上浮 + 淡入（260ms），替换 180ms ease_out 的直线升起。
+            motion::spring_animation(motion::TOAST_ENTER_MS),
+            |toast, delta| {
+                let (opacity, lift) = motion::toast_enter(delta);
+                toast.top(px(lift)).opacity(opacity)
+            },
         )
     };
     panel.into_any_element()

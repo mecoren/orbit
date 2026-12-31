@@ -193,10 +193,9 @@ impl OrbitApp {
             .child(card)
             .with_animation(
                 ("view-switch", seq),
-                Animation::new(motion::duration(std::time::Duration::from_millis(
-                    motion::SPRING_MS,
-                )))
-                .with_easing(motion::spring_ease()),
+                // R74：弹簧只取一次（线性时钟 + 闭包内 spring_progress），
+                // 不再给 Animation 挂 spring_ease（二次套用会压到 ~150ms 空转）。
+                motion::spring_animation(motion::SPRING_MS),
                 move |panel, delta| {
                     let progress = motion::spring_progress(delta);
                     // 只做方向轻横移与轻微落位，不把整卡压到 25% 不透明度（旧版整页闪动根因）。

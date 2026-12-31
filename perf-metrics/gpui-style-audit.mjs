@@ -314,7 +314,7 @@ ok(
   /view_switch_dir/.test(app) &&
     /MotionDirection::from_ranks/.test(read("app/navigation.rs")) &&
     /view_switch_dir/.test(read("app/todo_page.rs")) &&
-    /motion::spring_ease\(\)/.test(read("app/todo_page.rs")),
+    /motion::spring_animation\(motion::SPRING_MS\)/.test(read("app/todo_page.rs")),
 );
 ok(
   "日历期间方向转场（仅前后期间方向轻横移；滚轮/切档/今天即时落位）",
@@ -322,7 +322,7 @@ ok(
     /calendar_reveal_dir = -1\./.test(read("app/calendar_view.rs")) &&
     /calendar_reveal_dir = 1\./.test(read("app/calendar_view.rs")) &&
     /CALENDAR_PERIOD_MS/.test(read("app/calendar_view.rs")) &&
-    /motion::spring_ease\(\)/.test(read("app/calendar_view.rs")),
+    /spring_animation\(motion::CALENDAR_PERIOD_MS\)/.test(read("app/calendar_view.rs")),
 );
 {
   const calendarView = read("app/calendar_view.rs");
@@ -352,10 +352,11 @@ ok(
 ok(
   "弹层/搜索/批量条弹簧入场",
   /motion::SPRING_MS/.test(read("views/command_palette.rs")) &&
-    /motion::spring_ease\(\)/.test(read("views/command_palette.rs")) &&
+    /motion::spring_animation\(motion::SPRING_MS\)/.test(read("views/command_palette.rs")) &&
     /motion::SPRING_MS/.test(read("views/search.rs")) &&
-    /motion::spring_ease\(\)/.test(read("views/search.rs")) &&
-    /batch-bar-enter/.test(read("app/cards.rs")),
+    /motion::spring_animation\(motion::SPRING_MS\)/.test(read("views/search.rs")) &&
+    /batch-bar-enter/.test(read("app/cards.rs")) &&
+    /motion::spring_animation\(motion::SPRING_MS\)/.test(read("app/cards.rs")),
 );
 ok(
   "完成反馈（勾选弹跳 + 行闪底，仅单条完成且受减弱动效闸门约束）",
@@ -365,6 +366,59 @@ ok(
     /completion-flash/.test(read("app/task_row.rs")) &&
     /reduced_motion\(\)/.test(read("app/task_row.rs")),
 );
+{
+  // R74 动效审计：弹簧只取一次 + 浮层入场姿态（菜单/提示/对话框/Toast）+ 错峰线性时钟。
+  const srcDir = path.join(SRC);
+  const rsFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".rs")) rsFiles.push(full);
+    }
+  };
+  walk(srcDir);
+  const doubleSpring = rsFiles.filter((file) => {
+    if (file.endsWith(path.join("ui", "motion.rs"))) return false;
+    return fs.readFileSync(file, "utf8").includes("with_easing(motion::spring_ease())");
+  });
+  ok(
+    "R74 弹簧单次取用（无 with_easing(spring_ease) 二次套用，统一走 spring_animation）",
+    doubleSpring.length === 0,
+    doubleSpring.map((file) => path.relative(SRC, file)).join(","),
+  );
+  const menuSrc = read("ui/menu.rs");
+  const tooltipSrc = read("ui/tooltip.rs");
+  const overlaysSrc = read("app/overlays.rs");
+  const toastSrc = read("ui/toast.rs");
+  ok(
+    "R74 浮层入场姿态（菜单上浮 / 提示淡入 / 对话框落位 / Toast 弹簧）",
+    /orbit-menu-enter/.test(menuSrc) &&
+      /menu_enter_offset\(delta\)/.test(menuSrc) &&
+      /motion::MENU_ENTER_MS/.test(menuSrc) &&
+      /tooltip-enter/.test(tooltipSrc) &&
+      /motion::tooltip_enter\(delta\)/.test(tooltipSrc) &&
+      /TOOLTIP_ENTER_MS/.test(tooltipSrc) &&
+      /motion::dialog_rise\(pose\.scale\)/.test(overlaysSrc) &&
+      /ENTER_SCALE_MS/.test(overlaysSrc) &&
+      /spring_animation\(motion::TOAST_ENTER_MS\)/.test(toastSrc) &&
+      /motion::toast_enter\(delta\)/.test(toastSrc) &&
+      /r74_overlay_enter_poses_and_single_spring_clock/.test(pureLogic),
+  );
+  ok(
+    "R74 错峰揭示线性时钟（缓动只加在单项局部进度上）",
+    !/REVEAL_TOTAL_MS\)\)\s*\.with_easing/.test(read("views/stats.rs")) &&
+      !/REVEAL_TOTAL_MS,?\s*\)?\)?\s*\.with_easing/.test(read("views/detail.rs")) &&
+      /reveal_ease\(local\)/.test(read("views/stats.rs")) &&
+      /pub fn reveal_ease/.test(read("ui/motion.rs")),
+  );
+  ok(
+    "R74 日历密度档切换轻落位（cal-mode-switch + switch_reveal）",
+    /calendar_mode_seq/.test(app) &&
+      /cal-mode-switch/.test(read("app/calendar_view.rs")) &&
+      /switch_reveal\(progress\)/.test(read("app/calendar_view.rs")),
+  );
+}
 ok(
   "命令面板 2.0（模糊匹配/跨会话记忆/34 命令/设置分区直达）",
   /pub const ALL: \[Command; 34\]/.test(read("views/command_palette.rs")) &&

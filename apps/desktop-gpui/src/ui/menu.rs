@@ -38,7 +38,7 @@ const ICON_CELL: f32 = 64.;
 const ICON_BTN_H: f32 = 44.;
 const ICON_GAP: f32 = 2.;
 const MARGIN: f32 = 8.;
-const ENTER_MS: u64 = 80;
+const ENTER_MS: u64 = motion::MENU_ENTER_MS;
 /// 打开落位尺寸比例：Arke 菜单只淡入不缩放。
 const ENTER_SCALE: f32 = 1.;
 const SUBMENU_DELAY_MS: u64 = 180;
@@ -1616,13 +1616,17 @@ impl MenuHost {
         } else {
             card = card.children(rows);
         }
-        // Argus `flyout-in`：167ms 纯淡入（缩放只参与落位计算，不改卡面尺寸）。
-        // 减少动效时 duration 归零，直接落定（Argus menus.rs reduce 分支同口径）。
+        // R74：淡入 + 4px 上浮（140ms ease_out）；原来 80ms 纯淡入像「突然出现」。
+        // 卡面是绝对定位（top = origin.y），这里必须写 `origin.y + 偏移`——直接
+        // `.top(偏移)` 会把绝对落位覆盖成贴顶。减少动效时 duration 归零直接落定。
         card.with_animation(
             ("orbit-menu-enter", seq),
             Animation::new(motion::duration(Duration::from_millis(ENTER_MS)))
                 .with_easing(motion::ease_out()),
-            move |card, delta| card.opacity(delta),
+            move |card, delta| {
+                card.opacity(delta)
+                    .top(origin.y + px(motion::menu_enter_offset(delta)))
+            },
         )
         .into_any_element()
     }

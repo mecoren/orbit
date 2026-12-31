@@ -15,8 +15,8 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Role, ScrollHandle, SharedString, Subscription, Window, div, px,
+    AnimationExt as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Role,
+    ScrollHandle, SharedString, Subscription, Window, div, px,
 };
 
 use crate::theme::Palette;
@@ -952,10 +952,8 @@ impl Render for CommandPalette {
                     )
                     .with_animation(
                         "command-panel-enter",
-                        Animation::new(motion::duration(std::time::Duration::from_millis(
-                            motion::SPRING_MS,
-                        )))
-                        .with_easing(motion::spring_ease()),
+                        // R74：弹簧单次取用（线性时钟 + 闭包内 spring_progress）。
+                        motion::spring_animation(motion::SPRING_MS),
                         |panel, delta| {
                             let progress = motion::spring_progress(delta);
                             panel

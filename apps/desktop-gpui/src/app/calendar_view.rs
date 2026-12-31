@@ -115,8 +115,36 @@ impl OrbitApp {
         // 工具栏与今日条保持静止，不参与切换动画；只有内容卡片可能做无淡入的方向轻横移。
         // dir == 0 表示即时切换（滚轮翻页 / 子模式切换 / 回到今天），不再整页淡入闪现。
         let dir = self.calendar_reveal_dir;
-        let body: AnyElement = if dir == 0. || crate::theme::reduced_motion() {
+        let body: AnyElement = if crate::theme::reduced_motion() {
             card
+        } else if dir == 0. {
+            // R74：密度档切换（月/周/时间轴/年/议程）内容区不再硬切——160ms 轻落位
+            // （0.60→1.0 不透明度 + 4px 上移，与详情换任务/设置换分区同档）；
+            // 滚轮翻页 / 回到今天不递增 mode_seq，仍即时落位。
+            if self.calendar_mode_seq == 0 {
+                card
+            } else {
+                let key = format!("cal-mode-switch-{}", self.calendar_mode_seq);
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(card)
+                    .with_animation(
+                        ElementId::Name(key.into()),
+                        Animation::new(motion::duration(std::time::Duration::from_millis(
+                            motion::SWITCH_MS,
+                        ))),
+                        |element, progress| {
+                            let (opacity, offset) = motion::switch_reveal(progress);
+                            element.opacity(opacity).top(px(offset))
+                        },
+                    )
+                    .into_any_element()
+            }
         } else {
             let (mode, anchor) = match self.calendar_sub_mode {
                 CalendarSubMode::Month => ("month", self.calendar_month),
@@ -138,10 +166,8 @@ impl OrbitApp {
                 .child(card)
                 .with_animation(
                     ElementId::Name(reveal_key.into()),
-                    Animation::new(motion::duration(std::time::Duration::from_millis(
-                        motion::CALENDAR_PERIOD_MS,
-                    )))
-                    .with_easing(motion::spring_ease()),
+                    // R74：弹簧单次取用（线性时钟 + 闭包内 spring_progress）。
+                    motion::spring_animation(motion::CALENDAR_PERIOD_MS),
                     move |element, delta| {
                         let progress = motion::spring_progress(delta);
                         element.left(px(motion::slide_only_offset(
@@ -442,6 +468,10 @@ impl OrbitApp {
                     .child(widgets::glyph(icon, 14.))
                     .child(mode.label())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if this.calendar_sub_mode != mode {
+                            // R74：切档递增代次，内容区播一次轻落位（见 calendar_card）。
+                            this.calendar_mode_seq = this.calendar_mode_seq.wrapping_add(1);
+                        }
                         this.calendar_sub_mode = mode;
                         // 切档即时落位：不继承上一次翻页方向，避免重播横移/淡入。
                         this.calendar_reveal_dir = 0.;

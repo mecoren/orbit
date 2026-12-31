@@ -1069,6 +1069,9 @@ pub struct OrbitApp {
     view_switch_dir: motion::MotionDirection,
     /// 日历期间切换方向：0 = 初始/今天（沿用淡入落位），±1 = 前/后期间横向滑入。
     calendar_reveal_dir: f32,
+    /// 日历密度档（月/周/时间轴/年/议程）切换代次：内容区播一次 `switch_reveal`
+    /// 轻过渡（R74：原先子模式切换完全即时，分段钮在滑、内容却硬切）。
+    calendar_mode_seq: u64,
     /// 最近一次完成的单条任务（id, 时刻, 递增序号）：用于完成行闪底与勾选弹跳。
     recent_completion: Option<(i64, std::time::Instant, u64)>,
     completion_seq: u64,
@@ -1711,6 +1714,7 @@ impl OrbitApp {
             view_switch_seq: 0,
             view_switch_dir: motion::MotionDirection::Forward,
             calendar_reveal_dir: 0.,
+            calendar_mode_seq: 0,
             recent_completion: None,
             completion_seq: 0,
             pending_flip: None,

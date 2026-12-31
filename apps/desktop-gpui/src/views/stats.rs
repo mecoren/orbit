@@ -695,11 +695,13 @@ fn grow_bar(ratio: f32, height: f32, color: Hsla, id: String, epoch: u64) -> Any
         .bg(color)
         .with_animation(
             ElementId::Name(format!("stat-bar-{epoch}-{id}").into()),
-            Animation::new(Duration::from_millis(motion::REVEAL_TOTAL_MS))
-                .with_easing(motion::ease_out()),
+            // R74：错峰时钟线性，缓动只加在单项局部进度上（见 motion::reveal_ease）。
+            Animation::new(motion::duration(Duration::from_millis(
+                motion::REVEAL_TOTAL_MS,
+            ))),
             move |el, delta| {
                 let local = motion::reveal_progress_or(delta, 0, false);
-                el.w(relative(ratio * local))
+                el.w(relative(ratio * motion::reveal_ease(local)))
             },
         )
         .into_any_element()
@@ -713,8 +715,10 @@ fn reveal_card(epoch: u64, id: &'static str, index: usize, element: Div) -> AnyE
     element
         .with_animation(
             ElementId::Name(format!("stat-reveal-{epoch}-{id}").into()),
-            Animation::new(Duration::from_millis(motion::REVEAL_TOTAL_MS))
-                .with_easing(motion::ease_out()),
+            // R74：错峰时钟线性（每项局部进度自带 ease-out）。
+            Animation::new(motion::duration(Duration::from_millis(
+                motion::REVEAL_TOTAL_MS,
+            ))),
             move |el, delta| {
                 let local = motion::reveal_progress_or(delta, index, false);
                 el.opacity(motion::reveal_opacity(local))

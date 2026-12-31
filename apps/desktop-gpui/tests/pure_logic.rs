@@ -6533,3 +6533,85 @@ fn spinner_geometry_clamps_tiny_sizes() {
         assert!(x.is_finite() && y.is_finite());
     }
 }
+
+/// R74 动效审计：浮层入场姿态纯函数 + 弹簧/错峰揭示的「只取一次缓动」口径。
+///
+/// 背景：R67–R73 的 9 处弹簧动画同时挂了 `with_easing(spring_ease())` 又在闭包
+/// 里调 `spring_progress(delta)`，等于把弹簧套了两次——约 150ms 就撞到终值，
+/// 280ms 动画的后 ~130ms 空转；错峰揭示同样把 `ease_out` 套在总体时钟上，
+/// 全部条目在 ~40% 时长内播完。这里锁住修正后的口径。
+#[test]
+fn r74_overlay_enter_poses_and_single_spring_clock() {
+    use orbit_gpui::ui::motion::{
+        DIALOG_RISE_PX, MENU_ENTER_MS, NUDGE, REVEAL_TOTAL_MS, STAGGER_MAX_MS, TOAST_ENTER_MS,
+        TOAST_LIFT_PX, TOOLTIP_ENTER_MS, TOOLTIP_RISE_PX, dialog_rise, menu_enter_offset,
+        reveal_ease, reveal_offset, reveal_opacity, reveal_progress, spring_progress, toast_enter,
+        tooltip_enter,
+    };
+    // 菜单：140ms 淡入 + 4px 上浮。
+    assert_eq!(MENU_ENTER_MS, 140);
+    assert_eq!(menu_enter_offset(0.), NUDGE);
+    assert_eq!(menu_enter_offset(1.), 0.);
+    assert_eq!(menu_enter_offset(2.), 0., "越界进度钳到终态");
+    assert!(menu_enter_offset(0.5) > 0. && menu_enter_offset(0.5) < NUDGE);
+
+    // 提示：110ms 淡入 + 2px 上浮，端点精确。
+    assert_eq!(TOOLTIP_ENTER_MS, 110);
+    assert_eq!(tooltip_enter(0.), (0., TOOLTIP_RISE_PX));
+    assert_eq!(tooltip_enter(1.), (1., 0.));
+    let (opacity, rise) = tooltip_enter(0.5);
+    assert!((0. ..=1.).contains(&opacity) && rise > 0. && rise < TOOLTIP_RISE_PX);
+
+    // 对话框：pose.scale 96%→100% 映射成 8px→0 上浮（与 presence 缩放同曲线）。
+    assert_eq!(dialog_rise(1.), 0.);
+    assert!((dialog_rise(0.96) - DIALOG_RISE_PX).abs() < 1e-4);
+    assert!((dialog_rise(0.98) - DIALOG_RISE_PX / 2.).abs() < 1e-4);
+    assert_eq!(dialog_rise(1.2), 0., "越界上钳到落位");
+    assert_eq!(dialog_rise(0.5), DIALOG_RISE_PX, "越界下钳到起始上浮");
+
+    // Toast：弹簧单次驱动上浮，透明度钳到 0..1（不随过冲越界）。
+    assert_eq!(TOAST_ENTER_MS, 260);
+    assert_eq!(toast_enter(0.), (0., TOAST_LIFT_PX));
+    let (opacity, lift) = toast_enter(1.);
+    assert!((opacity - 1.).abs() < 1e-6 && lift.abs() < 1e-6);
+    let mut peak = 0f32;
+    let mut min_lift = f32::MAX;
+    let mut max_lift = f32::MIN;
+    for step in 0..=100 {
+        let (opacity, lift) = toast_enter(step as f32 / 100.);
+        assert!((0. ..=1.).contains(&opacity), "透明度必须钳在 0..1");
+        peak = peak.max(opacity);
+        min_lift = min_lift.min(lift);
+        max_lift = max_lift.max(lift);
+    }
+    assert!(peak <= 1.0);
+    assert!(max_lift <= TOAST_LIFT_PX);
+    assert!(
+        min_lift < 0.0,
+        "弹簧过冲应在位移上体现（负 lift = 越过落位点）"
+    );
+    assert!(
+        min_lift > -1.0,
+        "过冲位移有界（3.7% × 14px ≈ 0.52px，不产生可见抖动）"
+    );
+
+    // 错峰揭示：线性总体时钟——0.39 时末尾项还没开始，0.4 时首项已大半、末尾刚起步。
+    assert_eq!(reveal_progress(0.39, 11), 0.);
+    assert!(reveal_progress(0.4, 0) > 0.7);
+    assert!(reveal_progress(0.4, 11) < 0.05);
+    assert_eq!(reveal_progress(1., 11), 1.);
+    assert_eq!(reveal_ease(0.), 0.);
+    assert_eq!(reveal_ease(1.), 1.);
+    assert!(reveal_ease(0.5) > 0.5, "ease-out 前半段快于线性");
+    assert_eq!(reveal_opacity(1.3), 1.);
+    assert_eq!(reveal_offset(0.), 6.);
+    assert_eq!(reveal_offset(1.), 0.);
+    assert!(reveal_offset(0.5) < 3., "位移按 ease-out 收敛更快");
+    assert_eq!(STAGGER_MAX_MS + 220, REVEAL_TOTAL_MS);
+
+    // 单次弹簧（280ms 窗）的真实分布：0.2 处约 0.57（双套用时已 1.04），
+    // 0.5 处轻过冲、0.9 处回到终值附近——不再提前撞线空转。
+    assert!(spring_progress(0.2) > 0.5 && spring_progress(0.2) < 0.7);
+    assert!(spring_progress(0.5) > 1.0);
+    assert!((spring_progress(0.9) - 1.).abs() < 0.02);
+}

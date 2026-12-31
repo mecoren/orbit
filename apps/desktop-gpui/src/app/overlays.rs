@@ -982,15 +982,28 @@ where
     if crate::theme::reduced_motion() {
         return card.into_any_element();
     }
+    // R74：入场/退场时长与 `presence::pose` 的缩放窗一致（250/167ms），
+    // 逐帧覆盖整段姿态；闭包里同时应用 8px→0 上浮（映射 pose.scale，
+    // 官方 GPUI 无绘制期缩放，用短距上浮承担同样的「落位」体感）。
     let (anim_id, length) = if presence.is_leaving() {
-        (format!("{id}-out"), motion::duration(motion::FAST))
+        (
+            format!("{id}-out"),
+            motion::duration(std::time::Duration::from_millis(
+                crate::ui::presence::EXIT_SCALE_MS,
+            )),
+        )
     } else {
-        (format!("{id}-in"), motion::duration(motion::SLOW))
+        (
+            format!("{id}-in"),
+            motion::duration(std::time::Duration::from_millis(
+                crate::ui::presence::ENTER_SCALE_MS,
+            )),
+        )
     };
     card.with_animation(anim_id, Animation::new(length), move |card, _delta| {
         let pose = presence.pose();
-        // 官方 GPUI 无绘制期缩放：只应用透明度；缩放边界见 docs/20。
         card.opacity(pose.opacity)
+            .top(px(motion::dialog_rise(pose.scale)))
     })
     .into_any_element()
 }

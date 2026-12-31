@@ -1267,10 +1267,8 @@ impl SearchOverlay {
             .child(footer)
             .with_animation(
                 "search-card-enter",
-                Animation::new(motion::duration(std::time::Duration::from_millis(
-                    motion::SPRING_MS,
-                )))
-                .with_easing(motion::spring_ease()),
+                // R74：弹簧单次取用（线性时钟 + 闭包内 spring_progress）。
+                motion::spring_animation(motion::SPRING_MS),
                 |card, delta| {
                     let progress = motion::spring_progress(delta);
                     card.opacity(0.35 + 0.65 * progress)

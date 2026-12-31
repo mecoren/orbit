@@ -234,9 +234,20 @@ impl Render for TooltipHost {
             .text_color(p.ink)
             .when(state.max_width.is_some(), |tip| tip.whitespace_normal())
             .when(state.max_width.is_none(), |tip| tip.whitespace_nowrap())
-            // Argus/gpui 提示在槽内直接绘制，无入场动画（此前 167ms 淡入既
-            // 偏离参考，又绕过减少动效门）。
+            // R74：提示改为 110ms 淡入 + 2px 上浮（原先瞬显像闪出）；时长走
+            // motion::duration()，减弱动效归零直接落位；消失仍即时（输入即收起）。
             .child(state.text.clone())
+            .with_animation(
+                ("tooltip-enter", state.seq),
+                Animation::new(super::motion::duration(Duration::from_millis(
+                    super::motion::TOOLTIP_ENTER_MS,
+                )))
+                .with_easing(super::motion::ease_out()),
+                move |tip, delta| {
+                    let (opacity, rise) = super::motion::tooltip_enter(delta);
+                    tip.opacity(opacity).top(y + px(rise))
+                },
+            )
             .into_any_element();
         InputDismiss {
             child: tip,

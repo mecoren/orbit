@@ -25,6 +25,15 @@
 
 ## [Unreleased]
 
+### GPUI R74：核心交互走查与动效体系修正（2026-12-31）
+
+- **走查（测试环境实测）**：debug 构建 + 真实鼠标注入（Python ctypes 探针，PrintWindow 截图）在 1280×832 与 900×600 最小窗下走查点击（行选中/详情/勾选完成/视图切换/新建抽屉/⋯ 菜单/四页导航）、悬停（行快捷动作/图标微动效/提示浮层）、滚动、切换（五档视图/页面/日历密度档/详情换任务）、表单、弹层（命令面板/确认框/视图选项）与减弱动效闸门；键盘 `SendInput` 在本会话不能送达 GPUI 窗口，键盘路径由 `ui_behavior` 无头测试覆盖（如实登记）。
+- **系统性缺陷一：弹簧二次套用**——9 处 `Animation::with_easing(spring_ease())` + 闭包内再调 `spring_progress(delta)` 把 280ms 弹簧压到约 150ms 撞终值（0.2 处已 1.04）后空转 ~130ms；新增 `motion::spring_animation(ms)` 线性时钟，9 处（视图切换/日历翻页/批量条/三处完成闪底/勾选弹跳/搜索/命令面板）统一改单次取用；完成闪底改一次 `ease_out`，透明度不随弹簧过冲。
+- **系统性缺陷二：错峰揭示二次缓动**——统计卡/分布条/详情揭示把 `ease_out` 挂在总体时钟上，全部条目 ~40% 时长内播完；改为线性总体时钟 + 单项 `reveal_ease`（`reveal_opacity`/`reveal_offset` 内置 ease-out，分布条用 `reveal_ease(local)`）。
+- **浮层入场姿态**：菜单 80ms 纯淡入 → 140ms 淡入 + 4px 上浮（`menu_enter_offset`，落定帧与原基线逐像素一致）；提示浮层 500ms 延迟后瞬显 → 110ms 淡入 + 2px 上浮（`tooltip_enter`，按 `seq` 重播、消失仍即时）；对话框卡原 83ms 淡到满且动画窗短于姿态窗 → 时长对齐 `presence`（入场 250ms / 退场 167ms）+ `pose.scale` 映射 8px→0 上浮（`dialog_rise`），保留入场未播完即关的续收语义；Toast 入场改 260ms 弹簧单次上浮（`toast_enter`，不透明度不随过冲）。
+- **日历密度档切换轻过渡**：月/周/时间轴/年/议程切换原先完全硬切；新增 `calendar_mode_seq`，仅档位真正变化时在内容区播 160ms `switch_reveal`（滚轮翻页/回到今天保持即时）。
+- **验证**：fmt / check（bins+examples）/ clippy `-D warnings` 0；`pure_logic` **237 passed**（新增 `r74_overlay_enter_poses_and_single_spring_clock`；`master_password_*` 1 条为本机 SQLite 新建库环境项，改动前基线同失败）；`ui_behavior` **29 passed**（菜单上浮首版误覆盖绝对落位被两条 hover 用例抓住后修正）；`workflow` 4 条同因环境项失败（0/4，非本轮引入）；`gpui-style-audit` **129 → 133/133**；`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 全绿；debug exe 89,188,352 B；真实窗口复验与 900×600 响应式复验见 `docs/78`。
+
 ### GPUI R73：最新技术栈核验 / 功能对齐 / UI 优化 / 性能优化（2026-12-31）
 
 - **技术栈**：`gpui` `0.3.0` / `gpui-kit` `1.2.0` 为 2026-12-31 线上最新发布（crates.io 与 GitHub tag/main 版本一致，无更新预发布线），保持精确锁版与全链登记一致。

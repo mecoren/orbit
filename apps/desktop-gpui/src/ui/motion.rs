@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use gpui_kit::base::motion::Transition;
-use gpui_kit::{BoxShadow, Hsla, Pixels, hsla, point, px};
+use gpui_kit::{Animation, BoxShadow, Hsla, Pixels, hsla, point, px};
 
 use crate::theme::{MOTION_FAST, MOTION_SLOW, PAGE_ENTER_SHIFT, reduced_motion};
 
@@ -296,14 +296,29 @@ pub fn reveal_progress_or(overall: f32, index: usize, reduced: bool) -> f32 {
     }
 }
 
-/// 揭示进度 → 不透明度。
-pub fn reveal_opacity(progress: f32) -> f32 {
-    progress.clamp(0., 1.)
+/// 揭示进度 → 局部缓动进度（ease-out，端点精确 0/1）。
+///
+/// 错峰时钟必须是线性总体进度：`Animation` 不挂 easing（挂上会把整批揭示
+/// 压进前 ~40% 时长，错峰几乎看不见——R74 修正），缓动只加在每一项的局部进度上。
+pub fn reveal_ease(progress: f32) -> f32 {
+    let p = progress.clamp(0., 1.);
+    if p <= 0. {
+        0.
+    } else if p >= 1. {
+        1.
+    } else {
+        ease_out()(p).clamp(0., 1.)
+    }
 }
 
-/// 揭示进度 → 纵向起始偏移（px，线性收敛到 0）。
+/// 揭示进度 → 不透明度（单项 ease-out）。
+pub fn reveal_opacity(progress: f32) -> f32 {
+    reveal_ease(progress)
+}
+
+/// 揭示进度 → 纵向起始偏移（px，单项 ease-out 收敛到 0）。
 pub fn reveal_offset(progress: f32) -> f32 {
-    (1. - progress.clamp(0., 1.)) * REVEAL_SHIFT_PX
+    (1. - reveal_ease(progress)) * REVEAL_SHIFT_PX
 }
 
 /// 数值滚动：进度 → 当前值。
@@ -419,6 +434,15 @@ pub fn spring_transition_ms(ms: u64) -> Transition {
     Transition::new(duration(Duration::from_millis(ms))).ease(spring_ease())
 }
 
+/// 弹簧动画时钟（线性时长）：进度只在渲染闭包里用 [`spring_progress`] 取一次。
+///
+/// 不要给返回的 `Animation` 再挂 `.with_easing(spring_ease())`——那会让弹簧
+/// 被二次套用（约 150ms 就撞到终值，余下 ~130ms 空转，R74 审计实测），
+/// 守卫见 `perf-metrics/gpui-style-audit.mjs`「R74 动效审计」。
+pub fn spring_animation(ms: u64) -> Animation {
+    Animation::new(duration(Duration::from_millis(ms)))
+}
+
 /// 方向滑入偏移：进度 0 时位于 `direction * distance`，终态 0。
 pub fn spring_slide_offset(progress: f32, distance: f32, direction: MotionDirection) -> Pixels {
     let p = spring_progress(progress);
@@ -462,4 +486,52 @@ pub const SWITCH_MS: u64 = 160;
 pub fn switch_reveal(progress: f32) -> (f32, f32) {
     let p = progress.clamp(0., 1.);
     (0.60 + 0.40 * p, (1. - p) * 4.)
+}
+
+// ───────────────────────── 浮层入场姿态（R74） ─────────────────────────
+//
+// 官方 GPUI 0.3.0 没有任意子树绘制期缩放（只有 SVG 可变换），浮层的「缩放」
+// 体感改由「短距上浮 + 淡入」承担；每种浮层一个纯函数，`pure_logic` 直接断言，
+// 时长都走 `duration()`，减弱动效归零后直接落终态。
+
+/// 菜单入场时长（毫秒）：140ms 淡入 + 4px 上浮（原 80ms 纯淡入显得生硬）。
+pub const MENU_ENTER_MS: u64 = 140;
+
+/// 菜单入场纵向偏移（px）：进度 0 时在落位点下方 `NUDGE`，进度 1 归零。
+pub fn menu_enter_offset(progress: f32) -> f32 {
+    (1. - progress.clamp(0., 1.)) * NUDGE
+}
+
+/// 提示浮层入场时长（毫秒）。
+pub const TOOLTIP_ENTER_MS: u64 = 110;
+/// 提示浮层上浮距离（px）。
+pub const TOOLTIP_RISE_PX: f32 = 2.;
+
+/// 提示浮层入场姿态：进度 → (不透明度, 纵向偏移 px)。
+pub fn tooltip_enter(progress: f32) -> (f32, f32) {
+    let p = progress.clamp(0., 1.);
+    (p, (1. - p) * TOOLTIP_RISE_PX)
+}
+
+/// 对话框入场/退场上浮距离（px）：`pose.scale` 0.96（SMALL）时上浮 8px，
+/// 落位 1.0 时归零；退场按同一比例回落（与 `presence::pose` 的缩放同步）。
+pub const DIALOG_RISE_PX: f32 = 8.;
+
+/// 由 `presence::pose().scale` 推导纵向落位偏移（px，越界钳到 [0, DIALOG_RISE_PX]）。
+pub fn dialog_rise(scale: f32) -> f32 {
+    let t = ((1. - scale) / 0.04).clamp(0., 1.);
+    t * DIALOG_RISE_PX
+}
+
+/// Toast 入场时长（毫秒）：弹簧单次（`spring_progress`）驱动上浮与淡入。
+pub const TOAST_ENTER_MS: u64 = 260;
+/// Toast 入场上浮距离（px）。
+pub const TOAST_LIFT_PX: f32 = 14.;
+
+/// Toast 入场姿态：进度（线性时钟）→ (不透明度, 上浮 px)。
+///
+/// 位移用弹簧（带 ~3.7% 过冲后自然落位），不透明度钳到 0..1 不跟着过冲。
+pub fn toast_enter(progress: f32) -> (f32, f32) {
+    let p = spring_progress(progress);
+    (p.clamp(0., 1.), (1. - p) * TOAST_LIFT_PX)
 }

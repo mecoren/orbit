@@ -1019,10 +1019,8 @@ impl OrbitApp {
             checkbox
                 .with_animation(
                     ("task-check-pop", seq),
-                    Animation::new(motion::duration(std::time::Duration::from_millis(
-                        motion::POP_MS,
-                    )))
-                    .with_easing(motion::spring_ease()),
+                    // R74：弹簧单次取用（线性时钟 + 闭包内 spring_progress）。
+                    motion::spring_animation(motion::POP_MS),
                     |el, delta| {
                         let progress = motion::spring_progress(delta);
                         let bounce = (motion::pop_scale(progress) - 1.) * 14.;
@@ -1190,12 +1188,12 @@ impl OrbitApp {
             return row
                 .with_animation(
                     ("completion-flash", seq),
+                    // R74：浅底淡出是单调衰减，用一次 ease_out（原先弹簧二次套用）。
                     Animation::new(motion::duration(std::time::Duration::from_millis(
                         motion::POP_MS,
                     )))
-                    .with_easing(motion::spring_ease()),
-                    move |row, delta| {
-                        let progress = motion::spring_progress(delta);
+                    .with_easing(motion::ease_out()),
+                    move |row, progress| {
                         let base = selected_bg.unwrap_or_else(|| {
                             p.accent.opacity(0.20 * motion::flash_opacity(progress))
                         });

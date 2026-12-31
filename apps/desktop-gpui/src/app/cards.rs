@@ -987,10 +987,8 @@ impl OrbitApp {
             ));
         let bar = bar.with_animation(
             "batch-bar-enter",
-            Animation::new(motion::duration(std::time::Duration::from_millis(
-                motion::SPRING_MS,
-            )))
-            .with_easing(motion::spring_ease()),
+            // R74：弹簧单次取用（线性时钟 + 闭包内 spring_progress）。
+            motion::spring_animation(motion::SPRING_MS),
             |bar, delta| {
                 let progress = motion::spring_progress(delta);
                 bar.opacity(0.3 + 0.7 * progress)
