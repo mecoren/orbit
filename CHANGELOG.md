@@ -25,6 +25,20 @@
 
 ## [Unreleased]
 
+### CMP 第五十一轮：设置页小组件刷新 / 每日摘要预览 O(1)、每日摘要命令与月历选中过渡（2027-01-01）
+
+- **运行时性能 6.1**：`OrbitRepository.digestBody(today)` 复用 `homeSummary` 直方图；`widgetSnapshot(today, now)` 复用 `insights` 增量缓存（摘要 + Top-7，仅刷新 `updatedAt`）；`SettingsScreens` 三处热路径（摘要口径提示、通知预览、刷新小组件按钮）改走上述 O(1) 入口，不再在界面层全表扫描 `DigestLogic.body` / `WidgetSnapshotBuilder.build`。
+- **记分板门禁**：新增 `widgetRefreshScanMs/CachedMs/Speedup` 与 `settingsDigestScanMs/O1Ms/Speedup`；20k **15,480×** / 100k **51,002×**（小组件刷新），20k **56,424×** / 100k **29,908×**（每日摘要预览，均 ≥1000× 硬门禁）；`cmp-scorecard` 自检 31→33 项、源码守卫锁定 O(1) 入口且设置页不得回退全表；基线 requiredMetrics 114→120、gates 172→180。
+- **功能与 UI**：命令面板新增 `TOGGLE_DIGEST`「切换每日摘要提醒」命令（动作组，切换 `AppSettings.digestEnabled`）；月历网格选中日/今日切换底色、描边与日号色改 `animateColorAsState` + `orbitTransition(fast, standard)`（减弱动效直落终态，静态几何不变）。
+- **验证**：新增 `Round51RuntimeTest` 2 例、`Round51FeatureTest` 2 例；定向 `Round51FeatureTest` / `Round51RuntimeTest` / `Round39CommandPaletteUiTest` / `OrbitUiSmokeTest` 通过；`parity-check` / `style-check` / `ktlint-check` / `token-parity` 85/85 / `parity-report` 14/14 / `release-readiness` 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-01-round51.md`。
+
+### GPUI R80：任务按 id 查找 O(1)、清除列表筛选命令与搜索选中行淡入（2027-01-01）
+
+- **运行时性能**：`Snapshot` 新增 `task(id)` 走 `task_by_id` 下标表 O(1)，替换 `app/writes` / `app/menus` / `app/calendar_view` / `app.rs` 七处 `tasks.iter().find` 全表线性扫描；`task_by_id` 改用共享轻量 `GramHasher`（补 `write_i64` 快路径，`TaskIdMap` + `with_capacity_and_hasher`）；记分板新增 `taskLookupScanMs` / `taskLookupIndexedMs`，20k **536.5×**（门禁 ≥400×，dev profile 校准）/ 100k **4,332.5×**（门禁 ≥1000×）；`gpui-scorecard` 源码守卫禁止 `app/` 残留线性任务扫描。
+- **功能覆盖**：命令面板新增 `Command::ClearFilters`「清除列表筛选」（36 条，设置与导航组），重置已应用筛选器、状态/优先级/标签工具栏筛选与 Logbook 过滤并提示（幂等）。
+- **UI 表现力**：全局搜索选中行改为强调底色 + 左侧强调条 120ms 淡入（与命令面板 R79 同源，减弱动效直落）。
+- **验证**：`pure_logic` **244 passed / 0 failed**（新增 `snapshot_task_lookup_matches_linear_scan_across_local_writes` 与命令检索断言）；`workflow` 4 passed；`clippy --lib -D warnings` 0；`cargo check --lib / --bins --examples` 与 `cargo fmt -- --check` 通过；`gpui-style-audit` **152/152**；`gpui-scorecard --gate` / `--self-test` 全绿；详见 `docs/84_gpui-r80-three-line-upgrade-2027-01-01.md`。
+
 ### CMP 第五十轮：insights 小组件 Top-7 增量缓存、触感反馈命令与命令面板选中过渡（2027-01-01）
 
 - **运行时性能 6.0**：`OrbitRepository.insights` 改读 `StatsAccumulator.homeSummary(today)`（O(1) 直方图摘要）+ 派生快照内按日 `WidgetTopCache`；派生增量路径 `advanceWidgetTop` 只对变更任务 O(k) 维护（Top-7 成员退出或排序键变化时回退重算），与 `AppInsightsCalc.compute` 逐项一致；`AppInsights.kt` 抽出共享 `compareWidgetOrder` / `offerWidgetTop` / `computeWidgetTop`。
