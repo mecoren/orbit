@@ -785,6 +785,18 @@ ok(
     /\.hover\(move \|style\| style\.border_color\(p\.accent\)\)/.test(matrixSrc),
 );
 
+// ── R79：侧栏「我的一天 / 计划内」计数 O(1) 化 ─────────────────────────────
+const serviceSrc = read("service.rs");
+ok(
+  "R79 侧栏快捷计数 O(1)（Snapshot my_day/planned + quick_view_special_counts）",
+  /pub my_day: i64/.test(serviceSrc) &&
+    /pub planned: i64/.test(serviceSrc) &&
+    /pub fn quick_view_special_counts/.test(serviceSrc) &&
+    /my_day_zero == today_zero/.test(serviceSrc) &&
+    /snapshot\.quick_view_special_counts\(today_zero\)/.test(read("app/queries.rs")) &&
+    /snapshot_quick_view_special_counts_match_full_scan_across_local_writes/.test(pureLogic),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

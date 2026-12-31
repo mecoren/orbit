@@ -169,7 +169,7 @@ impl OrbitApp {
         {
             return counts;
         }
-        let (my_day, planned) = logic::special_quick_view_counts(&snapshot.tasks, today_zero);
+        let (my_day, planned) = snapshot.quick_view_special_counts(today_zero);
         let mut counts = [0i64; 8];
         for (index, view) in QuickView::ALL.iter().enumerate() {
             counts[index] = match view {

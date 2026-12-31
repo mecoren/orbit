@@ -4911,6 +4911,57 @@ fn local_patch_due_index_and_swap_remove_stay_exact() {
 }
 
 #[test]
+fn snapshot_quick_view_special_counts_match_full_scan_across_local_writes() {
+    let today_zero = logic::today_zero();
+    let mut snapshot = orbit_gpui::service::Snapshot::default();
+    let make = |id: i64, done: i32, due: Option<i64>, my_day: Option<i64>| {
+        let mut item = local_item(id, done, due);
+        item.my_day_date = my_day;
+        item
+    };
+    let mut first = make(1, 0, Some(today_zero + 3_600_000), Some(today_zero));
+    let done_my_day = make(2, 1, None, Some(today_zero));
+    let plain = make(3, 0, None, None);
+    let overdue_my_day = make(4, 0, Some(today_zero - 86_400_000), Some(today_zero));
+    for task in [first.clone(), done_my_day, plain.clone(), overdue_my_day] {
+        snapshot.insert_task_local(task, &[], None, 0);
+    }
+    let assert_matches = |snapshot: &orbit_gpui::service::Snapshot| {
+        let expected = logic::special_quick_view_counts(&snapshot.tasks, today_zero);
+        assert_eq!(
+            snapshot.quick_view_special_counts(today_zero),
+            expected,
+            "Snapshot 增量字段必须与全表扫描逐项一致"
+        );
+    };
+    assert_matches(&snapshot);
+    assert_eq!(snapshot.quick_view_special_counts(today_zero), (3, 2));
+
+    // 替换：取消我的一天并完成（MyDay 含已完成，Planned 仅未完成）。
+    first.my_day_date = None;
+    first.done = 1;
+    snapshot.replace_task_local(first.clone(), 0);
+    assert_matches(&snapshot);
+
+    // 替换：计划内任务清截止日。
+    let mut cleared = plain.clone();
+    cleared.due_date = None;
+    snapshot.replace_task_local(cleared, 0);
+    assert_matches(&snapshot);
+
+    // 删除：摘除我的一天任务。
+    snapshot.remove_task_local(4, 0);
+    assert_matches(&snapshot);
+
+    // 跨日：缓存哨兵不匹配时回落全表扫描，口径仍一致。
+    let tomorrow = today_zero + logic::DAY_MS;
+    assert_eq!(
+        snapshot.quick_view_special_counts(tomorrow),
+        logic::special_quick_view_counts(&snapshot.tasks, tomorrow)
+    );
+}
+
+#[test]
 fn summary_task_delta_matches_full_scan_aggregation() {
     let now = 1_767_000_000_000_i64;
     let today_zero = date_utils::start_of_day(now);
