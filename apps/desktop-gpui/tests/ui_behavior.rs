@@ -1865,3 +1865,149 @@ fn kanban_shift_wheel_scrolls_board_horizontally_only(cx: &mut TestAppContext) {
         assert_eq!(f32::from(demo.columns[0].offset().y), 0.);
     });
 }
+
+/// R75：命令面板关闭后输入/状态立即关闭（is_open=false），残影只做 120ms 视觉淡出，
+/// 残影层不拦截滚轮穿透；关闭定时器不得误杀窗内重新打开的新会话。
+#[gpui::test]
+fn command_palette_exit_window_nonblocking_and_reentrant(cx: &mut TestAppContext) {
+    use orbit_gpui::ui::motion;
+    use std::time::Duration;
+
+    orbit_gpui::theme::set_reduced_motion_override(Some(false));
+    let (view, cx) = cx.add_window_view(OverlayScrollDemo::new);
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        window.draw(cx).clear(cx);
+    });
+
+    cx.update(|window, cx| {
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()));
+
+    // 关闭：状态与 is_open 立即 false，但视觉层仍在退场窗内。
+    cx.update(|window, cx| {
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.close(cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.update(|_, cx| {
+            let p = view.read(cx).palette.read(cx);
+            !p.is_open() && p.is_leaving()
+        }),
+        "关闭后 is_open 立即 false，视觉层进入退场窗"
+    );
+
+    // 退场残影不得 occlude 吞掉滚轮：背景列表可以立即滚动。
+    cx.update(|window, cx| {
+        dispatch_scroll_event(
+            window,
+            60.,
+            200.,
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        );
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.update(|_, cx| f32::from(view.read(cx).scroll.offset().y)) < 0.,
+        "退场残影窗内滚轮不得被残影吞掉"
+    );
+
+    // 关闭未播完即重开：旧关闭定时器不得把新会话卸载。
+    let palette = cx.update(|_, cx| view.read(cx).palette.clone());
+    cx.update(|window, cx| {
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.executor().advance_clock(Duration::from_millis(50));
+    cx.run_until_parked();
+    // 在旧定时器原到期点之后再推进
+    cx.executor()
+        .advance_clock(Duration::from_millis(motion::EXIT.as_millis() as u64 + 40));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.update(|_, cx| {
+            let p = palette.read(cx);
+            p.is_open() && !p.is_leaving()
+        }),
+        "窗内重开不得被上一轮关闭定时器提前拆掉"
+    );
+
+    // 再次关闭并推进到退场结束：干净摘层。
+    cx.update(|window, cx| {
+        palette.update(cx, |palette, cx| palette.close(cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(Duration::from_millis(motion::EXIT.as_millis() as u64 + 60));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.update(|_, cx| !palette.read(cx).is_leaving()),
+        "退场到期后必须干净卸载残影"
+    );
+    orbit_gpui::theme::set_reduced_motion_override(None);
+}
+
+/// R75：Toast 点击关闭在视觉退场结束（120ms）即精确移除，不等 250ms tick、
+/// 不被中途 tick 提前切尾；减少动效下立即移除不留占位空盒。
+#[gpui::test]
+fn toast_host_removes_on_exact_exit_not_ticker_boundary(cx: &mut TestAppContext) {
+    use orbit_gpui::ui::motion;
+    use orbit_gpui::ui::toast::{ToastEntry, ToastHost, ToastKind};
+    use std::time::Duration;
+
+    orbit_gpui::theme::set_reduced_motion_override(Some(false));
+    let (host, cx) = cx.add_window_view(|_window, _cx| ToastHost::new());
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        // 与生产 app.rs 一致：Orbit 减少动效标志与 GPUI reduce_motion 同步设置，
+        // 避免 Animation 时长归零而 cx.reduce_motion 仍为 false 触发 GPUI 零时长除法。
+        cx.set_reduce_motion(false);
+        host.update(cx, |host, cx| {
+            host.push(ToastEntry::new(0, "已保存任务", ToastKind::Success), cx)
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(cx.update(|_, cx| host.read(cx).len()), 1);
+
+    // 刚推入后立刻关闭，关闭发生在 ticker 第一次 tick 之前：修复前必须等满 250ms tick。
+    cx.update(|_, cx| host.update(cx, |host, cx| host.dismiss(1, cx)));
+    let exit_ms = motion::EXIT.as_millis() as u64;
+    cx.executor()
+        .advance_clock(Duration::from_millis(exit_ms + 20));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| host.read(cx).len()),
+        0,
+        "退场到期（120ms）即移除，不得滞留等 250ms ticker"
+    );
+
+    // 减少动效：立即移除，零占位空盒。
+    orbit_gpui::theme::set_reduced_motion_override(Some(true));
+    cx.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        host.update(cx, |host, cx| {
+            host.push(ToastEntry::new(0, "减少动效提示", ToastKind::Info), cx)
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|_, cx| host.update(cx, |host, cx| host.dismiss(2, cx)));
+    cx.executor().advance_clock(Duration::from_millis(5));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| host.read(cx).len()),
+        0,
+        "减少动效下关闭不得留下等待 tick 的空盒"
+    );
+    orbit_gpui::theme::set_reduced_motion_override(None);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+}

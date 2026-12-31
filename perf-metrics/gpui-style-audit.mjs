@@ -547,9 +547,68 @@ ok(
     /sidebar_resize_focus[\s\S]{0,200}tab_index\(0\)[\s\S]{0,300}focus_ring/.test(app) &&
     /activate_project\(id, cx\)/.test(read("app/sidebar.rs")) &&
     /pub const BASE: Duration = Duration::from_millis\(MOTION_SLOW\)/.test(read("ui/motion.rs")) &&
-    /motion::duration\(motion::EXIT\)/.test(read("ui/toast.rs")) &&
+    /LEAVE_DURATION_MS: u64 = motion::EXIT\.as_millis\(\) as u64/.test(read("ui/toast.rs")) &&
     /keyboard_focus\([\s\S]{0,600}role\(Role::Button\)/.test(read("ui/widgets.rs")) &&
     /motion_arke_scale_constants_match_design/.test(pureLogic),
+);
+
+// ── R75：非阻塞浮层退场 / Toast 精确退场与连续槽位收起 ─────────────────────
+const motionSrc = read("ui/motion.rs");
+const toastSrc = stripTests(read("ui/toast.rs"));
+const paletteSrc = stripTests(read("views/command_palette.rs"));
+const searchSrc = stripTests(read("views/search.rs"));
+const createSrc = read("views/create.rs"); // create.rs 76 行有 #[cfg(test)] 辅助函数，不能按首个 cfg(test) 截断
+const exitGhostBody = (src) => {
+  const start = src.indexOf("fn render_exit_ghost(");
+  if (start < 0) return null;
+  const next = src.indexOf("\n    fn ", start + 20);
+  const endImpl = src.indexOf("\nimpl ", start + 20);
+  const candidates = [next, endImpl].filter((v) => v > start);
+  const end = candidates.length ? Math.min(...candidates) : src.length;
+  return src.slice(start, end);
+};
+ok(
+  "R75 浮层/Toast 退场曲线统一 120ms motion::EXIT 且减少动效归零",
+  /OVERLAY_EXIT_MS: u64 = 120/.test(motionSrc) &&
+    /pub fn overlay_exit_pose\([\s\S]*?if reduced \{[\s\S]*?done: true/.test(motionSrc) &&
+    /pub fn leave_ms\(reduced: bool\) -> u32 \{[\s\S]*?if reduced \{ 0 \}/.test(toastSrc) &&
+    /pub fn toast_exit_pose\([\s\S]*?LEAVE_DURATION_MS as f32/.test(toastSrc) &&
+    !/leave_ms = 167|167ms 退场/.test(toastSrc),
+);
+ok(
+  "R75 命令面板/搜索/抽屉均为非阻塞残影（leave_seq 防旧定时器误拆 + 立即发关闭事件）",
+  [paletteSrc, searchSrc, createSrc].every(
+    (src) =>
+      /leaving_at: Option<std::time::Instant>/.test(src) &&
+      /leave_seq: u64/.test(src) &&
+      /pub fn is_leaving\(&self\) -> bool/.test(src) &&
+      /this\.leave_seq == seq/.test(src) &&
+      src.includes("fn render_exit_ghost("),
+  ) &&
+    /self\.leaving_at = Some\(std::time::Instant::now\(\)\);[\s\S]*?self\.open = false;[\s\S]*?cx\.emit\(CommandEvent::Closed\);/.test(paletteSrc) &&
+    /self\.leaving_at = Some\(std::time::Instant::now\(\)\);[\s\S]*?self\.open = false;[\s\S]*?cx\.emit\(SearchEvent::Closed\);/.test(searchSrc),
+);
+ok(
+  "R75 残影层零命中盒/零焦点陷阱/零交互监听（滚轮与点击穿透底层）",
+  [paletteSrc, searchSrc, createSrc].every((src) => {
+    const body = exitGhostBody(src) ?? "";
+    return (
+      body.length > 200 &&
+      !/\.occlude\(|focus_trap\(|\.on_click\(|\.on_mouse_down\(|\.track_focus\(|track_scroll\(/.test(body)
+    );
+  }),
+);
+ok(
+  "R75 Toast 精确移除定时器 + 槽位高度同步收起 + 残影零交互实体",
+  /pub fn advance_dwell_reporting\(/.test(toastSrc) &&
+    /fn schedule_leave_removal\(&self, id: u64/.test(toastSrc) &&
+    /self\.begin_leave_by_id\(id, cx\)/.test(toastSrc) &&
+    /\.mb\(px\(-8\./.test(toastSrc) &&
+    !/"toast-out"/.test(toastSrc) &&
+    /command_palette_exit_window_nonblocking_and_reentrant/.test(uiBehavior) &&
+    /toast_host_removes_on_exact_exit_not_ticker_boundary/.test(uiBehavior) &&
+    /overlay_exit_pose_curves_and_reduced_motion_contract/.test(pureLogic) &&
+    /toast_exit_pose_and_leave_duration_alignment/.test(pureLogic),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

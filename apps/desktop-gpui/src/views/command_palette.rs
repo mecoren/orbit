@@ -15,8 +15,8 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Role,
-    ScrollHandle, SharedString, Subscription, Window, div, px,
+    AnimationExt as _, AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Role, ScrollHandle, SharedString, Subscription, Window, div, px,
 };
 
 use crate::theme::Palette;
@@ -564,6 +564,23 @@ pub struct CommandPalette {
     /// 打开期间的 App 级按键拦截器（Input 自带 ↑↓/Enter/Esc 键绑定，
     /// 焦点在输入框时根节点 on_key_down 收不到这些键，与 SearchOverlay 同口径）。
     interceptor: Option<Subscription>,
+    /// 视觉退场起点（非阻塞残影）：`open` 业务态已立即关闭，残影只播 120ms 淡出。
+    leaving_at: Option<std::time::Instant>,
+    /// 离场代次：窗内重开或再次关闭时递增，旧定时器据此自弃不误拆新会话。
+    leave_seq: u64,
+    /// 关闭瞬间的关键词与可见行快照：残影只画普通 div/文本，像素从关闭帧连续淡变。
+    exit_keyword: String,
+    exit_rows: Vec<ExitRowSnapshot>,
+}
+
+/// 退场残影的静态行快照（无回调、无 id 命中、无焦点）。
+struct ExitRowSnapshot {
+    group: Option<&'static str>,
+    label: String,
+    ranges: Vec<std::ops::Range<usize>>,
+    highlighted: bool,
+    shortcut: Option<&'static str>,
+    is_task: bool,
 }
 
 impl CommandPalette {
@@ -578,6 +595,10 @@ impl CommandPalette {
             cursor: 0,
             scroll: ScrollHandle::new(),
             interceptor: None,
+            leaving_at: None,
+            leave_seq: 0,
+            exit_keyword: String::new(),
+            exit_rows: Vec::new(),
         }
     }
 
@@ -599,6 +620,10 @@ impl CommandPalette {
 
     /// 打开面板（清空关键词并聚焦输入框）。
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 先作废旧关闭定时器并摘残影：新会话从干净入场开始。
+        self.leave_seq += 1;
+        self.leaving_at = None;
+        self.exit_rows.clear();
         self.open = true;
         self.cursor = 0;
         self.input
@@ -637,17 +662,81 @@ impl CommandPalette {
         self.open
     }
 
-    /// 关闭面板。
+    /// 关闭面板：业务/焦点/快捷键立即恢复打开前状态（`is_open=false`、立即发
+    /// `Closed` 归还根焦点、立即释放按键拦截器），仅视觉层保留 120ms 非阻塞
+    /// 残影淡出。残影零交互实体、零监听、零遮罩命中，鼠标与滚轮立即穿透。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
+            if !crate::theme::reduced_motion() {
+                self.exit_keyword = self.input.read(cx).value().to_string();
+                self.exit_rows = self.capture_exit_rows(cx);
+                self.leaving_at = Some(std::time::Instant::now());
+            } else {
+                self.leaving_at = None;
+                self.exit_rows.clear();
+            }
+            self.leave_seq += 1;
+            let seq = self.leave_seq;
             self.open = false;
             self.interceptor = None;
             // P-P2-25：最近任务由宿主每次打开注入，关闭即释放。
             self.recent_tasks.clear();
             self.cursor = 0;
             cx.emit(CommandEvent::Closed);
+            if self.leaving_at.is_some() {
+                let exit_dur = motion::EXIT;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(exit_dur).await;
+                    this.update(cx, |this, cx| {
+                        if this.leave_seq == seq && this.leaving_at.is_some() {
+                            this.leaving_at = None;
+                            this.exit_rows.clear();
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
             cx.notify();
         }
+    }
+
+    /// 视觉残影是否还在场（测试与诊断用；不代表业务打开态）。
+    pub fn is_leaving(&self) -> bool {
+        self.leaving_at.is_some()
+    }
+
+    fn capture_exit_rows(&self, cx: &Context<Self>) -> Vec<ExitRowSnapshot> {
+        let results = self.results(cx);
+        let mut group_now = "";
+        let mut out = Vec::new();
+        for (index, item) in results.iter().take(8).enumerate() {
+            let group = item.group();
+            let header = if group != group_now {
+                group_now = group;
+                Some(group)
+            } else {
+                None
+            };
+            let (label, shortcut, is_task) = match item {
+                PaletteRow::RecentTask(task) => (task.task.title.clone(), None, true),
+                PaletteRow::Command(item) => (
+                    item.command.label().to_string(),
+                    item.command.shortcut(),
+                    false,
+                ),
+            };
+            out.push(ExitRowSnapshot {
+                group: header,
+                label,
+                ranges: item.label_ranges().to_vec(),
+                highlighted: index == self.cursor,
+                shortcut,
+                is_task,
+            });
+        }
+        out
     }
 
     /// 当前过滤结果：最近任务（最多 5 条）在前，命令在后。
@@ -754,9 +843,175 @@ impl CommandPalette {
 
 impl EventEmitter<CommandEvent> for CommandPalette {}
 
+impl CommandPalette {
+    /// 非阻塞退场残影：只含普通 div / 文本节点（无 id、occlude、监听器、焦点句柄、
+    /// 滚动句柄或输入实体），命中测试完全不落在此层上。
+    fn render_exit_ghost(&self, window: &mut Window, p: &Palette) -> AnyElement {
+        let elapsed_ms = self
+            .leaving_at
+            .map(|at| at.elapsed().as_secs_f32() * 1000.)
+            .unwrap_or(motion::OVERLAY_EXIT_MS as f32);
+        let pose = motion::overlay_exit_pose(
+            elapsed_ms,
+            motion::ExitKind::Center,
+            crate::theme::reduced_motion(),
+        );
+        if pose.done {
+            return div().into_any_element();
+        }
+        window.request_animation_frame();
+
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .max_h(px(RESULTS_MAX_HEIGHT))
+            .overflow_hidden();
+        for row in &self.exit_rows {
+            if let Some(group) = row.group {
+                list = list.child(
+                    div()
+                        .px(px(SPACE_LG))
+                        .pt(px(SPACE_MD))
+                        .pb(px(SPACE_SM))
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(group),
+                );
+            }
+            let mut row_el = div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .h(px(ITEM_HEIGHT))
+                .px(px(SPACE_LG))
+                .rounded(px(crate::theme::radius_control()))
+                .when(row.highlighted, |style| style.bg(p.accent_soft()));
+            if row.highlighted {
+                row_el = row_el.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(SPACE_MD))
+                        .bottom(px(SPACE_MD))
+                        .w(px(SPACE_XXS))
+                        .rounded(px(crate::theme::radius_pill()))
+                        .bg(p.accent),
+                );
+            }
+            row_el = row_el.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_SM))
+                    .text_color(if row.highlighted { p.accent } else { p.ink })
+                    .child(widgets::highlighted_ranges(
+                        &row.label,
+                        &row.ranges,
+                        if row.highlighted { p.accent } else { p.ink },
+                        p.accent,
+                        FONT_SM,
+                        false,
+                    )),
+            );
+            if row.is_task {
+                row_el = row_el.child(
+                    div()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child("任务"),
+                );
+            } else if let Some(shortcut) = row.shortcut {
+                row_el = row_el.child(widgets::kbd(p, shortcut));
+            }
+            list = list.child(row_el);
+        }
+        if self.exit_rows.is_empty() {
+            list = list.child(widgets::empty_state(
+                p,
+                widgets::icons::SEARCH,
+                "没有匹配的命令",
+                "试试输入动作、视图或设置名称",
+            ));
+        }
+
+        let has_keyword = !self.exit_keyword.is_empty();
+        let keyword_text = if has_keyword {
+            self.exit_keyword.clone()
+        } else {
+            "输入命令或搜索…".to_string()
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(PANEL_TOP))
+            .bg(p.scrim.opacity(pose.scrim))
+            .child(
+                div()
+                    .w(px(PANEL_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(crate::theme::radius_card()))
+                    .border_1()
+                    .border_color(p.stroke)
+                    .bg(p.flyout)
+                    .shadow(motion::popover_shadow(p.dark))
+                    .overflow_hidden()
+                    .relative()
+                    .top(px(pose.rise))
+                    .opacity(pose.opacity)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .h(px(44.))
+                            .px(px(SPACE_LG))
+                            .border_b_1()
+                            .border_color(p.stroke)
+                            .child(widgets::icon(widgets::icons::SEARCH, 16., p.faint))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(if has_keyword { p.ink } else { p.faint })
+                                    .child(keyword_text),
+                            )
+                            .child(widgets::kbd(p, "Esc")),
+                    )
+                    .child(list)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_LG))
+                            .h(px(30.))
+                            .px(px(SPACE_LG))
+                            .border_t_1()
+                            .border_color(p.stroke)
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .text_color(p.faint)
+                            .child("↑↓ 选择")
+                            .child("Enter 执行")
+                            .child("Esc 关闭"),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for CommandPalette {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            if self.leaving_at.is_some() {
+                let p = Palette::current(cx);
+                return self.render_exit_ghost(window, &p);
+            }
             return div().into_any_element();
         }
         let p = Palette::current(cx);

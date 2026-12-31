@@ -28,6 +28,8 @@ pub const BASE: Duration = Duration::from_millis(MOTION_SLOW);
 pub const SLOW: Duration = Duration::from_millis(MOTION_SLOW);
 /// 菜单/浮层取消退出（120ms，Arke `EXIT`）。
 pub const EXIT: Duration = Duration::from_millis(120);
+/// 浮层视觉退场时长（毫秒）：与 [`EXIT`] 同源，关闭状态立即生效、残影只做短淡出。
+pub const OVERLAY_EXIT_MS: u64 = 120;
 /// 菜单淡入（80ms，Arke `MENU`）。
 pub const MENU: Duration = Duration::from_millis(80);
 /// 浮层出现下移量（Arke `NUDGE`）。
@@ -45,6 +47,62 @@ pub fn drawer_slide_x(progress: f32, reduced: bool) -> Pixels {
         px(0.)
     } else {
         px(PAGE_ENTER_SHIFT * (1. - progress.clamp(0., 1.)))
+    }
+}
+
+/// 浮层退场种类：居中/顶部浮层向上轻收，右侧抽屉向右侧滑出。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitKind {
+    Center,
+    Drawer,
+}
+
+/// 一帧浮层退场姿态：卡面不透明度、遮罩不透明度倍率、上浮位移、抽屉横移与是否结束。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExitPose {
+    pub opacity: f32,
+    pub scrim: f32,
+    pub rise: f32,
+    pub slide_x: f32,
+    pub done: bool,
+}
+
+/// 非阻塞退场曲线：120ms 内透明度线性淡出（与 `presence::pose` 的淡出同口径），
+/// 位置按 `ease_in` 轻收/滑出，起笔速度为 0、不跳变；`done` 后调用方立即卸载残影。
+/// 减少动效时从第 0 毫秒起 `done = true`，调用方直接不渲染残影。
+pub fn overlay_exit_pose(left_ms: f32, kind: ExitKind, reduced: bool) -> ExitPose {
+    if reduced {
+        return ExitPose {
+            opacity: 0.,
+            scrim: 0.,
+            rise: 0.,
+            slide_x: 0.,
+            done: true,
+        };
+    }
+    let t = (left_ms.max(0.) / OVERLAY_EXIT_MS as f32).clamp(0., 1.);
+    if t >= 1. {
+        return ExitPose {
+            opacity: 0.,
+            scrim: 0.,
+            rise: 0.,
+            slide_x: 0.,
+            done: true,
+        };
+    }
+    let e = ease_in()(t);
+    ExitPose {
+        opacity: 1. - t,
+        scrim: 1. - t,
+        rise: match kind {
+            ExitKind::Center => -NUDGE * e,
+            ExitKind::Drawer => 0.,
+        },
+        slide_x: match kind {
+            ExitKind::Center => 0.,
+            ExitKind::Drawer => PAGE_ENTER_SHIFT * e,
+        },
+        done: false,
     }
 }
 

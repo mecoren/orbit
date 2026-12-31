@@ -280,6 +280,19 @@ pub struct SearchOverlay {
     subscriptions: Vec<Subscription>,
     /// 结果区滚动句柄：↑↓ 移动高亮时把高亮行滚入可视区（Argus 列表惯例）。
     scroll: ScrollHandle,
+    /// 视觉退场起点（非阻塞残影）：`open` 已立即 false，焦点与快捷键立即交还宿主。
+    leaving_at: Option<std::time::Instant>,
+    /// 离场代次：重开/再关时递增，旧到期定时器据此自弃。
+    leave_seq: u64,
+    /// 关闭瞬间的静态画面快照（残影不读 `input`/`results` 实时实体）。
+    exit_keyword: String,
+    exit_hits: Vec<SearchHit>,
+    exit_selected: usize,
+    exit_filter_labels: Vec<String>,
+    exit_filter_active: usize,
+    exit_recent: Vec<String>,
+    exit_show_all: bool,
+    exit_footer_count: Option<String>,
 }
 
 impl SearchOverlay {
@@ -322,11 +335,23 @@ impl SearchOverlay {
             debounce: None,
             subscriptions: vec![subscription],
             scroll: ScrollHandle::new(),
+            leaving_at: None,
+            leave_seq: 0,
+            exit_keyword: String::new(),
+            exit_hits: Vec::new(),
+            exit_selected: 0,
+            exit_filter_labels: Vec::new(),
+            exit_filter_active: 0,
+            exit_recent: Vec::new(),
+            exit_show_all: false,
+            exit_footer_count: None,
         }
     }
 
     /// 打开浮层：清空输入、聚焦、注册按键拦截，并按当前（空）关键字复位结果。
     pub fn open(&mut self, pool: SqlitePool, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_seq += 1;
+        self.leaving_at = None;
         self.pool = Some(pool);
         self.open = true;
         self.results.clear();
@@ -357,16 +382,32 @@ impl SearchOverlay {
         self.open
     }
 
+    /// 视觉残影是否仍在场（非交互态，与 `is_open` 区分）。
+    pub fn is_leaving(&self) -> bool {
+        self.leaving_at.is_some()
+    }
+
     /// 焦点句柄（预留：壳层可据此把焦点拉回浮层）。
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
 
     /// 关闭并复位：清结果、退订拦截器、取消防抖，向壳层发 [`SearchEvent::Closed`]。
+    ///
+    /// R75：交互与状态立即关闭；非减少动效下额外保留 120ms 纯静态残影淡出，
+    /// 解决此前「开屏 195ms 过渡、关闭 1 帧瞬拆」的开闭不对称。
     fn close_impl(&mut self, cx: &mut Context<Self>) {
         if !self.open {
             return;
         }
+        if !theme::reduced_motion() {
+            self.snapshot_for_exit(cx);
+            self.leaving_at = Some(std::time::Instant::now());
+        } else {
+            self.leaving_at = None;
+        }
+        self.leave_seq += 1;
+        let seq = self.leave_seq;
         self.open = false;
         self.results.clear();
         self.selected = 0;
@@ -377,7 +418,54 @@ impl SearchOverlay {
         self.interceptor = None;
         self.pool = None;
         cx.emit(SearchEvent::Closed);
+        if self.leaving_at.is_some() {
+            let exit_dur = Duration::from_millis(motion::EXIT.as_millis() as u64);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(exit_dur).await;
+                this.update(cx, |this, cx| {
+                    if this.leave_seq == seq && this.leaving_at.is_some() {
+                        this.leaving_at = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    fn snapshot_for_exit(&mut self, cx: &Context<Self>) {
+        let keyword = self.input.read(cx).value().trim().to_string();
+        let indices = filter_indices(&self.results, self.filter);
+        // `selected` 本身即过滤后位置序号（与 render_hits 的 `position` 同口径）。
+        self.exit_selected = self.selected.min(indices.len().saturating_sub(1));
+        self.exit_hits = indices
+            .iter()
+            .filter_map(|i| self.results.get(*i).cloned())
+            .take(8)
+            .collect();
+        self.exit_keyword = keyword;
+        self.exit_filter_labels = SearchFilter::ALL
+            .into_iter()
+            .map(|f| format!("{} {}", f.label(), filter_count(&self.results, f)))
+            .collect();
+        self.exit_filter_active = SearchFilter::ALL
+            .iter()
+            .position(|f| *f == self.filter)
+            .unwrap_or(0);
+        self.exit_recent = self.recent_searches.iter().take(5).cloned().collect();
+        self.exit_show_all = !self.results.is_empty() && !self.exit_keyword.is_empty();
+        self.exit_footer_count = if self.results.is_empty() {
+            None
+        } else {
+            let filtered = filter_count(&self.results, self.filter);
+            Some(if filtered == self.results.len() {
+                format!("{} 个结果", self.results.len())
+            } else {
+                format!("{filtered} / {} 个结果", self.results.len())
+            })
+        };
     }
 
     /// 打开期间注册 App 级按键拦截器（见模块头注释第 3 条）。
@@ -1276,6 +1364,270 @@ impl SearchOverlay {
                 },
             )
     }
+
+    /// R75 非阻塞退场残影：纯静态 div/文本（无 id、occlude、鼠标监听、焦点、滚动
+    /// 句柄与输入实体），120ms 内遮罩与卡面同步淡出，点击与滚轮立即穿透底层。
+    fn render_exit_ghost(&self, window: &mut Window, p: &Palette) -> AnyElement {
+        let elapsed_ms = self
+            .leaving_at
+            .map(|at| at.elapsed().as_secs_f32() * 1000.)
+            .unwrap_or(motion::OVERLAY_EXIT_MS as f32);
+        let pose = motion::overlay_exit_pose(
+            elapsed_ms,
+            motion::ExitKind::Center,
+            theme::reduced_motion(),
+        );
+        if pose.done {
+            return div().into_any_element();
+        }
+        window.request_animation_frame();
+
+        let body: AnyElement = if self.exit_keyword.is_empty() {
+            if self.exit_recent.is_empty() {
+                widgets::empty_state(
+                    p,
+                    widgets::icons::SEARCH,
+                    "输入关键词开始搜索",
+                    "支持任务 / 项目 / 评论 / 标签",
+                )
+                .into_any_element()
+            } else {
+                let mut list = div().flex().flex_col();
+                for item in &self.exit_recent {
+                    list = list.child(
+                        div()
+                            .h(px(RESULT_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .px(px(SPACE_XL))
+                            .child(widgets::icon(widgets::icons::SEARCH, ICON_MD, p.faint))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(crate::theme::font(FONT_SM))
+                                    .text_color(p.ink)
+                                    .child(item.clone()),
+                            ),
+                    );
+                }
+                list.into_any_element()
+            }
+        } else if self.exit_hits.is_empty() {
+            widgets::empty_state(
+                p,
+                widgets::icons::SEARCH,
+                SharedString::from(format!("未找到「{}」", self.exit_keyword)),
+                "试试更短的关键词，或按 Ctrl+Enter 在列表中查看全部",
+            )
+            .into_any_element()
+        } else {
+            let chips: Vec<AnyElement> = self
+                .exit_filter_labels
+                .iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    let active = index == self.exit_filter_active;
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(FILTER_CHIP_HEIGHT))
+                        .px(px(FILTER_CHIP_PAD_X))
+                        .rounded(px(theme::radius_chip()))
+                        .text_size(theme::font(FONT_TINY))
+                        .when(active, |chip| {
+                            chip.bg(p.accent_soft())
+                                .text_color(p.accent)
+                                .font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(!active, |chip| chip.text_color(p.muted))
+                        .child(SharedString::from(label.clone()))
+                        .into_any_element()
+                })
+                .collect();
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .max_h(px(RESULTS_MAX_HEIGHT))
+                .overflow_hidden();
+            let mut kind_now: Option<SearchKind> = None;
+            for (index, hit) in self.exit_hits.iter().enumerate() {
+                if kind_now != Some(hit.kind) {
+                    kind_now = Some(hit.kind);
+                    list = list.child(
+                        div()
+                            .h(px(crate::theme::group_header_height()))
+                            .flex()
+                            .items_center()
+                            .px(px(SPACE_XL))
+                            .text_size(crate::theme::font(FONT_TINY))
+                            .font_weight(FontWeight(600.))
+                            .text_color(p.muted)
+                            .child(hit.kind.group_label()),
+                    );
+                }
+                let selected = index == self.exit_selected;
+                let icon_color = match hit.kind {
+                    SearchKind::Task | SearchKind::Comment => p.muted,
+                    SearchKind::Project | SearchKind::Label => hit.color.unwrap_or(p.faint),
+                };
+                let mut row = div()
+                    .relative()
+                    .h(px(RESULT_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .px(px(SPACE_XL))
+                    .when(selected, |row| row.bg(p.hover_strong));
+                if selected {
+                    row = row.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(SPACE_MD))
+                            .bottom(px(SPACE_MD))
+                            .w(px(SPACE_XXS))
+                            .rounded(px(crate::theme::radius_pill()))
+                            .bg(p.accent),
+                    );
+                }
+                row = row
+                    .child(widgets::icon(hit.kind.icon(), ICON_MD, icon_color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(crate::theme::font(FONT_SM))
+                            .text_color(p.ink)
+                            .child(widgets::highlighted_text(
+                                &hit.title,
+                                &self.exit_keyword,
+                                p.ink,
+                                p.accent,
+                                FONT_SM,
+                                false,
+                            )),
+                    );
+                list = list.child(row);
+            }
+
+            let mut body = div()
+                .flex()
+                .flex_col()
+                .child(
+                    div().border_b_1().border_color(p.stroke).child(
+                        div()
+                            .px(px(SPACE_XL))
+                            .py(px(FILTER_ROW_PAD_Y))
+                            .flex()
+                            .items_center()
+                            .gap(px(FILTER_GAP))
+                            .children(chips),
+                    ),
+                )
+                .child(list);
+            if self.exit_show_all {
+                body = body.child(
+                    div()
+                        .h(px(RESULT_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .px(px(SPACE_XL))
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(p.accent)
+                        .child(format!("在列表中查看「{}」的全部结果", self.exit_keyword)),
+                );
+            }
+            body.into_any_element()
+        };
+
+        let keyword_text = if self.exit_keyword.is_empty() {
+            "搜索任务、项目或标签".to_string()
+        } else {
+            self.exit_keyword.clone()
+        };
+        let mut footer = div()
+            .h(px(FOOTER_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(SPACE_XL))
+            .border_t_1()
+            .border_color(p.stroke)
+            .text_size(crate::theme::font(FONT_TINY))
+            .text_color(p.muted)
+            .child("↑↓ 选择 · Enter 打开 · Ctrl+1–5 分类 · Esc 关闭");
+        if let Some(count_label) = &self.exit_footer_count {
+            footer = footer.child(SharedString::from(count_label.clone()));
+        }
+
+        div()
+            .absolute()
+            .inset_0()
+            .font(theme::fonts::ui_font())
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(motion::scrim(p).opacity(pose.scrim)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .pt(px(CARD_TOP))
+                    .child(
+                        div()
+                            .w(px(CARD_WIDTH))
+                            .flex()
+                            .flex_col()
+                            .rounded(px(crate::theme::radius_card()))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .bg(p.flyout)
+                            .shadow(motion::popover_shadow(p.dark))
+                            .overflow_hidden()
+                            .relative()
+                            .top(px(pose.rise))
+                            .opacity(pose.opacity)
+                            .child(
+                                div()
+                                    .h(px(INPUT_HEIGHT))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(SPACE_MD))
+                                    .px(px(SPACE_XL))
+                                    .child(widgets::icon(widgets::icons::SEARCH, ICON_MD, p.faint))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(crate::theme::font(FONT_MD))
+                                            .text_color(if self.exit_keyword.is_empty() {
+                                                p.faint
+                                            } else {
+                                                p.ink
+                                            })
+                                            .child(keyword_text),
+                                    )
+                                    .child(widgets::kbd(p, "Esc")),
+                            )
+                            .child(widgets::divider(p))
+                            .child(body)
+                            .child(widgets::divider(p))
+                            .child(footer),
+                    ),
+            )
+            .into_any_element()
+    }
 }
 
 impl EventEmitter<SearchEvent> for SearchOverlay {}
@@ -1283,6 +1635,10 @@ impl EventEmitter<SearchEvent> for SearchOverlay {}
 impl Render for SearchOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            if self.leaving_at.is_some() {
+                let palette = Palette::current(cx);
+                return self.render_exit_ghost(window, &palette);
+            }
             return div().into_any_element();
         }
 

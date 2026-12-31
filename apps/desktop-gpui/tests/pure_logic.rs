@@ -6615,3 +6615,58 @@ fn r74_overlay_enter_poses_and_single_spring_clock() {
     assert!(spring_progress(0.5) > 1.0);
     assert!((spring_progress(0.9) - 1.).abs() < 0.02);
 }
+
+#[test]
+fn overlay_exit_pose_curves_and_reduced_motion_contract() {
+    use orbit_gpui::ui::motion::{ExitKind, OVERLAY_EXIT_MS, overlay_exit_pose};
+
+    let start = overlay_exit_pose(0., ExitKind::Center, false);
+    assert!(!start.done);
+    assert_eq!(start.opacity, 1.);
+    assert_eq!(start.scrim, 1.);
+    assert_eq!(start.rise, 0.);
+    assert_eq!(start.slide_x, 0.);
+
+    let mid = overlay_exit_pose(OVERLAY_EXIT_MS as f32 / 2., ExitKind::Center, false);
+    assert!(!mid.done);
+    assert!(
+        mid.opacity > 0. && mid.opacity < 1.,
+        "中途为连续中间不透明度"
+    );
+    assert!(mid.scrim > 0. && mid.scrim < 1., "遮罩同步淡变，不硬切");
+    assert!(mid.rise < 0., "居中浮层向上轻收");
+
+    let end = overlay_exit_pose(OVERLAY_EXIT_MS as f32, ExitKind::Center, false);
+    assert!(end.done && end.opacity == 0. && end.scrim == 0.);
+
+    // 抽屉向右侧收走，正向水平滑出且透明度同步下降。
+    let drw = overlay_exit_pose(OVERLAY_EXIT_MS as f32 / 2., ExitKind::Drawer, false);
+    assert!(drw.slide_x > 0., "抽屉退场向右侧滑出");
+    assert!(drw.opacity > 0. && drw.opacity < 1.);
+
+    // 减少动效：零时间直接落终态（不渲染残影）。
+    let reduced = overlay_exit_pose(0., ExitKind::Center, true);
+    assert!(reduced.done && reduced.opacity == 0. && reduced.scrim == 0.);
+}
+
+#[test]
+fn toast_exit_pose_and_leave_duration_alignment() {
+    use orbit_gpui::ui::motion;
+    use orbit_gpui::ui::toast::{LEAVE_DURATION_MS, leave_ms, toast_exit_pose};
+
+    assert_eq!(leave_ms(false) as u64, motion::EXIT.as_millis() as u64);
+    assert_eq!(LEAVE_DURATION_MS, motion::EXIT.as_millis() as u64);
+    assert_eq!(leave_ms(true), 0, "减少动效不留 0ms 空盒等待 tick");
+
+    let start = toast_exit_pose(0., false);
+    assert!(!start.done && start.slot == 1. && start.opacity == 1.);
+    let mid = toast_exit_pose(LEAVE_DURATION_MS as f32 / 2., false);
+    assert!(
+        mid.slot > 0. && mid.slot < 1.,
+        "槽位高度随退场同步收起，避免移除瞬跳"
+    );
+    assert!(mid.opacity > 0. && mid.opacity < 1. && mid.offset_x > 0.);
+    let end = toast_exit_pose(LEAVE_DURATION_MS as f32, false);
+    assert!(end.done && end.slot == 0. && end.opacity == 0.);
+    assert!(toast_exit_pose(0., true).done);
+}

@@ -2,11 +2,16 @@
 //!
 //! 规格取自 Argus `dialogs/toasts.rs:219-340`：
 //! - 容器右下 20/40、宽 `min(380, 视口-40)`、栈间距 8；
-//! - 卡面 `flyout` 实底 + 1px `stroke_strong` + 8 圆角，**无投影**；
+//! - 卡面 `flyout` 实底 + 1px `stroke_strong` + 8 圆角 + Arke 轻投影；
 //! - `pl12 pr8 py10`、gap10、13px；图标 16，成功/信息 accent、错误 danger；
-//! - 进 250ms `ease_out`（上移 16 + 淡入），出 167ms `ease_in`（左移 24 + 淡出）；
-//! - 停留 5s（Argus 默认），hover 暂停、移开再留 2.5s（生命周期由壳层 tick 驱动）。
+//! - 进 260ms 弹簧单次（R74），出 120ms `EXIT`（右滑 24 + 淡出 + 槽位高度同步收起）；
+//! - 停留 5s（Argus 默认），hover 暂停、移开再留 2.5s。
+//!
+//! R75 生命周期收口：停留倒计时由 250ms ticker 驱动，但**退场移除**交给与视觉
+//! 同档（`leave_ms`）的精确到期定时器——不再被下一个 tick 提前切尾，也不再淡出后
+//! 留 0–250ms 透明占位导致兄弟卡延迟瞬跳；减少动效时 `leave_ms = 0` 当帧移除。
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -85,12 +90,14 @@ pub struct ToastEntry {
     pub actions: Vec<ToastActionItem>,
     /// 指针悬停时暂停倒计时。
     pub hovered: bool,
-    /// 已进入 167ms 退场。
+    /// 已进入视觉退场（默认 120ms，与 `motion::EXIT` 同档）。
     pub leaving: bool,
     /// 停留剩余毫秒（默认 5000，Argus toast 默认档）。
     pub remaining_ms: u32,
-    /// 退场剩余毫秒（默认 167）。
+    /// 退场剩余毫秒（默认 120；减少动效为 0）。
     pub leave_ms: u32,
+    /// 进入退场的本地时刻：绘制帧据此计算高度收起与淡出的当前进度。
+    pub leaving_at: Option<std::time::Instant>,
 }
 
 impl ToastEntry {
@@ -104,7 +111,8 @@ impl ToastEntry {
             hovered: false,
             leaving: false,
             remaining_ms: 5000,
-            leave_ms: 167,
+            leave_ms: LEAVE_DURATION_MS as u32,
+            leaving_at: None,
         }
     }
 
@@ -144,7 +152,46 @@ pub fn classify(text: &str) -> ToastKind {
 /// 悬停回调（多张卡共享同一实例）：`(id, hovered)`。
 pub type HoverHandler = std::rc::Rc<dyn Fn(u64, bool, &mut Window, &mut App)>;
 
-/// 按 `dt_ms` 推进队列：悬停暂停；停留结束进入 167ms 退场，退场结束移除。
+/// 退场时长（毫秒）：与 `motion::EXIT`（120ms）同源，替换原 167ms 硬编码。
+pub const LEAVE_DURATION_MS: u64 = motion::EXIT.as_millis() as u64;
+
+/// 当前动效偏好下的退场时长（毫秒）：减少动效为 0（当帧移除，不留占位空盒）。
+pub fn leave_ms(reduced: bool) -> u32 {
+    if reduced { 0 } else { LEAVE_DURATION_MS as u32 }
+}
+
+/// Toast 退场单帧姿态：槽位高度倍率、卡面不透明度、右滑距离与是否播完。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToastExitPose {
+    pub slot: f32,
+    pub opacity: f32,
+    pub offset_x: f32,
+    pub done: bool,
+}
+
+/// 退场曲线：120ms 内槽位高度与不透明度同步从 1 → 0（`ease_in` 位移），
+/// 卡面右滑 24px。槽位收起到 0 时配 `-8 * (1 - slot)` 负下边距精确抵消栈间距，
+/// 净占位归零；兄弟卡随槽位连续上移，定时移除那一帧零跳变。
+pub fn toast_exit_pose(elapsed_ms: f32, reduced: bool) -> ToastExitPose {
+    if reduced || elapsed_ms >= LEAVE_DURATION_MS as f32 {
+        return ToastExitPose {
+            slot: 0.,
+            opacity: 0.,
+            offset_x: 24.,
+            done: true,
+        };
+    }
+    let t = (elapsed_ms.max(0.) / LEAVE_DURATION_MS as f32).clamp(0., 1.);
+    let e = motion::ease_in()(t);
+    ToastExitPose {
+        slot: 1. - e,
+        opacity: 1. - e,
+        offset_x: 24. * e,
+        done: false,
+    }
+}
+
+/// 按 `dt_ms` 推进队列：悬停暂停；停留结束进入退场，退场结束移除。
 ///
 /// 纯函数（时钟由壳层注入），单测覆盖停留/悬停/退场三条路径。
 pub fn advance(entries: &mut Vec<ToastEntry>, dt_ms: u32) {
@@ -153,8 +200,8 @@ pub fn advance(entries: &mut Vec<ToastEntry>, dt_ms: u32) {
 
 /// 同 [`advance`]，但返回「本 tick 是否有可见状态变化」。
 ///
-/// 只有进入退场 / 移除两条路径需要重绘（进/退场各由 `with_animation`
-/// 驱动）；普通倒计时不触发 notify，Toast 栈因此不会每 250ms 重绘整棵树（P14）。
+/// 纯时钟聚合口径保留给测试与外部调用；`ToastHost` 运行期走
+/// [`advance_dwell_reporting`] + 精确退场定时器，不再用本函数减 `leave_ms`。
 pub fn advance_reporting(entries: &mut Vec<ToastEntry>, dt_ms: u32) -> bool {
     let mut changed = false;
     for toast in entries.iter_mut() {
@@ -164,6 +211,9 @@ pub fn advance_reporting(entries: &mut Vec<ToastEntry>, dt_ms: u32) -> bool {
             toast.remaining_ms = toast.remaining_ms.saturating_sub(dt_ms);
             if toast.remaining_ms == 0 {
                 toast.leaving = true;
+                if toast.leaving_at.is_none() {
+                    toast.leaving_at = Some(std::time::Instant::now());
+                }
                 changed = true;
             }
         }
@@ -173,12 +223,50 @@ pub fn advance_reporting(entries: &mut Vec<ToastEntry>, dt_ms: u32) -> bool {
     changed || entries.len() != before
 }
 
+/// 壳层 ticker 专用：只推进「非退场且未悬停」卡的停留倒计时。
+///
+/// 已经在退场的卡**不再由 250ms tick 减 `leave_ms`**（那会在 0–250ms 的随机时刻
+/// 提前切尾或延迟滞留）；进入退场的新卡返回 `newly` id 列表，交给调用方排一个
+/// 精确 `leave_duration_ms` 的移除定时器。`leave_duration_ms == 0`（减少动效）
+/// 当场移除。返回 `(是否有可见变化, 新进入退场的 id 列表)`。
+pub fn advance_dwell_reporting(
+    entries: &mut Vec<ToastEntry>,
+    dt_ms: u32,
+    leave_duration_ms: u32,
+) -> (bool, Vec<u64>) {
+    let mut changed = false;
+    let mut newly = Vec::new();
+    let now = std::time::Instant::now();
+    for toast in entries.iter_mut() {
+        if toast.leaving || toast.hovered {
+            continue;
+        }
+        toast.remaining_ms = toast.remaining_ms.saturating_sub(dt_ms);
+        if toast.remaining_ms == 0 {
+            toast.leaving = true;
+            toast.leave_ms = leave_duration_ms;
+            toast.leaving_at = Some(now);
+            toast.hovered = false;
+            changed = true;
+            newly.push(toast.id);
+        }
+    }
+    if leave_duration_ms == 0 {
+        entries.retain(|toast| !toast.leaving);
+        newly.clear();
+    }
+    (changed, newly)
+}
+
 /// Toast 栈独立宿主（P14）：倒计时 ticker 只 `cx.notify()` 自身，
 /// 不再唤醒整个 `OrbitApp` 渲染树。
 pub struct ToastHost {
     toasts: Vec<ToastEntry>,
     seq: u64,
     ticker: bool,
+    /// 非退场卡的实测高度（`on_prepaint` 记录）：退场槽位据此从实测高度收起到 0，
+    /// 避免硬编码固定高度在双行/动作钮卡上收一半或提前夹断。
+    heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<u64, f32>>>,
 }
 
 impl Default for ToastHost {
@@ -193,7 +281,16 @@ impl ToastHost {
             toasts: Vec::new(),
             seq: 0,
             ticker: false,
+            heights: std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())),
         }
+    }
+
+    pub fn len(&self) -> usize {
+        self.toasts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.toasts.is_empty()
     }
 
     /// 推入一条 Toast：满 4 条先让最旧一条进入退场；有内容才启动 ticker。
@@ -203,18 +300,21 @@ impl ToastHost {
         // 上限只数「还在显示」的卡（退场中的不占位，Argus toasts.rs 126-146）。
         let live = self.toasts.iter().filter(|toast| !toast.leaving).count();
         if live >= 4
-            && let Some(oldest) = self.toasts.iter_mut().find(|toast| !toast.leaving)
+            && let Some(oldest_id) = self
+                .toasts
+                .iter()
+                .find(|toast| !toast.leaving)
+                .map(|toast| toast.id)
         {
-            oldest.leaving = true;
-            oldest.leave_ms = 167;
-            oldest.hovered = false;
+            self.begin_leave_by_id(oldest_id, cx);
         }
         self.toasts.push(entry);
         // bounded: 队列硬上限 8 条；突发推送超过时丢弃最旧的（含退场中），
         // 防止只剩 leaving 卡时无限堆积到 ticker 回收。
         const TOAST_QUEUE_MAX: usize = 8;
         while self.toasts.len() > TOAST_QUEUE_MAX {
-            self.toasts.remove(0);
+            let removed = self.toasts.remove(0);
+            self.heights.borrow_mut().remove(&removed.id);
         }
         if !self.ticker {
             self.ticker = true;
@@ -225,8 +325,15 @@ impl ToastHost {
                         .await;
                     let keep = this
                         .update(cx, |this, cx| {
-                            let changed = advance_reporting(&mut this.toasts, 250);
+                            let dur = leave_ms(crate::theme::reduced_motion());
+                            let (changed, newly) =
+                                advance_dwell_reporting(&mut this.toasts, 250, dur);
+                            for id in newly {
+                                this.schedule_leave_removal(id, dur as u64, cx);
+                            }
                             if this.toasts.is_empty() {
+                                // 只在这里清 ticker 并退出循环：外部改动 ticker 会与
+                                // 尚未醒来的旧 ticker 叠加出双计时器。
                                 this.ticker = false;
                                 false
                             } else {
@@ -247,19 +354,62 @@ impl ToastHost {
         cx.notify();
     }
 
-    /// 立即收掉一条（点 × / 动作钮）：先播 167ms 退场再移除。
+    /// 收掉一条（点 × / 动作钮）：立即进入退场（视觉 120ms 右滑淡出 + 槽位收起），
+    /// 并在退场结束的同一时刻精确移除，不等 250ms ticker 边界。
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
-            toast.leaving = true;
+        self.begin_leave_by_id(id, cx);
+        cx.notify();
+    }
+
+    fn begin_leave_by_id(&mut self, id: u64, cx: &mut Context<Self>) {
+        let dur = leave_ms(crate::theme::reduced_motion());
+        let mut found = false;
+        for toast in self.toasts.iter_mut() {
+            if toast.id == id && !toast.leaving {
+                found = true;
+                toast.hovered = false;
+                toast.leaving = true;
+                toast.leave_ms = dur;
+                toast.leaving_at = Some(std::time::Instant::now());
+            }
+        }
+        if !found {
+            return;
+        }
+        if dur == 0 {
+            // 减少动效：立即移除，不留空盒也不等下一个 tick。
+            self.toasts.retain(|toast| toast.id != id);
+            self.heights.borrow_mut().remove(&id);
+        } else {
+            self.schedule_leave_removal(id, dur as u64, cx);
         }
         cx.notify();
+    }
+
+    fn schedule_leave_removal(&self, id: u64, delay_ms: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(delay_ms.max(1)))
+                .await;
+            this.update(cx, |this, cx| {
+                let before = this.toasts.len();
+                // 只移除仍处于 leaving 的目标卡：若 id 被复用或卡已不在退场态不误删。
+                this.toasts.retain(|t| !(t.id == id && t.leaving));
+                if this.toasts.len() != before {
+                    this.heights.borrow_mut().remove(&id);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 悬停暂停；移开后重新留 2.5 秒（Argus 同口径）。
     fn set_hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
         if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
             toast.hovered = hovered;
-            if !hovered {
+            if !hovered && !toast.leaving {
                 toast.remaining_ms = 2500;
             }
         }
@@ -284,16 +434,74 @@ impl Render for ToastHost {
         let on_dismiss: DismissHandler = std::rc::Rc::new(move |id, _window, cx| {
             entity.update(cx, |this, cx| this.dismiss(id, cx)).ok();
         });
+        let reduced = crate::theme::reduced_motion();
+        let now = std::time::Instant::now();
+        let mut has_active_exit = false;
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(self.toasts.len());
+        for toast in &self.toasts {
+            let card_el = card(&p, toast, on_hover.clone(), on_dismiss.clone());
+            if toast.leaving {
+                let elapsed = toast
+                    .leaving_at
+                    .map(|at| now.saturating_duration_since(at).as_secs_f32() * 1000.)
+                    .unwrap_or(LEAVE_DURATION_MS as f32);
+                let pose = toast_exit_pose(elapsed, reduced);
+                if pose.done {
+                    // 已到终态：先以零净占位（h=0, mb=-8）占住渲染位，等精确定时器移除。
+                    rows.push(
+                        div()
+                            .w_full()
+                            .h(px(0.))
+                            .mb(px(-8.))
+                            .overflow_hidden()
+                            .into_any_element(),
+                    );
+                    continue;
+                }
+                has_active_exit = true;
+                let h0 = self.heights.borrow().get(&toast.id).copied().unwrap_or(44.);
+                rows.push(
+                    div()
+                        .w_full()
+                        .h(px(h0 * pose.slot))
+                        .mb(px(-8. * (1. - pose.slot)))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .relative()
+                                .left(px(pose.offset_x))
+                                .opacity(pose.opacity)
+                                .child(card_el),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                let tid = toast.id;
+                let heights = self.heights.clone();
+                rows.push(
+                    div()
+                        .w_full()
+                        .on_prepaint(move |bounds, _window, _cx| {
+                            heights
+                                .borrow_mut()
+                                .insert(tid, f32::from(bounds.size.height));
+                        })
+                        .child(card_el)
+                        .into_any_element(),
+                );
+            }
+        }
+        if has_active_exit {
+            // 只标脏 ToastHost 自身（request_animation_frame 取 current_view），
+            // 120ms 退场帧不唤醒 OrbitApp 整棵树。
+            window.request_animation_frame();
+        }
         div()
             .w(width)
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children(
-                self.toasts
-                    .iter()
-                    .map(|toast| card(&p, toast, on_hover.clone(), on_dismiss.clone())),
-            )
+            .children(rows)
             .into_any_element()
     }
 }
@@ -322,10 +530,9 @@ pub fn card(
         Some(title) => SharedString::from(format!("{title}：{}", entry.text)),
         None => entry.text.clone(),
     };
-    let card = div()
+    let base = div()
         .id(("toast", id))
         .relative()
-        .occlude()
         .role(Role::Alert)
         .aria_label(announce)
         .flex()
@@ -341,10 +548,16 @@ pub fn card(
         .bg(p.flyout.opacity(1.))
         .shadow(crate::ui::motion::float_shadow_for(p.dark))
         .text_size(crate::theme::font(FONT_SM))
-        .text_color(p.ink)
-        .on_hover(move |hovered, window, cx| {
+        .text_color(p.ink);
+    // 退场中的卡不挂 occlude / hover 监听：残影对鼠标点击与滚轮完全透明。
+    let card = if entry.leaving {
+        base
+    } else {
+        base.occlude().on_hover(move |hovered, window, cx| {
             handler(id, *hovered, window, cx);
         })
+    };
+    let card = card
         .child(
             div()
                 .mt(px(2.))
@@ -385,26 +598,29 @@ pub fn card(
                                 .map(|(index, (label, _danger, action))| {
                                     let dismiss = dismiss.clone();
                                     let action = action.clone();
-                                    widgets::button_small(
+                                    let btn = widgets::button_small(
                                         &p,
                                         SharedString::from(format!("toast-action-{id}-{index}")),
                                         label.clone(),
                                         // Argus Toast 动作钮固定 Plain（控件面 + 描边 + 底缘）。
                                         widgets::ButtonKind::Secondary,
-                                    )
-                                    .on_click(
-                                        move |_, window, cx| {
+                                    );
+                                    if entry.leaving {
+                                        btn.into_any_element()
+                                    } else {
+                                        btn.on_click(move |_, window, cx| {
                                             dismiss(id, window, cx);
                                             action(window, cx);
-                                        },
-                                    )
+                                        })
+                                        .into_any_element()
+                                    }
                                 }),
                         ),
                     )
                 }),
         )
-        .child(
-            div()
+        .child({
+            let close_btn = div()
                 .id(("toast-close", id))
                 .flex_shrink_0()
                 .flex()
@@ -412,34 +628,37 @@ pub fn card(
                 .justify_center()
                 .size(px(24.))
                 .rounded(px(crate::theme::radius_control()))
-                .role(Role::Button)
-                .aria_label("关闭提示")
-                .cursor_pointer()
-                .hover(move |style| style.bg(p.hover))
-                .on_click(move |_, window, cx| {
-                    close(id, window, cx);
-                })
-                .child(widgets::icon(widgets::icons::X, 16., p.ink)),
-        );
+                .child(widgets::icon(widgets::icons::X, 16., p.ink));
+            if entry.leaving {
+                close_btn.into_any_element()
+            } else {
+                close_btn
+                    .role(Role::Button)
+                    .aria_label("关闭提示")
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.hover))
+                    .on_click(move |_, window, cx| {
+                        close(id, window, cx);
+                    })
+                    .into_any_element()
+            }
+        });
 
-    let panel = if entry.leaving {
-        card.with_animation(
-            ("toast-out", id),
-            Animation::new(motion::duration(motion::EXIT)).with_easing(motion::ease_in()),
-            |toast, delta| toast.left(px(delta * 24.)).opacity(1. - delta),
-        )
-    } else {
-        card.with_animation(
-            ("toast-in", id),
-            // R74：弹簧单次驱动上浮 + 淡入（260ms），替换 180ms ease_out 的直线升起。
-            motion::spring_animation(motion::TOAST_ENTER_MS),
-            |toast, delta| {
-                let (opacity, lift) = motion::toast_enter(delta);
-                toast.top(px(lift)).opacity(opacity)
-            },
-        )
-    };
-    panel.into_any_element()
+    if entry.leaving {
+        // 右滑/淡出/高度收起统一由 ToastHost 的槽位容器按帧驱动，
+        // 卡内不再叠 `toast-out` 动画（双时钟会打架）。
+        return card.into_any_element();
+    }
+    card.with_animation(
+        ("toast-in", id),
+        // R74：弹簧单次驱动上浮 + 淡入（260ms），替换 180ms ease_out 的直线升起。
+        motion::spring_animation(motion::TOAST_ENTER_MS),
+        |toast, delta| {
+            let (opacity, lift) = motion::toast_enter(delta);
+            toast.top(px(lift)).opacity(opacity)
+        },
+    )
+    .into_any_element()
 }
 
 /// 栈容器宽度：`min(380, 视口-40)`。

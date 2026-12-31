@@ -197,6 +197,12 @@ pub struct CreateDrawer {
     /// 根级 on_key_down 收不到；与命令面板/搜索浮层同口径先于焦点链处理。
     escape_interceptor: Option<Subscription>,
     subscriptions: Vec<Subscription>,
+    /// 视觉退场起点（非阻塞残影）：`open` 已立即 false、草稿清空、根焦点立即恢复。
+    leaving_at: Option<std::time::Instant>,
+    /// 离场代次：窗内重开/再关时递增，旧定时器据此自弃不误拆新会话。
+    leave_seq: u64,
+    /// 关闭瞬间的标题文本快照（`reset_draft` 前捕获；残影不渲染 `self.title` 实体）。
+    exit_title: String,
 }
 
 impl CreateDrawer {
@@ -265,6 +271,9 @@ impl CreateDrawer {
             scroll: ScrollHandle::new(),
             escape_interceptor: None,
             subscriptions: Vec::new(),
+            leaving_at: None,
+            leave_seq: 0,
+            exit_title: String::new(),
         };
         let subscription = cx.subscribe_in(
             &this.title,
@@ -388,6 +397,8 @@ impl CreateDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_seq += 1;
+        self.leaving_at = None;
         self.open = true;
         self.open_seq = self.open_seq.wrapping_add(1);
         self.escape_interceptor = None;
@@ -513,16 +524,49 @@ impl CreateDrawer {
     }
 
     /// 关闭并清空草稿（公共契约入口；提交成功与取消共用）。
+    ///
+    /// R75：交互态立即关闭（`is_open=false`、释放 Esc 拦截器、清草稿、恢复根焦点），
+    /// 非减少动效下右侧浮卡保留 120ms 非阻塞滑出淡出残影，鼠标与滚轮立即穿透。
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        if !theme::reduced_motion() {
+            self.exit_title = self.title.read(cx).value().to_string();
+            self.leaving_at = Some(std::time::Instant::now());
+        } else {
+            self.leaving_at = None;
+        }
+        self.leave_seq += 1;
+        let seq = self.leave_seq;
         self.open = false;
         self.escape_interceptor = None;
         self.reset_draft(window, cx);
+        if self.leaving_at.is_some() {
+            let exit_dur = motion::EXIT;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(exit_dur).await;
+                this.update(cx, |this, cx| {
+                    if this.leave_seq == seq && this.leaving_at.is_some() {
+                        this.leaving_at = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         cx.notify();
         // Esc 走 App 级拦截器关闭时，根节点并未收到按键；归还根焦点，
         // 否则关闭抽屉后的全局快捷键（Ctrl+Tab / Ctrl+, 等）失联。
         let _ = self
             .app
             .update(cx, |app, cx| app.restore_root_focus(window, cx));
+    }
+
+    /// 视觉残影是否仍在场（非交互态，与 `is_open` 区分）。
+    pub fn is_leaving(&self) -> bool {
+        self.leaving_at.is_some()
     }
 
     #[allow(dead_code)] // 公共契约方法，主壳按需读取。
@@ -2080,9 +2124,168 @@ impl CreateDrawer {
     }
 }
 
+impl CreateDrawer {
+    /// R75 抽屉非阻塞退场残影：纯静态 div/文本（不含输入实体、日期弹层、焦点陷阱、
+    /// 滚动句柄或鼠标监听），120ms 内向右轻滑并淡出，遮罩同步减淡且可穿透点击。
+    fn render_exit_ghost(&self, window: &mut Window, p: &Palette) -> AnyElement {
+        let elapsed_ms = self
+            .leaving_at
+            .map(|at| at.elapsed().as_secs_f32() * 1000.)
+            .unwrap_or(motion::OVERLAY_EXIT_MS as f32);
+        let pose = motion::overlay_exit_pose(
+            elapsed_ms,
+            motion::ExitKind::Drawer,
+            theme::reduced_motion(),
+        );
+        if pose.done {
+            return div().into_any_element();
+        }
+        window.request_animation_frame();
+
+        let title_empty = self.exit_title.trim().is_empty();
+        let title_text = if title_empty {
+            "准备做什么？".to_string()
+        } else {
+            self.exit_title.clone()
+        };
+        let panel = div()
+            .relative()
+            .h_full()
+            .w(px(DRAWER_WIDTH))
+            .flex()
+            .flex_col()
+            .rounded(px(theme::paper_radius()))
+            .border_1()
+            .border_color(p.stroke)
+            .bg(p.layer)
+            .shadow(motion::paper_shadow(p.dark))
+            .overflow_hidden()
+            .text_color(p.ink)
+            .left(px(pose.slide_x))
+            .opacity(pose.opacity)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(p.stroke)
+                    .px(px(SPACE_XXL))
+                    .pt(px(20.))
+                    .pb(px(SPACE_LG))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(SPACE_LG))
+                            .child(
+                                div()
+                                    .mt(px(SPACE_XS))
+                                    .size(px(20.))
+                                    .flex_shrink_0()
+                                    .rounded(px(crate::theme::radius_checkbox()))
+                                    .border_2()
+                                    .border_color(p.muted.opacity(0.3)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(36.))
+                                    .text_size(crate::theme::font(FONT_LG))
+                                    .text_color(if title_empty { p.faint } else { p.ink })
+                                    .child(title_text),
+                            )
+                            .child(div().size(px(28.)).flex_shrink_0().child(widgets::icon(
+                                "icons/x.svg",
+                                16.,
+                                p.muted,
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .pl(px(32.))
+                            .pt(px(SPACE_MD))
+                            .text_size(crate::theme::font(11.))
+                            .text_color(p.muted)
+                            .child("填写标题即可创建；日期、标签等其余字段可按需补充"),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(p.stroke)
+                    .px(px(SPACE_XXL))
+                    .py(px(SPACE_XL))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(crate::theme::font(11.))
+                            .text_color(p.muted)
+                            .child("Esc 取消"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .child(
+                                div()
+                                    .h(px(32.))
+                                    .px(px(SPACE_XL))
+                                    .rounded(px(crate::theme::radius_menu()))
+                                    .text_size(crate::theme::font(13.))
+                                    .text_color(p.muted)
+                                    .child("取消"),
+                            )
+                            .child(
+                                div()
+                                    .h(px(32.))
+                                    .px(px(SPACE_XL))
+                                    .rounded(px(crate::theme::radius_menu()))
+                                    .text_size(crate::theme::font(13.))
+                                    .bg(p.accent.opacity(0.85))
+                                    .text_color(p.flyout)
+                                    .child("创建任务"),
+                            ),
+                    ),
+            );
+
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(theme::TOOLBAR_HEIGHT))
+            .bottom_0()
+            .flex()
+            .justify_end()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(mask_color().opacity(pose.scrim)),
+            )
+            .child(
+                div()
+                    .h_full()
+                    .flex()
+                    .pr(theme::paper_gap())
+                    .pb(theme::paper_gap())
+                    .child(panel),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for CreateDrawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            if self.leaving_at.is_some() {
+                let p = Palette::current(cx);
+                return self.render_exit_ghost(window, &p);
+            }
             return div().into_any_element();
         }
         let p = Palette::current(cx);
@@ -2161,7 +2364,7 @@ impl Render for CreateDrawer {
         };
         let panel = panel.child(body).child(footer);
         // 入场：从右侧 12px 滑入并淡入（180ms）；减弱动效不加动效直接落位。
-        // open_seq 作 key，每次重新打开重播；关闭即卸载，不做退场保持。
+        // open_seq 作 key，每次重新打开重播；关闭退场见 `render_exit_ghost`。
         let panel = if crate::theme::reduced_motion() {
             panel.into_any_element()
         } else {
