@@ -26,6 +26,7 @@ enum class CommandId {
     GO_APPEARANCE,
     TOGGLE_THEME,
     TOGGLE_REDUCE_MOTION,
+    TOGGLE_HAPTIC,
     SHORTCUT_HELP,
     GO_TRIAGE,
     GO_REVIEW_CENTER,
@@ -80,6 +81,7 @@ object CommandCatalog {
             PaletteCommand(CommandId.GO_APPEARANCE, "外观设置", "主题色、字号、字重与动效", OrbitIconName.sun, "appearance theme 外观 主题 字号", "设置"),
             PaletteCommand(CommandId.TOGGLE_THEME, "切换明暗主题", "在浅色与深色主题间切换", OrbitIconName.sun, "theme dark light 主题 深色 浅色", "动作"),
             PaletteCommand(CommandId.TOGGLE_REDUCE_MOTION, "切换减弱动态效果", "关闭 / 开启动效与动画", OrbitIconName.clock, "motion reduce 减弱动态 动效", "动作"),
+            PaletteCommand(CommandId.TOGGLE_HAPTIC, "切换触感反馈", "开启 / 关闭触感与震动反馈", OrbitIconName.bell, "haptic vibration 触感 震动 反馈", "动作"),
             PaletteCommand(
                 CommandId.SHORTCUT_HELP,
                 "快捷键与查询语法",

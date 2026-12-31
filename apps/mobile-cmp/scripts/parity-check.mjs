@@ -891,6 +891,21 @@ check('无障碍回归 4 例（页头/色板/勾选语义与 48dp）',
   read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitA11yTest.kt').includes('colorSwatchesKeep48DpTargetsAndSelectOnTap') &&
   read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/OrbitA11yTest.kt').includes('assertIsToggleable()'));
 
+// 第五十轮：insights Top-7 增量缓存 + 命令面板触感反馈命令与选中行过渡
+const r50Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r50Palette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r50PaletteUi = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+const r50ScorecardScript = existsSync(join(repo, 'perf-metrics/cmp-scorecard.mjs'))
+  ? readFileSync(join(repo, 'perf-metrics/cmp-scorecard.mjs'), 'utf8')
+  : '';
+check('第五十轮：insights Top-7 增量缓存 + 触感反馈命令 + 命令面板选中过渡',
+  r50Repo.includes('fun widgetTopFor(') && r50Repo.includes('fun advanceWidgetTop(') && r50Repo.includes('computeWidgetTop(') &&
+  r50Palette.includes('TOGGLE_HAPTIC') && r50PaletteUi.includes('CommandId.TOGGLE_HAPTIC') &&
+  r50PaletteUi.includes('animateColorAsState') && r50PaletteUi.includes('orbitTransition<Color>') &&
+  r50ScorecardScript.includes('insights speedup below 1000x fails') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round50RuntimeTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round50FeatureTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
