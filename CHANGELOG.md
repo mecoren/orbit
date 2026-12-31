@@ -30,14 +30,14 @@
 - **运行时性能 6.0**：`OrbitRepository.insights` 改读 `StatsAccumulator.homeSummary(today)`（O(1) 直方图摘要）+ 派生快照内按日 `WidgetTopCache`；派生增量路径 `advanceWidgetTop` 只对变更任务 O(k) 维护（Top-7 成员退出或排序键变化时回退重算），与 `AppInsightsCalc.compute` 逐项一致；`AppInsights.kt` 抽出共享 `compareWidgetOrder` / `offerWidgetTop` / `computeWidgetTop`。
 - **记分板门禁**：新增 `insightsScanMs` / `insightsIndexedMs` / `insightsSpeedup` / `insightsAfterEditMs`；20k **3,363×** / 100k **9,047×**（≥1000× 硬门禁），编辑非 Top-7 后读取 0.232 / 0.621ms；`cmp-scorecard` 自检 29→31 项、源码守卫锁定 insights 不得回退全表扫描；基线 requiredMetrics 110→114、gates 166→172。
 - **功能与 UI**：命令面板新增 `TOGGLE_HAPTIC`「切换触感反馈」命令（动作组，切换本机 `AppSettings.hapticFeedback`）；命令面板选中行底色/图标/标题改 `animateColorAsState` + `orbitTransition(fast, standard)`，减弱动效直落终位。
-- **验证**：新增 `Round50RuntimeTest` 2 例、`Round50FeatureTest` 2 例，定向 `Round50RuntimeTest` / `Round50FeatureTest` / `Round39CommandPaletteUiTest` **7/7**；`parity-check` / `style-check` / `ktlint-check` / `parity-report` 14/14 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-01-round50.md`。
+- **验证**：新增 `Round50RuntimeTest` 2 例、`Round50FeatureTest` 2 例，定向 `Round50RuntimeTest` / `Round50FeatureTest` / `Round39CommandPaletteUiTest` **7/7**、相关回归子集 **17/17**；`parity-check` / `style-check` / `ktlint-check` / `parity-report` 14/14 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-01-round50.md`。
 
 ### GPUI R79：侧栏快捷计数 O(1)、减弱动态效果命令与命令面板选中行淡入（2027-01-01）
 
 - **运行时性能**：`Snapshot` 新增 `my_day` / `my_day_zero` / `planned` 增量字段（装载单遍聚合、`recompute_counts` 兜底、`adjust_counts_for_task` 差量维护，跨日置 `MY_DAY_UNKNOWN` 哨兵）；`quick_view_special_counts(today_zero)` 同日 O(1) 读取、跨日回落扫描，`quick_counts` 改走该入口；记分板新增 `quickCountsScanMs` / `quickCountsO1Ms` 与 `quickCountsSpeedup ≥1000×` 门禁（20k **38,857×** / 100k **150,433×**）。
 - **功能覆盖**：命令面板新增 `Command::ToggleReduceMotion`「切换减弱动态效果」（35 条，设置与导航组），写 `settings.reduce_motion`、同步 `cx.set_reduce_motion` 并 Toast 提示。
 - **UI 表现力**：命令面板选中行底色与左侧强调条改 120ms 淡入（`Animation::new(motion::duration(120ms))`，key 含 cursor，减弱动效直接落位）。
-- **验证**：`pure_logic` **243 passed / 0 failed**（新增快捷计数对拍与命令检索断言）；`gpui-style-audit` **150/150**；`gpui-scorecard --gate` / `--self-test` 全绿；`cargo build --lib` 与 `cargo fmt -- --check` 通过；详见 `docs/83_gpui-r79-three-line-upgrade-2027-01-01.md`。
+- **验证**：`pure_logic` **243 passed / 0 failed**、`workflow` **4 passed**（新增快捷计数对拍与命令检索断言）；`gpui-style-audit` **150/150**；`gpui-scorecard --gate` / `--self-test` 全绿；`cargo build --lib` / `cargo check --bins --examples` 与 `cargo fmt -- --check` 通过；详见 `docs/83_gpui-r79-three-line-upgrade-2027-01-01.md`。
 
 ### CMP 第四十九轮：弹层与居中浮层退场动效统一（2026-12-31）
 
