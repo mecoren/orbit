@@ -996,6 +996,54 @@ class CmpScorecardTest {
         runBlocking { homeRepo.flush() }
         metrics["homeSummaryAfterEditMs"] = round3(median(homeAfterEdit))
 
+        // 第五十轮：根装配 insights（含小组件 Top-7）增量缓存 vs 旧全表扫描。
+        val insightsScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                AppInsightsCalc.compute(activeForSearch, fixedTodayDay)
+            }
+        val insightsScanMedian = median(insightsScanTimes)
+        metrics["insightsScanMs"] = round3(insightsScanMedian)
+        // 复用已装载的 homeRepo（不再新建第三份 100k 仓库，避免测试堆超限回退种子数据）。
+        val insightsRepo = homeRepo
+        val insightsExpected = AppInsightsCalc.compute(insightsRepo.activeTasks, fixedTodayDay)
+        val insightsProbe = insightsRepo.insights(fixedTodayDay)
+        assertTrue(
+            insightsProbe == insightsExpected,
+            "insights(count=$count) 应与全表 AppInsightsCalc.compute 逐项一致",
+        )
+        val insightsBatch = 500
+        var insightsSink = 0
+        val insightsSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(insightsBatch) {
+                    val insights = insightsRepo.insights(fixedTodayDay)
+                    insightsSink += insights.todayActionCount + insights.widgetSnapshot.items.size
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / insightsBatch
+            }
+        assertTrue(insightsSink > 0)
+        val insightsIndexedMedian = median(insightsSamples)
+        metrics["insightsIndexedMs"] = round6(insightsIndexedMedian)
+        metrics["insightsSpeedup"] =
+            if (insightsIndexedMedian > 0.0) round3(insightsScanMedian / insightsIndexedMedian) else 0.0
+        // 编辑非 Top-7 任务后读取：增量缓存 O(k) 维护，仍与全表口径逐项一致。
+        val insightsTopIds = insightsRepo.insights(fixedTodayDay).widgetSnapshot.items.mapTo(HashSet()) { it.id }
+        val insightsEditIds =
+            insightsRepo.activeTasks.filter { !it.done && it.id !in insightsTopIds }.drop(40).take(10).map { it.id }
+        val insightsAfterEdit =
+            insightsEditIds.map { id ->
+                insightsRepo.toggleDone(id)
+                val start = System.nanoTime()
+                val actual = insightsRepo.insights(fixedTodayDay)
+                val ms = (System.nanoTime() - start) / 1_000_000.0
+                val expected = AppInsightsCalc.compute(insightsRepo.activeTasks, fixedTodayDay)
+                assertTrue(actual == expected, "insights 编辑后应与全表口径逐项一致")
+                ms
+            }
+        runBlocking { insightsRepo.flush() }
+        metrics["insightsAfterEditMs"] = round3(median(insightsAfterEdit))
+
         return metrics
     }
 

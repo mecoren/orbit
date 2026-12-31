@@ -950,6 +950,8 @@ class OrbitRepository(
         val statsAccumulator: StatsAccumulator,
         /** 当前任务表的最小 position（新建任务取它 - 1，避免每次创建全表扫描）。 */
         val minTaskPosition: Int,
+        /** 小组件 Top-7 按日缓存（第五十轮；懒构建 + 派生增量维护，insights 读取 O(1)）。 */
+        val widgetTopCache: WidgetTopCache = WidgetTopCache(),
         /** 三个归属列表的 id → 下标定位表（懒构建；同序更新复用，结构变化后置空）。 */
         initialActivePositions: Map<Long, Int>? = null,
         initialAllActivePositions: Map<Long, Int>? = null,
@@ -1004,6 +1006,22 @@ class OrbitRepository(
 
     @Volatile
     private var derivedIndexes: DerivedIndexes? = null
+
+    /** 小组件 Top-7 缓存状态：某日的前 7 条未完成且截止 <= 该日的任务（按 Widget 口径排序）。 */
+    private class WidgetTopState(
+        val day: Int,
+        val tasks: List<Task>,
+    )
+
+    /**
+     * 派生快照内的小组件 Top-7 缓存槽（第五十轮）：`state` 为不可变快照引用，
+     * 首次 `insights(today)` 按日全量构建，后续派生增量更新只对变更任务做 O(k)
+     * 维护（未触及 Top-7 排序键时不重扫全表）。
+     */
+    private class WidgetTopCache {
+        @Volatile
+        var state: WidgetTopState? = null
+    }
 
     /** 测试/记分板用：完整派生索引重建次数（增量路径不应递增）。 */
     internal var fullDerivedRebuildCount: Long = 0L
@@ -1445,6 +1463,12 @@ class OrbitRepository(
             totalsOut = totals
         }
 
+        // 小组件 Top-7 缓存跨派生版本增量维护：仅在已按某日构建过时推进，
+        // 未触及 Top-7 排序键时 O(k)，否则按新 active 列表重算该日 Top-7。
+        val nextWidgetTopCache = WidgetTopCache()
+        cached.widgetTopCache.state?.let { previous ->
+            nextWidgetTopCache.state = advanceWidgetTop(previous, changes, activeOut, ::isActive)
+        }
         val lookupChanges = HashMap<Long, Task?>()
         for ((old, new) in changes) {
             if (new != null) {
@@ -1489,6 +1513,7 @@ class OrbitRepository(
                         cached.statsAccumulator.applyDelta(removedActive, addedActive)
                     },
                 minTaskPosition = minTaskPosition,
+                widgetTopCache = nextWidgetTopCache,
                 initialActivePositions = activePositionsOut,
                 initialAllActivePositions = allActivePositionsOut,
                 initialTrashPositions = trashPositionsOut,
@@ -1658,12 +1683,100 @@ class OrbitRepository(
         val key = InsightsKey(tasksRevision, projectsRevision, today)
         val memo = insightsMemo
         if (memo != null && memo.key == key) return memo.value
+        val current = derived()
         val value =
             insightsCache.getOrPut(key) {
-                AppInsightsCalc.compute(derived().activeTasks, today)
+                val summary = current.statsAccumulator.homeSummary(today)
+                val top = widgetTopFor(current, today)
+                AppInsights(
+                    todayActionCount = summary.todayActionCount,
+                    digestBody = summary.digestBody,
+                    widgetSnapshot =
+                        cn.wait.orbit.cmp.core.platform.WidgetSnapshot(
+                            updatedAt = 0L,
+                            count = summary.todayActionCount,
+                            items =
+                                top.map {
+                                    cn.wait.orbit.cmp.core.platform.WidgetItem(
+                                        id = it.id,
+                                        title = it.title,
+                                        priority = it.priority,
+                                        done = it.done,
+                                    )
+                                },
+                        ),
+                )
             }
         insightsMemo = InsightsMemo(key, value)
         return value
+    }
+
+    /**
+     * 小组件 Top-7 缓存读取（第五十轮）：同一天命中 `WidgetTopCache` 直接返回（O(1)），
+     * 首次/跨日按 active 列表构建一次并写回缓存。结果与 `AppInsightsCalc.compute`
+     * 的 widget 段逐项一致（同一 [compareWidgetOrder] 口径）。
+     */
+    private fun widgetTopFor(
+        current: DerivedIndexes,
+        today: Int,
+    ): List<Task> {
+        val cached = current.widgetTopCache.state
+        if (cached != null && cached.day == today) return cached.tasks
+        val top = computeWidgetTop(current.activeTasks, today)
+        current.widgetTopCache.state = WidgetTopState(today, top)
+        return top
+    }
+
+    /**
+     * 派生增量路径推进小组件 Top-7：只重排变更任务（O(k)），不重扫全表。
+     * 仅当旧 Top-7 成员退出候选集（完成/删除/改期出界）或排序键（priority/due）变化
+     * 时回退按新 active 列表重算（保证可能被 Top-7 外候选反超的场景仍精确）。
+     */
+    private fun advanceWidgetTop(
+        previous: WidgetTopState,
+        changes: List<Pair<Task?, Task?>>,
+        activeOut: List<Task>,
+        isActive: (Task) -> Boolean,
+    ): WidgetTopState {
+        val day = previous.day
+        val previousIds = HashSet<Long>(previous.tasks.size * 2)
+        for (task in previous.tasks) previousIds += task.id
+        val changedById = HashMap<Long, Task?>(changes.size * 2)
+        var refill = false
+        for ((old, new) in changes) {
+            val id = new?.id ?: old?.id ?: continue
+            changedById[id] = new
+            if (id !in previousIds) continue
+            val newDue = new?.dueDate
+            if (new == null || !isActive(new) || new.done || newDue == null || newDue > day) {
+                refill = true
+            } else if (old == null || old.priority != new.priority || old.dueDate != new.dueDate) {
+                refill = true
+            }
+        }
+        if (refill) return WidgetTopState(day, computeWidgetTop(activeOut, day))
+        if (changedById.isEmpty()) return previous
+        val next = ArrayList<Task>(8)
+        for (task in previous.tasks) {
+            if (changedById.containsKey(task.id)) {
+                val updated = changedById[task.id] ?: continue
+                if (!isActive(updated) || updated.done) continue
+                val due = updated.dueDate ?: continue
+                if (due > day) continue
+                next += updated
+            } else {
+                next += task
+            }
+        }
+        for ((_, new) in changes) {
+            val task = new ?: continue
+            if (task.id in previousIds) continue
+            if (!isActive(task) || task.done) continue
+            val due = task.dueDate ?: continue
+            if (due > day) continue
+            offerWidgetTop(next, task)
+        }
+        return WidgetTopState(day, next)
     }
 
     /**

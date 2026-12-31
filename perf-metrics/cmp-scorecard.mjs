@@ -206,6 +206,15 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], homeSummaryAfterEditMs: 3 } } },
     baseline: { ...base, gates: { '100000.homeSummaryAfterEditMs': { op: '<=', limit: 2 } } },
   });
+  // 第五十轮负向断言（小组件 Top-7 增量缓存 insights）。
+  const lowInsights = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], insightsSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.insightsSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const highInsightsAfterEdit = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], insightsAfterEditMs: 5 } } },
+    baseline: { ...base, gates: { '100000.insightsAfterEditMs': { op: '<=', limit: 3 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -233,6 +242,8 @@ function selfTest() {
     ['pinyin index size over cap fails', highPinyinIndex.failures.length > 0],
     ['home summary speedup below 1000x fails', lowHomeSummary.failures.length > 0],
     ['home summary after edit latency over cap fails', highHomeAfterEdit.failures.length > 0],
+    ['insights speedup below 1000x fails', lowInsights.failures.length > 0],
+    ['insights after edit latency over cap fails', highInsightsAfterEdit.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -356,6 +367,18 @@ function sourceGuards() {
   }
   if (!appShell.includes('repo.homeSummary()') || !appShell.includes('.homeSummary(todayLocal().epochDay())')) {
     failures.push('App 角标/摘要未接 homeSummary');
+  }
+  // 第五十轮：insights 小组件 Top-7 增量缓存不得回退全表扫描。
+  const insightsBody = repo.slice(repo.indexOf('fun insights('), repo.indexOf('private fun widgetTopFor('));
+  if (insightsBody.includes('AppInsightsCalc.compute(')) {
+    failures.push('OrbitRepository.insights 仍回退 AppInsightsCalc.compute 全表扫描');
+  }
+  for (const token of ['fun widgetTopFor(', 'fun advanceWidgetTop(', 'widgetTopCache', 'homeSummary(today)', 'computeWidgetTop(']) {
+    if (!repo.includes(token)) failures.push(`OrbitRepository 缺少第五十轮 insights 增量缓存接线：${token}`);
+  }
+  const appInsights = readFileSync(path.join(common, 'AppInsights.kt'), 'utf8');
+  for (const token of ['fun computeWidgetTop(', 'fun compareWidgetOrder(', 'fun offerWidgetTop(']) {
+    if (!appInsights.includes(token)) failures.push(`AppInsights.kt 缺少共享 Top-7 原语：${token}`);
   }
   return failures;
 }
