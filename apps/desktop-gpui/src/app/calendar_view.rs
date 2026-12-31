@@ -1679,6 +1679,7 @@ impl OrbitApp {
             // 3px 实色边；文字用默认前景（项目色文字在绿/橙/青淡底上几乎不可读），
             // 完成态整块 50% 透明 + 删除线。
             .bg(color.opacity(0.16))
+            .hover(move |style| style.bg(color.opacity(0.26)))
             .px(px(4.))
             .py(px(2.))
             .overflow_hidden()

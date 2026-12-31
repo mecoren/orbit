@@ -393,10 +393,11 @@ impl StatsPage {
         if years.len() > 1 {
             let trigger_bounds = crate::ui::menu::trigger_bounds();
             let slot = trigger_bounds.clone();
+            let year_hover = p.hover;
             year_pick = year_pick
                 .cursor_pointer()
                 .rounded(px(crate::theme::radius_control()))
-                .when(true, |element| element)
+                .hover(move |style| style.bg(year_hover))
                 .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 11.))
                 .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
                 .on_click(move |_: &ClickEvent, window, cx: &mut App| {

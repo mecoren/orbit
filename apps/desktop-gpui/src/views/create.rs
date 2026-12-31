@@ -1727,6 +1727,7 @@ impl CreateDrawer {
     }
 
     fn render_labels(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
         let labels = self.labels.clone();
         let selected = self.selected_labels.clone();
         let mut chips = div().flex().flex_wrap().items_center().gap(px(SPACE_SM));
@@ -1749,6 +1750,13 @@ impl CreateDrawer {
                     } else {
                         p.card()
                     })
+                    .hover(move |style| {
+                        if is_selected {
+                            style.bg(color.opacity(0.2))
+                        } else {
+                            style.bg(p.hover)
+                        }
+                    })
                     .px(px(SPACE_SM))
                     .py(px(1.))
                     .child(widgets::icon("icons/circle.svg", 8., color))
@@ -1764,13 +1772,13 @@ impl CreateDrawer {
             );
         }
         if self.labels.is_empty() {
-            chips = chips.child(Self::muted_hint(p, "（暂无标签）"));
+            chips = chips.child(Self::muted_hint(&p, "（暂无标签）"));
         }
         div()
             .flex()
             .flex_col()
             .gap(px(SPACE_SM))
-            .child(Self::section_header(p, "icons/tag.svg", "标签"))
+            .child(Self::section_header(&p, "icons/tag.svg", "标签"))
             .child(chips)
             .child(
                 div()
@@ -1792,7 +1800,7 @@ impl CreateDrawer {
                                     .h(px(26.)),
                             ),
                     )
-                    .child(Self::muted_hint(p, "回车创建并选中")),
+                    .child(Self::muted_hint(&p, "回车创建并选中")),
             )
             .into_any_element()
     }

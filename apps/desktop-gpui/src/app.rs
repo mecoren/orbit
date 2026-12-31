@@ -3839,6 +3839,7 @@ impl OrbitApp {
             return None;
         }
         let mut row = div().flex().items_center().gap(px(4.)).h(px(22.));
+        let chip_hover = p.accent.opacity(0.18);
         for (key, label) in chips {
             let aria = SharedString::from(format!("取消：{label}"));
             let chip_id = SharedString::from(format!("qa-chip-{key}"));
@@ -3860,6 +3861,7 @@ impl OrbitApp {
                     .text_size(crate::theme::font(FONT_TINY))
                     .text_color(p.accent)
                     .cursor_pointer()
+                    .hover(move |style| style.bg(chip_hover))
                     .focus_visible(move |style| style.bg(p.accent.opacity(0.2)))
                     .child(label)
                     .child(widgets::icon(icons::X, 10., p.accent))

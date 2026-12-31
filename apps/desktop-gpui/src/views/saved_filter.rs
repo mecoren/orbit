@@ -902,6 +902,11 @@ impl SavedFilterDialog {
                 let id = project.id;
                 let selected = self.conditions.project_ids.contains(&id);
                 let title = project.title.clone();
+                let hover_bg = if selected {
+                    p.accent.opacity(0.18)
+                } else {
+                    p.hover
+                };
                 project_chips = project_chips.child(
                     div()
                         .id(("filter-project", id as usize))
@@ -914,6 +919,7 @@ impl SavedFilterDialog {
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if selected { p.accent } else { p.muted })
                         .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             if let Some(index) = this
                                 .conditions
@@ -960,6 +966,11 @@ impl SavedFilterDialog {
                 let id = label.id;
                 let selected = self.conditions.label_ids.contains(&id);
                 let title = label.title.clone();
+                let hover_bg = if selected {
+                    p.accent.opacity(0.18)
+                } else {
+                    p.hover
+                };
                 label_chips = label_chips.child(
                     div()
                         .id(("filter-label", id as usize))
@@ -972,6 +983,7 @@ impl SavedFilterDialog {
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if selected { p.accent } else { p.muted })
                         .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             if let Some(index) = this
                                 .conditions

@@ -5072,12 +5072,14 @@ impl SettingsPage {
             ))
             .child(info_row(p, "更新时机", SharedString::from(next_due), true));
         let holiday_rows = self.holiday_rows.clone();
+        let holiday_row_hover = p.hover;
         for (year, count) in self.holiday_years.clone() {
             let expanded = self.holiday_expanded_year == Some(year);
             card = card.child(
                 row_frame(p, false)
                     .id(("holiday-year", year as usize))
                     .cursor_pointer()
+                    .hover(move |style| style.bg(holiday_row_hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.holiday_expanded_year = if this.holiday_expanded_year == Some(year) {
                             None
@@ -8094,12 +8096,14 @@ impl SettingsPage {
             .unwrap_or_else(|| "尚未保存同步配置".to_string());
 
         let mut card = widgets::card(p);
+        let collapse_row_hover = p.hover;
         // 同步账本（`sync_state.json` 只读诊断）：折叠卡，展开才读取。
         let ledger_open = self.sync_ledger_open;
         card = card.child(
             row_frame(p, false)
                 .id("sync-ledger-toggle")
                 .cursor_pointer()
+                .hover(move |style| style.bg(collapse_row_hover))
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_ledger(cx)),
                 )
@@ -8833,6 +8837,7 @@ impl SettingsPage {
             row_frame(p, false)
                 .id("sync-history-toggle")
                 .cursor_pointer()
+                .hover(move |style| style.bg(collapse_row_hover))
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_history(cx)),
                 )
