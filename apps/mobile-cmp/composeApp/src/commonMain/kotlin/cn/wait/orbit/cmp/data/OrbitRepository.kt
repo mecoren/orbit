@@ -1797,6 +1797,18 @@ class OrbitRepository(
     fun todaySummary(today: Int = todayLocal().epochDay()): TodaySummary =
         derived().statsAccumulator.todaySummary(today)
 
+    /** 每日摘要正文 O(1)（第五十一轮）：复用 [homeSummary] 直方图，替代界面层 DigestLogic.body 全表扫描。 */
+    fun digestBody(today: Int = todayLocal().epochDay()): String = homeSummary(today).digestBody
+
+    /**
+     * 桌面小组件快照 O(1)（第五十一轮）：复用 [insights] 增量缓存（摘要计数 + Top-7），
+     * 替代界面层 WidgetSnapshotBuilder.build 的全表过滤 + 全量排序；只刷新 updatedAt。
+     */
+    fun widgetSnapshot(
+        today: Int = todayLocal().epochDay(),
+        now: Long = nowEpochMillis(),
+    ): cn.wait.orbit.cmp.core.platform.WidgetSnapshot = insights(today).widgetSnapshot.copy(updatedAt = now)
+
     /** 侧栏快捷视图计数：增量直方图口径，键数级求和，不扫描任务表。 */
     fun quickViewCounts(
         views: List<QuickView> = QuickView.entries,

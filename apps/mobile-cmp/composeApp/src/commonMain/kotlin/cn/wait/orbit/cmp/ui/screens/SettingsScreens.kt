@@ -309,7 +309,7 @@ fun SettingsScreen(state: OrbitAppState) {
                                 enabled = settings.digestEnabled,
                                 onClick = if (settings.digestEnabled) ({ showDigestEditor(state, overlay) }) else null,
                             )
-                            OrbitSettingsNote("当前口径：${cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, today.epochDay())}")
+                            OrbitSettingsNote("当前口径：${state.repo.digestBody(today.epochDay())}")
                             OrbitSettingsNote("提醒时刻为本机设置，不随云同步；同一天只提醒一次。", faint = true)
                         }
                     }
@@ -520,8 +520,7 @@ fun SettingsScreen(state: OrbitAppState) {
                                     OrbitTonalButton(
                                         "刷新小组件",
                                         onClick = {
-                                            val snapshot = cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder.build(
-                                                tasks = state.repo.activeTasks,
+                                            val snapshot = state.repo.widgetSnapshot(
                                                 today = today.epochDay(),
                                                 now = kotlin.time.Clock.System.now().toEpochMilliseconds(),
                                             )
@@ -659,7 +658,7 @@ private fun showDigestEditor(state: OrbitAppState, overlay: OrbitOverlayState) {
             Text("通知预览", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(
-                cn.wait.orbit.cmp.data.DigestLogic.body(state.repo.activeTasks, todayLocal().epochDay()),
+                state.repo.digestBody(todayLocal().epochDay()),
                 color = colors.bodyText,
                 fontSize = 13.sp,
             )

@@ -1,7 +1,9 @@
 package cn.wait.orbit.cmp
 
 import cn.wait.orbit.cmp.core.time.epochDayStartMillis
+import cn.wait.orbit.cmp.core.platform.WidgetSnapshotBuilder
 import cn.wait.orbit.cmp.data.AppInsightsCalc
+import cn.wait.orbit.cmp.data.DigestLogic
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitStorage
 import cn.wait.orbit.cmp.data.RelationIndex
@@ -1043,6 +1045,64 @@ class CmpScorecardTest {
             }
         runBlocking { insightsRepo.flush() }
         metrics["insightsAfterEditMs"] = round3(median(insightsAfterEdit))
+
+        // 第五十一轮：设置页小组件刷新与每日摘要预览改走 O(1) 缓存（替代界面层全表扫描）。
+        val widgetScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                WidgetSnapshotBuilder.build(homeRepo.activeTasks, fixedTodayDay, now = 42L)
+            }
+        val widgetScanMedian = median(widgetScanTimes)
+        metrics["widgetRefreshScanMs"] = round3(widgetScanMedian)
+        val widgetExpected = WidgetSnapshotBuilder.build(homeRepo.activeTasks, fixedTodayDay, now = 42L)
+        val widgetProbe = homeRepo.widgetSnapshot(fixedTodayDay, now = 42L)
+        assertTrue(
+            widgetProbe.count == widgetExpected.count &&
+                widgetProbe.items == widgetExpected.items &&
+                widgetProbe.updatedAt == 42L,
+            "widgetSnapshot 应与全表 WidgetSnapshotBuilder.build 逐项一致",
+        )
+        val widgetBatch = 500
+        var widgetSink = 0
+        val widgetSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(widgetBatch) {
+                    val snapshot = homeRepo.widgetSnapshot(fixedTodayDay, now = 42L)
+                    widgetSink += snapshot.count + snapshot.items.size
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / widgetBatch
+            }
+        assertTrue(widgetSink > 0)
+        val widgetIndexedMedian = median(widgetSamples)
+        metrics["widgetRefreshCachedMs"] = round6(widgetIndexedMedian)
+        metrics["widgetRefreshSpeedup"] =
+            if (widgetIndexedMedian > 0.0) round3(widgetScanMedian / widgetIndexedMedian) else 0.0
+        val digestScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                DigestLogic.body(homeRepo.activeTasks, fixedTodayDay)
+            }
+        val digestScanMedian = median(digestScanTimes)
+        metrics["settingsDigestScanMs"] = round3(digestScanMedian)
+        val digestExpected = DigestLogic.body(homeRepo.activeTasks, fixedTodayDay)
+        assertTrue(
+            homeRepo.digestBody(fixedTodayDay) == digestExpected,
+            "digestBody 应与全表 DigestLogic.body 逐项一致",
+        )
+        val digestBatch = 500
+        var digestSink = 0
+        val digestSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(digestBatch) {
+                    digestSink += homeRepo.digestBody(fixedTodayDay).length
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / digestBatch
+            }
+        assertTrue(digestSink >= 0)
+        val digestIndexedMedian = median(digestSamples)
+        metrics["settingsDigestO1Ms"] = round6(digestIndexedMedian)
+        metrics["settingsDigestSpeedup"] =
+            if (digestIndexedMedian > 0.0) round3(digestScanMedian / digestIndexedMedian) else 0.0
 
         return metrics
     }

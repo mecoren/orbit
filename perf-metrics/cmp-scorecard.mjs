@@ -215,6 +215,15 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], insightsAfterEditMs: 5 } } },
     baseline: { ...base, gates: { '100000.insightsAfterEditMs': { op: '<=', limit: 3 } } },
   });
+  // 第五十一轮负向断言（设置页小组件刷新与每日摘要预览 O(1)）。
+  const lowWidgetRefresh = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], widgetRefreshSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.widgetRefreshSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowSettingsDigest = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], settingsDigestSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.settingsDigestSpeedup': { op: '>=', limit: 1000 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -244,6 +253,8 @@ function selfTest() {
     ['home summary after edit latency over cap fails', highHomeAfterEdit.failures.length > 0],
     ['insights speedup below 1000x fails', lowInsights.failures.length > 0],
     ['insights after edit latency over cap fails', highInsightsAfterEdit.failures.length > 0],
+    ['widget refresh speedup below 1000x fails', lowWidgetRefresh.failures.length > 0],
+    ['settings digest speedup below 1000x fails', lowSettingsDigest.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -379,6 +390,23 @@ function sourceGuards() {
   const appInsights = readFileSync(path.join(common, 'AppInsights.kt'), 'utf8');
   for (const token of ['fun computeWidgetTop(', 'fun compareWidgetOrder(', 'fun offerWidgetTop(']) {
     if (!appInsights.includes(token)) failures.push(`AppInsights.kt 缺少共享 Top-7 原语：${token}`);
+  }
+  // 第五十一轮：设置页小组件刷新与每日摘要预览必须走 O(1) 缓存，不得回退界面层全表扫描。
+  for (const token of ['fun digestBody(', 'fun widgetSnapshot(', 'insights(today).widgetSnapshot']) {
+    if (!repo.includes(token)) failures.push(`OrbitRepository 缺少第五十一轮 O(1) 接口：${token}`);
+  }
+  const settingsScreens = readFileSync(
+    path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'screens', 'SettingsScreens.kt'),
+    'utf8',
+  );
+  if (
+    settingsScreens.includes('DigestLogic.body(state.repo.activeTasks') ||
+    settingsScreens.includes('WidgetSnapshotBuilder.build(')
+  ) {
+    failures.push('SettingsScreens 仍调用全表 DigestLogic.body/WidgetSnapshotBuilder.build');
+  }
+  if (!settingsScreens.includes('state.repo.digestBody(') || !settingsScreens.includes('state.repo.widgetSnapshot(')) {
+    failures.push('SettingsScreens 未接 digestBody/widgetSnapshot O(1) 路径');
   }
   return failures;
 }
