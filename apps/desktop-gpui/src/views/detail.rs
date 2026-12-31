@@ -3260,7 +3260,11 @@ impl DetailDrawer {
                 .id("detail-title")
                 .flex_1()
                 .min_w_0()
+                .mx(px(-SPACE_XS))
+                .px(px(SPACE_XS))
+                .rounded(px(crate::theme::radius_control()))
                 .cursor_pointer()
+                .hover(move |style| style.bg(p.on_card(p.hover_strong)))
                 .role(Role::Button)
                 .aria_label("编辑任务标题")
                 .tab_index(0)
@@ -4231,7 +4235,9 @@ impl DetailDrawer {
                     .child(
                         div()
                             .id("subtask-parent-clear")
+                            .rounded(px(crate::theme::radius_pill()))
                             .cursor_pointer()
+                            .hover(move |style| style.bg(p.hover))
                             .child(widgets::glyph("icons/x.svg", 10.))
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.subtask_parent = None;

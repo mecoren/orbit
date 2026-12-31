@@ -280,6 +280,7 @@ fn render_card(
         .border_2()
         .border_color(priority_color(task.priority))
         .cursor_pointer()
+        .hover(move |style| style.border_color(p.accent))
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
             // 勾选只切完成态：先拦掉冒泡，避免同一次点击继续触发卡片打开详情。
             cx.stop_propagation();

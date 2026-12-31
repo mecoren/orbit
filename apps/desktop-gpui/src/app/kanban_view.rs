@@ -645,6 +645,13 @@ impl OrbitApp {
                                 p.muted.opacity(0.35)
                             })
                             .cursor_pointer()
+                            .hover(move |style| {
+                                if selected {
+                                    style
+                                } else {
+                                    style.border_color(p.accent)
+                                }
+                            })
                             .when(selected, |style| {
                                 style.bg(p.accent).child(
                                     widgets::glyph("icons/check.svg", 12.).text_color(p.on_accent),
