@@ -180,6 +180,14 @@ pub struct Snapshot {
     pub today: i64,
     pub week: i64,
     pub favorite: i64,
+    /// 「我的一天」计数（`my_day_date == my_day_zero`，含已完成；与
+    /// `matches_quick_view_prepared` 同口径）。侧栏八宫格读它，O(1) 不再扫全表。
+    pub my_day: i64,
+    /// `my_day` 对应的本地日零点毫秒；跨日后置 [`MY_DAY_UNKNOWN`]，由
+    /// [`Snapshot::quick_view_special_counts`] 回落一次全表扫描。
+    pub my_day_zero: i64,
+    /// 「计划内」计数（未完成且有截止日）。
+    pub planned: i64,
     /// 项目树（M2 侧栏接线）。
     pub projects: Vec<TodoProject>,
     /// 已归档项目（侧栏「已归档」折叠区；`is_archived=1` 按归档时间倒序）。
@@ -246,7 +254,21 @@ pub struct Snapshot {
     local_changes: Vec<TaskLocalChange>,
 }
 
+/// `my_day_zero` 的失效哨兵（跨日/未初始化：非法本地日零点）。
+pub const MY_DAY_UNKNOWN: i64 = i64::MIN;
+
 impl Snapshot {
+    /// 「我的一天」「计划内」两档计数（侧栏八宫格热路径）：
+    /// 同日直接读装载/写路径增量维护的字段（O(1)、零分配）；跨日或未初始化时
+    /// 回落 `logic::special_quick_view_counts` 单遍扫描，结果与旧口径逐项一致。
+    pub fn quick_view_special_counts(&self, today_zero: i64) -> (i64, i64) {
+        if self.my_day_zero == today_zero {
+            (self.my_day, self.planned)
+        } else {
+            crate::logic::special_quick_view_counts(&self.tasks, today_zero)
+        }
+    }
+
     fn push_local_change(&mut self, old: Option<TodoTaskListItem>, new: Option<TodoTaskListItem>) {
         self.local_changes.push(TaskLocalChange { old, new });
     }
@@ -360,14 +382,21 @@ impl Snapshot {
         let week_end = today_end + 6 * 86_400_000;
         let (mut undone, mut done, mut today, mut week, mut favorite) =
             (0i64, 0i64, 0i64, 0i64, 0i64);
+        let (mut my_day, mut planned) = (0i64, 0i64);
         let mut project_undone = std::collections::HashMap::new();
         let mut ungrouped_undone = 0i64;
         for task in &self.tasks {
+            if task.my_day_date == Some(today_zero) {
+                my_day += 1;
+            }
             if task.done != 0 {
                 done += 1;
                 continue;
             }
             undone += 1;
+            if task.due_date.is_some() {
+                planned += 1;
+            }
             if task.due_date.is_some_and(|due| due < today_end) {
                 today += 1;
             }
@@ -388,19 +417,35 @@ impl Snapshot {
         self.today = today;
         self.week = week;
         self.favorite = favorite;
+        self.my_day = my_day;
+        self.my_day_zero = today_zero;
+        self.planned = planned;
         self.project_undone = project_undone;
         self.ungrouped_undone = ungrouped_undone;
     }
 
     fn adjust_counts_for_task(&mut self, task: &TodoTaskListItem, delta: i64) {
-        let today_end = local_today_zero() + 86_400_000;
+        let today_zero = local_today_zero();
+        // 跨日后旧日「我的一天」计数失效：置哨兵让读取侧回落一次全表扫描，
+        // 避免把昨日口径误当今日；同日写路径仍保持 O(1) 增量维护。
+        let my_day_valid = self.my_day_zero == today_zero;
+        if !my_day_valid {
+            self.my_day_zero = MY_DAY_UNKNOWN;
+        }
+        let today_end = today_zero + 86_400_000;
         let week_end = today_end + 6 * 86_400_000;
         self.all += delta;
+        if my_day_valid && task.my_day_date == Some(today_zero) {
+            self.my_day += delta;
+        }
         if task.done != 0 {
             self.done += delta;
             return;
         }
         self.undone += delta;
+        if task.due_date.is_some() {
+            self.planned += delta;
+        }
         if task.due_date.is_some_and(|due| due < today_end) {
             self.today += delta;
         }
@@ -956,6 +1001,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let mut today: i64 = 0;
     let mut week: i64 = 0;
     let mut favorite: i64 = 0;
+    let (mut my_day, mut planned) = (0i64, 0i64);
     let mut project_undone = std::collections::HashMap::new();
     let mut ungrouped_undone: i64 = 0;
     let now_ms = chrono::Local::now().timestamp_millis();
@@ -964,11 +1010,17 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let mut due_counts: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
     for (index, task) in tasks.iter().enumerate() {
         task_by_id.insert(task.id, index);
+        if task.my_day_date == Some(today_zero) {
+            my_day += 1;
+        }
         if task.done != 0 {
             done += 1;
             continue;
         }
         undone += 1;
+        if task.due_date.is_some() {
+            planned += 1;
+        }
         if let Some(due) = task.due_date {
             *due_counts.entry(due).or_insert(0) += 1;
         }
@@ -1096,6 +1148,9 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         today,
         week,
         favorite,
+        my_day,
+        my_day_zero: today_zero,
+        planned,
         projects,
         archived_projects,
         labels,

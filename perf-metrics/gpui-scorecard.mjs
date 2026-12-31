@@ -154,6 +154,14 @@ function checkSourceGuards() {
     } else if (/Local::now/.test(orbitNowBody)) {
       errors.push("OrbitApp::now_ms 仍在走 chrono::Local::now（应走 date_utils::now_ms 快路径）");
     }
+    const quickCountsBody = extractFunctionBody(queries, "quick_counts");
+    if (!quickCountsBody) {
+      errors.push("app/queries.rs 找不到 quick_counts");
+    } else if (!quickCountsBody.includes("quick_view_special_counts(")) {
+      errors.push("quick_counts 未读快照 O(1) 增量计数（应走 snapshot.quick_view_special_counts）");
+    } else if (/special_quick_view_counts\s*\(/.test(quickCountsBody)) {
+      errors.push("quick_counts 仍在全表扫描 special_quick_view_counts");
+    }
   } catch (error) {
     errors.push(`源码守卫读不到 app/queries.rs: ${error.message}`);
   }
@@ -178,6 +186,9 @@ function checkSourceGuards() {
       "fn project_index_insert",
       "fn project_index_remove",
       "TODAY_ZERO_CACHE",
+      "quick_view_special_counts",
+      "my_day_zero",
+      "MY_DAY_UNKNOWN",
     ]) {
       if (!service.includes(required)) {
         errors.push(`service.rs 缺少索引接线 ${required}`);

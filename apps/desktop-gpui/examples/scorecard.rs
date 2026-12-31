@@ -436,6 +436,37 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
 
     // 6) 本地增量补丁（写路径新实现）：插入/删除只改快照与索引，不重拉整快照。
     let mut local_snapshot = snapshot;
+    // 侧栏「我的一天 / 计划内」计数：首屏/跨日回落全表扫描（基线）vs 快照增量字段 O(1)。
+    assert_eq!(
+        local_snapshot.my_day_zero, summary_ctx.today_zero,
+        "快照装载与摘要上下文的本地日零点必须一致"
+    );
+    let quick_counts_scan_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let (my_day, planned) =
+                logic::special_quick_view_counts(&local_snapshot.tasks, summary_ctx.today_zero);
+            black_box((my_day, planned));
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        median(&mut runs)
+    };
+    let quick_counts_o1_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let mut acc = 0i64;
+            for _ in 0..1000 {
+                let (my_day, planned) =
+                    local_snapshot.quick_view_special_counts(summary_ctx.today_zero);
+                acc += my_day + planned;
+            }
+            black_box(acc);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0 / 1000.0);
+        }
+        median(&mut runs)
+    };
     let now_ms = Local::now().timestamp_millis();
     let base_id = 900_000_000_i64 + tasks;
     let mut local_create_ms = Vec::new();
@@ -954,6 +985,14 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "summaryAfterWriteMs".into(),
         json!(round_precise(summary_after_write_ms, 7)),
+    );
+    out.insert(
+        "quickCountsScanMs".into(),
+        json!(round_precise(quick_counts_scan_ms, 4)),
+    );
+    out.insert(
+        "quickCountsO1Ms".into(),
+        json!(round_precise(quick_counts_o1_ms, 7)),
     );
     out.insert(
         "taskCreateMs".into(),
