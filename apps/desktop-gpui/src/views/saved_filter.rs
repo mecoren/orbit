@@ -30,6 +30,7 @@ use tokio::runtime::Handle;
 
 use crate::theme::Palette;
 use crate::ui::menu::{self as orbit_menu, MenuItem as OrbitMenuItem};
+use crate::ui::modal::{self, ModalClose, ModalMotion};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 use crate::views::date_picker::{DatePicker, DatePickerEvent};
@@ -253,6 +254,8 @@ pub struct SavedFilterDialog {
     list_scroll: ScrollHandle,
     /// 条件编辑区滚动句柄。
     form_scroll: ScrollHandle,
+    /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
+    motion: ModalMotion,
 }
 
 impl SavedFilterDialog {
@@ -262,6 +265,7 @@ impl SavedFilterDialog {
         let mut this = Self {
             service,
             pool: None,
+            motion: ModalMotion::default(),
             open: false,
             filters: Vec::new(),
             loading: false,
@@ -325,6 +329,7 @@ impl SavedFilterDialog {
         cx: &mut Context<Self>,
     ) {
         self.pool = Some(pool);
+        self.motion.open();
         self.open = true;
         self.renaming = None;
         self.message = None;
@@ -348,21 +353,10 @@ impl SavedFilterDialog {
         window.focus(&self.focus, cx);
     }
 
-    /// 关闭弹层。
+    /// 关闭弹层：进入 100ms 退场窗，到期后在 [`ModalClose::finish_modal_close`] 收口。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.open = false;
-            // P-P2-25：关闭即释放筛选器/项目/标签全集，输入框实体保留复用。
-            self.filters.clear();
-            self.projects.clear();
-            self.labels.clear();
-            self.renaming = None;
-            self.confirm_delete = None;
-            self.conditions_broken = false;
-            self.pool = None;
-            self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
-            cx.emit(SavedFilterEvent::Closed);
-            cx.notify();
+            self.begin_modal_close(cx);
         }
     }
 
@@ -1120,6 +1114,29 @@ pub struct ConditionsPreset {
     pub label_ids: Vec<i64>,
 }
 
+impl ModalClose for SavedFilterDialog {
+    fn modal_motion(&mut self) -> &mut ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            // P-P2-25：退场窗结束后释放筛选器/项目/标签全集，输入框实体保留复用。
+            self.filters.clear();
+            self.projects.clear();
+            self.labels.clear();
+            self.renaming = None;
+            self.confirm_delete = None;
+            self.conditions_broken = false;
+            self.pool = None;
+            self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
+            cx.emit(SavedFilterEvent::Closed);
+            cx.notify();
+        }
+    }
+}
+
 impl EventEmitter<SavedFilterEvent> for SavedFilterDialog {}
 
 impl Render for SavedFilterDialog {
@@ -1359,9 +1376,11 @@ impl Render for SavedFilterDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
+            .bg(modal::scrim_bg(&p, &self.motion))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
-            .child(
+            .child(modal::animated_card(
+                &self.motion,
+                "saved-filter-card",
                 div()
                     .id("saved-filter-card")
                     .focus_trap("saved-filter-dialog", &self.focus)
@@ -1403,7 +1422,7 @@ impl Render for SavedFilterDialog {
                             ),
                     )
                     .child(body),
-            )
+            ))
             .into_any_element()
     }
 }

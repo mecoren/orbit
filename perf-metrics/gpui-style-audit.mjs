@@ -660,6 +660,53 @@ ok(
     !/date-picker-panel-\{.*month/.test(datePickerSrc),
 );
 
+// ── R76-C：六辅助模态与设置页两浮层接入统一进出场 ───────────────────────
+const secondaryModals = [
+  "views/label_manager.rs",
+  "views/saved_filter.rs",
+  "views/plan_day.rs",
+  "views/triage.rs",
+  "views/weekly_review.rs",
+  "views/review.rs",
+];
+ok(
+  "R76 六个辅助模态接入统一进出场（ModalClose + scrim_bg + animated_card，无硬切遮罩）",
+  secondaryModals.every((rel) => {
+    const src = stripTests(read(rel));
+    return (
+      /ModalMotion/.test(src) &&
+      /impl ModalClose for /.test(src) &&
+      /self\.begin_modal_close\(cx\)/.test(src) &&
+      /modal::scrim_bg\(/.test(src) &&
+      /modal::animated_card\(/.test(src) &&
+      !/\.bg\(p\.scrim\)/.test(src) &&
+      !/\.bg\(crate::theme::modal_scrim\(\)\)/.test(src)
+    );
+  }),
+);
+ok(
+  "R76 设置页恢复/CSV 导入两浮层接入统一姿态（唯一收口点，无游离 open 赋值）",
+  (() => {
+    const src = stripTests(read("views/settings.rs"));
+    const falseAssigns = (src.match(/recovery_open = false/g) || []).length;
+    const csvNone = (src.match(/csv_import_file = None/g) || []).length;
+    return (
+      /recovery_motion: ModalMotion/.test(src) &&
+      /csv_motion: ModalMotion/.test(src) &&
+      /fn begin_close_recovery/.test(src) &&
+      /fn finish_close_recovery/.test(src) &&
+      /fn begin_close_csv/.test(src) &&
+      /fn finish_close_csv/.test(src) &&
+      /modal::scrim_bg\(p, &self\.recovery_motion\)/.test(src) &&
+      /modal::scrim_bg\(p, &self\.csv_motion\)/.test(src) &&
+      /modal::animated_card\(\s*&self\.recovery_motion/.test(src) &&
+      /modal::animated_card\(\s*&self\.csv_motion/.test(src) &&
+      falseAssigns === 1 &&
+      csvNone === 1
+    );
+  })(),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

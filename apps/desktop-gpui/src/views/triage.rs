@@ -23,6 +23,7 @@ use tokio::runtime::Handle;
 use crate::logic;
 use crate::service;
 use crate::theme::{Palette, project_color};
+use crate::ui::modal::{self, ModalClose, ModalMotion};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -102,6 +103,8 @@ pub struct TriageDialog {
     focus: FocusHandle,
     /// 项目选择列表滚动句柄（自绘滚动条 + 滑行）。
     scroll: ScrollHandle,
+    /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放队列）。
+    motion: ModalMotion,
 }
 
 impl TriageDialog {
@@ -123,12 +126,14 @@ impl TriageDialog {
             history: Vec::new(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            motion: ModalMotion::default(),
         }
     }
 
     /// 打开分诊：拉未分组任务与项目列表。
     pub fn open(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         self.pool = Some(pool);
+        self.motion.open();
         self.open = true;
         self.picking_project = false;
         self.busy = false;
@@ -149,16 +154,7 @@ impl TriageDialog {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.open = false;
-            // P-P2-25：关闭即释放队列/项目全集，实体只留轻量输入态。
-            self.queue.clear();
-            self.projects.clear();
-            self.index = 0;
-            self.busy = false;
-            self.history.clear();
-            self.pool = None;
-            cx.emit(TriageEvent::Closed);
-            cx.notify();
+            self.begin_modal_close(cx);
         }
     }
 
@@ -587,6 +583,27 @@ impl TriageDialog {
     }
 }
 
+impl ModalClose for TriageDialog {
+    fn modal_motion(&mut self) -> &mut ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            // P-P2-25：退场窗结束后释放队列/项目全集，实体只留轻量输入态。
+            self.queue.clear();
+            self.projects.clear();
+            self.index = 0;
+            self.busy = false;
+            self.history.clear();
+            self.pool = None;
+            cx.emit(TriageEvent::Closed);
+            cx.notify();
+        }
+    }
+}
+
 impl EventEmitter<TriageEvent> for TriageDialog {}
 
 impl Focusable for TriageDialog {
@@ -922,11 +939,16 @@ impl Render for TriageDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
+            .bg(modal::scrim_bg(&p, &self.motion))
             .track_focus(&self.focus)
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, _window, cx| {
                     let key = event.keystroke.key.as_str();
+                    // 退场窗内不再接受任何业务快捷键（连按 D/Delete 不得误删）。
+                    if this.motion.is_leaving() {
+                        cx.stop_propagation();
+                        return;
+                    }
                     if this.busy && key != "escape" {
                         cx.stop_propagation();
                         return;
@@ -967,7 +989,9 @@ impl Render for TriageDialog {
                 }),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
-            .child(
+            .child(modal::animated_card(
+                &self.motion,
+                "triage-card",
                 div()
                     .id("triage-card")
                     .focus_trap("triage-dialog", &self.focus)
@@ -1011,7 +1035,7 @@ impl Render for TriageDialog {
                     )
                     .child(body)
                     .child(footer),
-            )
+            ))
             .into_any_element()
     }
 }

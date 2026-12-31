@@ -21,6 +21,7 @@ use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
 use crate::theme::Palette;
+use crate::ui::modal::{self, ModalClose, ModalMotion};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -75,6 +76,8 @@ pub struct LabelManager {
     focus: FocusHandle,
     /// 标签列表滚动句柄（自绘滚动条 + 滑行）。
     scroll: ScrollHandle,
+    /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
+    motion: ModalMotion,
 }
 
 impl LabelManager {
@@ -93,12 +96,14 @@ impl LabelManager {
             confirm_delete: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            motion: ModalMotion::default(),
         }
     }
 
     /// 打开弹层并载入标签。
     pub fn open(&mut self, pool: SqlitePool, window: &mut Window, cx: &mut Context<Self>) {
         self.pool = Some(pool);
+        self.motion.open();
         self.open = true;
         self.editing = None;
         self.message = None;
@@ -109,17 +114,10 @@ impl LabelManager {
         window.focus(&self.focus, cx);
     }
 
-    /// 关闭弹层。
+    /// 关闭弹层：进入 100ms 退场窗，到期后在 [`ModalClose::finish_modal_close`] 收口。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.open = false;
-            // P-P2-25：关闭即释放标签全集。
-            self.labels.clear();
-            self.editing = None;
-            self.confirm_delete = None;
-            self.pool = None;
-            cx.emit(LabelManagerEvent::Closed);
-            cx.notify();
+            self.begin_modal_close(cx);
         }
     }
 
@@ -309,6 +307,25 @@ impl LabelManager {
     }
 }
 
+impl ModalClose for LabelManager {
+    fn modal_motion(&mut self) -> &mut ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            // P-P2-25：退场窗结束后释放标签全集。
+            self.labels.clear();
+            self.editing = None;
+            self.confirm_delete = None;
+            self.pool = None;
+            cx.emit(LabelManagerEvent::Closed);
+            cx.notify();
+        }
+    }
+}
+
 impl EventEmitter<LabelManagerEvent> for LabelManager {}
 
 impl Render for LabelManager {
@@ -453,7 +470,7 @@ impl Render for LabelManager {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
+            .bg(modal::scrim_bg(&p, &self.motion))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" {
@@ -461,7 +478,9 @@ impl Render for LabelManager {
                     cx.stop_propagation();
                 }
             }))
-            .child(
+            .child(modal::animated_card(
+                &self.motion,
+                "label-manager-card",
                 div()
                     .id("label-manager-card")
                     .focus_trap("label-manager-dialog", &self.focus)
@@ -499,7 +518,7 @@ impl Render for LabelManager {
                             ),
                     )
                     .child(body),
-            )
+            ))
             .into_any_element()
     }
 }

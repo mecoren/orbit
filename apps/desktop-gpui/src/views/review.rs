@@ -20,6 +20,7 @@ use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
 use crate::theme::{Palette, project_color};
+use crate::ui::modal::{self, ModalClose, ModalMotion};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -63,6 +64,8 @@ pub struct ReviewCenter {
     scroll: ScrollHandle,
     /// 弹层焦点句柄（打开即聚焦 + Tab 圈定 + Esc 关闭）。
     focus: FocusHandle,
+    /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放清单）。
+    motion: ModalMotion,
 }
 
 impl ReviewCenter {
@@ -77,12 +80,14 @@ impl ReviewCenter {
             editing_interval: None,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            motion: ModalMotion::default(),
         }
     }
 
     /// 打开弹层并载入待回顾项目。
     pub fn open(&mut self, pool: SqlitePool, cx: &mut Context<Self>) {
         self.pool = Some(pool);
+        self.motion.open();
         self.open = true;
         self.editing_interval = None;
         self.message = None;
@@ -93,16 +98,10 @@ impl ReviewCenter {
         self.open
     }
 
-    /// 关闭弹层。
+    /// 关闭弹层：进入 100ms 退场窗，到期后在 [`ModalClose::finish_modal_close`] 收口。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.open = false;
-            // P-P2-25：关闭即释放待回顾清单。
-            self.rows.clear();
-            self.editing_interval = None;
-            self.pool = None;
-            cx.emit(ReviewEvent::Closed);
-            cx.notify();
+            self.begin_modal_close(cx);
         }
     }
 
@@ -238,6 +237,24 @@ impl ReviewCenter {
     }
 }
 
+impl ModalClose for ReviewCenter {
+    fn modal_motion(&mut self) -> &mut ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            // P-P2-25：退场窗结束后释放待回顾清单。
+            self.rows.clear();
+            self.editing_interval = None;
+            self.pool = None;
+            cx.emit(ReviewEvent::Closed);
+            cx.notify();
+        }
+    }
+}
+
 impl EventEmitter<ReviewEvent> for ReviewCenter {}
 
 impl Focusable for ReviewCenter {
@@ -291,9 +308,11 @@ impl Render for ReviewCenter {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
+            .bg(modal::scrim_bg(&p, &self.motion))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
-            .child(
+            .child(modal::animated_card(
+                &self.motion,
+                "review-card",
                 div()
                     .id("review-card")
                     .track_focus(&self.focus)
@@ -362,9 +381,8 @@ impl Render for ReviewCenter {
                                     cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)),
                                 ),
                         )
-                    })
-                    .into_any_element(),
-            )
+                    }),
+            ))
             .into_any_element()
     }
 }

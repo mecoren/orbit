@@ -25,6 +25,7 @@ use tokio::runtime::Handle;
 use crate::date_utils;
 use crate::logic;
 use crate::theme::Palette;
+use crate::ui::modal::{self, ModalClose, ModalMotion};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind, icons};
 
@@ -192,6 +193,8 @@ pub struct WeeklyReviewDialog {
     focus: FocusHandle,
     /// 列表滚动句柄（虚拟列表自绘滚动条 + 滑行）。
     scroll: VirtualListScrollHandle,
+    /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放桶）。
+    motion: ModalMotion,
 }
 
 impl WeeklyReviewDialog {
@@ -209,6 +212,7 @@ impl WeeklyReviewDialog {
             message: None,
             focus: cx.focus_handle(),
             scroll: VirtualListScrollHandle::new(),
+            motion: ModalMotion::default(),
         }
     }
 
@@ -256,6 +260,7 @@ impl WeeklyReviewDialog {
         self.step = Step::Overdue;
         self.busy = false;
         self.message = None;
+        self.motion.open();
         self.open = true;
         // 打开即接管焦点：focus_trap 才激活，Esc/快捷键不会落到背后列表。
         window.focus(&self.focus, cx);
@@ -264,13 +269,7 @@ impl WeeklyReviewDialog {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.open = false;
-            // P11：关闭即释放桶/可见列表，不在后台占用任务副本。
-            self.buckets = None;
-            self.remaining_cache = 0;
-            self.pool = None;
-            cx.emit(WeeklyReviewEvent::Closed);
-            cx.notify();
+            self.begin_modal_close(cx);
         }
     }
 
@@ -444,7 +443,9 @@ impl WeeklyReviewDialog {
                 cx.notify();
             }
             None => {
+                // 向导完成：桶立即释放（渲染期不再读桶），故不走退场窗，直接收口。
                 self.open = false;
+                self.motion.settle();
                 self.buckets = None;
                 self.remaining_cache = 0;
                 self.message = Some("周回顾完成：清单已收拢".into());
@@ -529,6 +530,24 @@ impl WeeklyReviewDialog {
             )),
         )
         .into_any_element()
+    }
+}
+
+impl ModalClose for WeeklyReviewDialog {
+    fn modal_motion(&mut self) -> &mut ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            // P11：退场窗结束后释放桶/可见列表，不在后台占用任务副本。
+            self.buckets = None;
+            self.remaining_cache = 0;
+            self.pool = None;
+            cx.emit(WeeklyReviewEvent::Closed);
+            cx.notify();
+        }
     }
 }
 
@@ -753,9 +772,13 @@ impl Render for WeeklyReviewDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
+            .bg(modal::scrim_bg(&p, &self.motion))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
-            .child(card)
+            .child(modal::animated_card(
+                &self.motion,
+                "weekly-review-card",
+                card,
+            ))
             .into_any_element()
     }
 }

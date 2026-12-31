@@ -28,6 +28,7 @@ use tokio::runtime::Handle;
 
 use crate::date_utils;
 use crate::theme::Palette;
+use crate::ui::modal::{self, ModalClose, ModalMotion};
 use crate::ui::tokens::*;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -83,6 +84,8 @@ pub struct PlanDayDialog {
     slots_scroll: ScrollHandle,
     /// 未排入任务列表滚动句柄。
     unscheduled_scroll: ScrollHandle,
+    /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
+    motion: ModalMotion,
 }
 
 /// 排程粒度可选档（与 Tauri 同组）。
@@ -118,6 +121,7 @@ impl PlanDayDialog {
             body_scroll: ScrollHandle::new(),
             slots_scroll: ScrollHandle::new(),
             unscheduled_scroll: ScrollHandle::new(),
+            motion: ModalMotion::default(),
         }
     }
 
@@ -130,6 +134,7 @@ impl PlanDayDialog {
         cx: &mut Context<Self>,
     ) {
         self.pool = Some(pool);
+        self.motion.open();
         self.open = true;
         self.body_scroll = ScrollHandle::new();
         self.day_start_ms = date_utils::start_of_day(now_ms);
@@ -199,19 +204,10 @@ impl PlanDayDialog {
         .detach();
     }
 
-    /// 关闭弹层（不写库）。
+    /// 关闭弹层（不写库）：进入 100ms 退场窗，到期后在 [`ModalClose::finish_modal_close`] 收口。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.open = false;
-            // P-P2-25：关闭即释放排程预览与勾选集。
-            self.plan = None;
-            self.selected.clear();
-            self.prefs_loaded = false;
-            self.applying = false;
-            self.message = None;
-            self.pool = None;
-            cx.emit(PlanDayEvent::Closed);
-            cx.notify();
+            self.begin_modal_close(cx);
         }
     }
 
@@ -408,6 +404,27 @@ impl PlanDayDialog {
             self.selected.insert(task_id);
         }
         cx.notify();
+    }
+}
+
+impl ModalClose for PlanDayDialog {
+    fn modal_motion(&mut self) -> &mut ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            // P-P2-25：退场窗结束后释放排程预览与勾选集。
+            self.plan = None;
+            self.selected.clear();
+            self.prefs_loaded = false;
+            self.applying = false;
+            self.message = None;
+            self.pool = None;
+            cx.emit(PlanDayEvent::Closed);
+            cx.notify();
+        }
     }
 }
 
@@ -752,9 +769,11 @@ impl Render for PlanDayDialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(p.scrim)
+            .bg(modal::scrim_bg(&p, &self.motion))
             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx)))
-            .child(
+            .child(modal::animated_card(
+                &self.motion,
+                "plan-day-card",
                 div()
                     .id("plan-day-card")
                     .focus_trap("plan-day-dialog", &self.focus)
@@ -795,7 +814,7 @@ impl Render for PlanDayDialog {
                             .child("按工作时长与优先级排出今天的开始时间；应用后只写「我的一天」与开始时间，不改截止日期。"),
                     )
                     .child(body),
-            )
+            ))
             .into_any_element()
     }
 }

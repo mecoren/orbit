@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::ui::modal::{self, ModalMotion};
 use crate::ui::toggle::toggle as orbit_toggle;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
@@ -514,6 +515,9 @@ pub struct SettingsPage {
     crypto_version: Option<String>,
     /// KeyMismatch 恢复浮层：打开状态、密码输入、结果文案与忙碌标记。
     recovery_open: bool,
+    /// R76：恢复浮层 / CSV 导入浮层的进出场姿态时钟（与根级对话框同源）。
+    recovery_motion: ModalMotion,
+    csv_motion: ModalMotion,
     recovery_password: Entity<InputState>,
     recovery_message: Option<String>,
     recovery_busy: bool,
@@ -783,6 +787,8 @@ impl SettingsPage {
             confirm_forget_cache: false,
             crypto_version: None,
             recovery_open: start_recovery,
+            recovery_motion: ModalMotion::default(),
+            csv_motion: ModalMotion::default(),
             recovery_password,
             recovery_message: None,
             recovery_busy: false,
@@ -1983,6 +1989,7 @@ impl SettingsPage {
         };
         self.csv_job = None;
         self.csv_job_id = None;
+        self.csv_motion.open();
         self.csv_import_file = Some((name, content));
         self.csv_import_focus_pending = true;
         self.repreview_csv(cx);
@@ -2115,8 +2122,7 @@ impl SettingsPage {
             .map(|(name, _)| name.clone())
             .unwrap_or_else(|| "CSV".to_string());
         if status.cancelled {
-            self.csv_import_file = None;
-            self.csv_import_preview = None;
+            self.begin_close_csv(cx);
             self.section_message = Some(format!(
                 "已取消「{name}」导入：已处理 {} 行（已写入的行保留）",
                 status.processed
@@ -2124,12 +2130,10 @@ impl SettingsPage {
             cx.emit(SettingsEvent::DataChanged);
         } else if let Some(error) = status.error {
             // 失败关闭预览，把错误落到设置分区文案，重新选文件即可重试。
-            self.csv_import_file = None;
-            self.csv_import_preview = None;
+            self.begin_close_csv(cx);
             self.section_message = Some(format!("「{name}」导入失败：{error}"));
         } else if let Some(stats) = status.stats {
-            self.csv_import_file = None;
-            self.csv_import_preview = None;
+            self.begin_close_csv(cx);
             self.section_message = Some(format!(
                 "「{name}」导入完成：成功 {} / 跳过 {} / 失败 {}",
                 stats.success, stats.skipped, stats.failed
@@ -2252,14 +2256,46 @@ impl SettingsPage {
         false
     }
 
-    /// 关闭 CSV 导入预览。
+    /// 关闭 CSV 导入预览：进入 100ms 退场窗，到期后 [`Self::finish_close_csv`] 收口。
     fn cancel_csv_import(&mut self, cx: &mut Context<Self>) {
-        self.csv_import_file = None;
-        self.csv_import_preview = None;
-        self.csv_import_busy = false;
-        self.csv_job = None;
-        self.csv_job_id = None;
+        self.begin_close_csv(cx);
+    }
+
+    /// R76：CSV 导入预览的统一关闭入口（幂等；减少动效即时收口）。
+    fn begin_close_csv(&mut self, cx: &mut Context<Self>) {
+        if self.csv_import_file.is_none() {
+            return;
+        }
+        let reduced = crate::theme::reduced_motion();
+        let Some(seq) = self.csv_motion.begin_leave() else {
+            return;
+        };
         cx.notify();
+        if modal::leave_wait_ms(reduced) == 0 {
+            self.csv_motion.settle();
+            self.finish_close_csv(cx);
+            return;
+        }
+        modal::after_leave(
+            cx,
+            move |this: &mut Self| this.csv_motion.still_leaving(seq),
+            |this, cx| {
+                this.csv_motion.settle();
+                this.finish_close_csv(cx);
+            },
+        );
+    }
+
+    /// 退场窗结束（或减少动效即时）的逻辑收口：释放导入预览与任务上下文。
+    fn finish_close_csv(&mut self, cx: &mut Context<Self>) {
+        if self.csv_import_file.is_some() {
+            self.csv_import_file = None;
+            self.csv_import_preview = None;
+            self.csv_import_busy = false;
+            self.csv_job = None;
+            self.csv_job_id = None;
+            cx.notify();
+        }
     }
 
     /// 数据库维护（附件 GC + 日志 TTL + ANALYZE + VACUUM）。
@@ -3219,12 +3255,12 @@ impl SettingsPage {
                 match &result {
                     Ok(message) => {
                         this.sync_message = Some(message.clone());
-                        this.recovery_open = false;
+                        this.begin_close_recovery(cx);
                     }
                     Err(error) => {
                         this.sync_message = Some(error.clone());
                         if error.contains("[key_mismatch]") {
-                            this.recovery_open = true;
+                            this.show_recovery();
                             this.recovery_message = Some(error.clone());
                             this.recovery_focus_pending = true;
                         }
@@ -3242,11 +3278,17 @@ impl SettingsPage {
 
     /// 打开 KeyMismatch 恢复浮层（同步失败后也可从同步卡手动进入）。
     fn open_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.recovery_open = true;
+        self.show_recovery();
         self.recovery_message = None;
         let handle = self.recovery_password.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
+    }
+
+    /// R76：打开恢复浮层（重置入场时钟；退场窗内重开会作废旧退场定时器）。
+    fn show_recovery(&mut self) {
+        self.recovery_motion.open();
+        self.recovery_open = true;
     }
 
     /// 后台同步命中 KeyMismatch：切到同步分区并展开恢复浮层（主线程调用）。
@@ -3255,12 +3297,44 @@ impl SettingsPage {
         self.open_recovery(window, cx);
     }
 
-    /// 关闭恢复浮层。
+    /// 关闭恢复浮层：进入 100ms 退场窗，到期后 [`Self::finish_close_recovery`] 收口。
     fn close_recovery(&mut self, cx: &mut Context<Self>) {
-        self.recovery_open = false;
-        self.recovery_busy = false;
-        self.confirm_bundle_force = false;
+        self.begin_close_recovery(cx);
+    }
+
+    /// R76：恢复浮层的统一关闭入口（幂等；减少动效即时收口）。
+    fn begin_close_recovery(&mut self, cx: &mut Context<Self>) {
+        if !self.recovery_open {
+            return;
+        }
+        let reduced = crate::theme::reduced_motion();
+        let Some(seq) = self.recovery_motion.begin_leave() else {
+            return;
+        };
         cx.notify();
+        if modal::leave_wait_ms(reduced) == 0 {
+            self.recovery_motion.settle();
+            self.finish_close_recovery(cx);
+            return;
+        }
+        modal::after_leave(
+            cx,
+            move |this: &mut Self| this.recovery_motion.still_leaving(seq),
+            |this, cx| {
+                this.recovery_motion.settle();
+                this.finish_close_recovery(cx);
+            },
+        );
+    }
+
+    /// 退场窗结束（或减少动效即时）的逻辑收口：复位状态并通知根层解除模态。
+    fn finish_close_recovery(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_open {
+            self.recovery_open = false;
+            self.recovery_busy = false;
+            self.confirm_bundle_force = false;
+            cx.notify();
+        }
     }
 
     /// 恢复路径 1：输入「加密云端的那台设备使用的同步密码」解锁。
@@ -3298,7 +3372,7 @@ impl SettingsPage {
                         if let Some(crypto) = &this.crypto {
                             this.sync_status = service::sync_crypto_status(crypto);
                         }
-                        this.recovery_open = false;
+                        this.begin_close_recovery(cx);
                         this.recovery_message = None;
                         this.sync_message = Some(
                             "已解锁。若此密码正是加密云端的密码，请点「立即同步」完成对账".into(),
@@ -3362,17 +3436,17 @@ impl SettingsPage {
             Ok(json) => {
                 if serde_json::from_str::<orbit_core::sync_crypto::SyncCryptoMeta>(&json).is_err() {
                     self.recovery_message = Some("密钥包格式无效：不是 orbit 同步密钥包".into());
-                    self.recovery_open = true;
+                    self.show_recovery();
                 } else {
                     self.pending_bundle = Some((name, json));
                     self.confirm_bundle_force = false;
-                    self.recovery_open = true;
+                    self.show_recovery();
                     self.recovery_focus_pending = true;
                 }
             }
             Err(error) => {
                 self.recovery_message = Some(format!("读取密钥包失败：{error}"));
-                self.recovery_open = true;
+                self.show_recovery();
             }
         }
         let handle = self.recovery_password.read(cx).focus_handle(cx);
@@ -3424,7 +3498,7 @@ impl SettingsPage {
                         }
                         this.pending_bundle = None;
                         this.confirm_bundle_force = false;
-                        this.recovery_open = false;
+                        this.begin_close_recovery(cx);
                         this.recovery_message = None;
                         this.sync_message = Some(format!("密钥包「{name}」已导入并解锁"));
                     }
@@ -3464,7 +3538,7 @@ impl SettingsPage {
                 this.recovery_busy = false;
                 match result {
                     Ok(message) => {
-                        this.recovery_open = false;
+                        this.begin_close_recovery(cx);
                         this.recovery_message = None;
                         this.sync_message = Some(message);
                     }
@@ -3553,7 +3627,7 @@ impl SettingsPage {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(message) => {
-                        this.recovery_open = false;
+                        this.begin_close_recovery(cx);
                         this.sync_message = Some(format!("已升级到 v2；{message}"));
                     }
                     Err(error) => {
@@ -9912,19 +9986,23 @@ impl SettingsPage {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(p.scrim)
+                .bg(modal::scrim_bg(p, &self.csv_motion))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     if this.csv_job.as_ref().is_none_or(|job| job.finished) {
                         this.cancel_csv_import(cx)
                     }
                 }))
-                .child(crate::ui::scrollbar::scrolled(
-                    &self.csv_import_scroll,
-                    crate::ui::smooth_scroll::glide_key("settings-csv-import"),
-                    p.dark,
-                    cx.entity().entity_id(),
-                    "csv-import-scrollbar",
-                    card,
+                .child(modal::animated_card(
+                    &self.csv_motion,
+                    "csv-import-card",
+                    crate::ui::scrollbar::scrolled(
+                        &self.csv_import_scroll,
+                        crate::ui::smooth_scroll::glide_key("settings-csv-import"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "csv-import-scrollbar",
+                        card,
+                    ),
                 ))
                 .into_any_element(),
         )
@@ -10244,20 +10322,24 @@ impl SettingsPage {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(p.scrim)
+                .bg(modal::scrim_bg(p, &self.recovery_motion))
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     // 恢复操作在途时点遮罩不得关窗（避免隐藏进行中的上下文）。
                     if !this.recovery_busy {
                         this.close_recovery(cx);
                     }
                 }))
-                .child(crate::ui::scrollbar::scrolled(
-                    &self.recovery_scroll,
-                    crate::ui::smooth_scroll::glide_key("settings-sync-recovery"),
-                    p.dark,
-                    cx.entity().entity_id(),
-                    "sync-recovery-scrollbar",
-                    card,
+                .child(modal::animated_card(
+                    &self.recovery_motion,
+                    "sync-recovery-card",
+                    crate::ui::scrollbar::scrolled(
+                        &self.recovery_scroll,
+                        crate::ui::smooth_scroll::glide_key("settings-sync-recovery"),
+                        p.dark,
+                        cx.entity().entity_id(),
+                        "sync-recovery-scrollbar",
+                        card,
+                    ),
                 ))
                 .into_any_element(),
         )
