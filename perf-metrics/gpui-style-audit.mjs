@@ -420,8 +420,8 @@ ok(
   );
 }
 ok(
-  "命令面板 2.0（模糊匹配/跨会话记忆/35 命令/设置分区直达）",
-  /pub const ALL: \[Command; 35\]/.test(read("views/command_palette.rs")) &&
+  "命令面板 2.0（模糊匹配/跨会话记忆/36 命令/设置分区直达）",
+  /pub const ALL: \[Command; 36\]/.test(read("views/command_palette.rs")) &&
     /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
     /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
     /set_recent_commands/.test(read("views/command_palette.rs")) &&
@@ -815,6 +815,15 @@ ok(
     /snapshot\.task\(/.test(read("app/menus.rs")) &&
     /snapshot\.task\(/.test(read("app/calendar_view.rs")) &&
     /snapshot_task_lookup_matches_linear_scan_across_local_writes/.test(pureLogic),
+);
+
+ok(
+  "R80 清除列表筛选命令 + 搜索选中行淡入过渡",
+  /ClearFilters/.test(read("views/command_palette.rs")) &&
+    /Command::ClearFilters => self\.clear_list_filters\(cx\)/.test(app) &&
+    /fn clear_list_filters\(/.test(read("app/navigation.rs")) &&
+    /search-hit-hl-/.test(read("views/search.rs")) &&
+    /Animation::new\(fade_ms\)/.test(read("views/search.rs")),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

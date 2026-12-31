@@ -57,6 +57,7 @@ pub enum Command {
     ToggleSidebar,
     ToggleDetails,
     ToggleHideDone,
+    ClearFilters,
     CycleDensity,
     ToggleReduceMotion,
     FocusSearch,
@@ -76,7 +77,7 @@ pub enum Command {
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 35] = [
+    pub const ALL: [Command; 36] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
@@ -100,6 +101,7 @@ impl Command {
         Command::ToggleSidebar,
         Command::ToggleDetails,
         Command::ToggleHideDone,
+        Command::ClearFilters,
         Command::CycleDensity,
         Command::ToggleReduceMotion,
         Command::FocusSearch,
@@ -137,6 +139,7 @@ impl Command {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::ToggleDetails => "toggle_details",
             Self::ToggleHideDone => "toggle_hide_done",
+            Self::ClearFilters => "clear_filters",
             Self::CycleDensity => "cycle_density",
             Self::ToggleReduceMotion => "toggle_reduce_motion",
             Self::FocusSearch => "focus_search",
@@ -186,6 +189,7 @@ impl Command {
             | Self::ToggleSidebar
             | Self::ToggleDetails
             | Self::ToggleHideDone
+            | Self::ClearFilters
             | Self::CycleDensity
             | Self::ToggleReduceMotion
             | Self::FocusSearch
@@ -224,6 +228,7 @@ impl Command {
             Self::ToggleSidebar => "折叠 / 展开侧栏",
             Self::ToggleDetails => "显示 / 隐藏详情面板",
             Self::ToggleHideDone => "隐藏 / 显示已完成",
+            Self::ClearFilters => "清除列表筛选",
             Self::CycleDensity => "切换界面密度",
             Self::ToggleReduceMotion => "切换减弱动态效果",
             Self::FocusSearch => "聚焦搜索框",
@@ -265,6 +270,7 @@ impl Command {
             Self::ToggleSidebar => "sidebar toggle",
             Self::ToggleDetails => "details toggle panel",
             Self::ToggleHideDone => "hide done completed",
+            Self::ClearFilters => "clear filters reset 清除 筛选 重置",
             Self::CycleDensity => "density compact standard spacious 密度 紧凑 标准 宽松",
             Self::ToggleReduceMotion => "reduce motion animation 减弱动态 动效 动画",
             Self::FocusSearch => "search focus",

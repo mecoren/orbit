@@ -29,9 +29,10 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px, rgb,
+    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    MouseDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div,
+    px, rgb,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::ListFilter;
@@ -1144,10 +1145,29 @@ impl SearchOverlay {
             .gap(px(SPACE_MD))
             .px(px(SPACE_XL))
             .cursor_pointer()
-            .when(selected, |row| row.bg(p.hover_strong))
             .hover(move |style| style.bg(p.hover))
             .when(selected, |row| {
+                // R80：选中行底色与左侧强调条随键盘上下移动 120ms 淡入（与命令面板 R79 同源，
+                // 减弱动效 duration=0 直接落位）。
+                let fade_ms = motion::duration(Duration::from_millis(120));
                 row.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                        .right(px(0.))
+                        .bottom(px(0.))
+                        .rounded(px(crate::theme::radius_control()))
+                        .bg(p.accent_soft())
+                        .with_animation(
+                            ElementId::Name(
+                                format!("search-hit-hl-{index}-{}", self.selected).into(),
+                            ),
+                            Animation::new(fade_ms),
+                            |el, delta| el.opacity(delta),
+                        ),
+                )
+                .child(
                     div()
                         .absolute()
                         .left(px(0.))
@@ -1155,7 +1175,14 @@ impl SearchOverlay {
                         .bottom(px(SPACE_MD))
                         .w(px(SPACE_XXS))
                         .rounded(px(crate::theme::radius_pill()))
-                        .bg(p.accent),
+                        .bg(p.accent)
+                        .with_animation(
+                            ElementId::Name(
+                                format!("search-hit-bar-{index}-{}", self.selected).into(),
+                            ),
+                            Animation::new(fade_ms),
+                            |el, delta| el.opacity(delta),
+                        ),
                 )
             })
             .child(widgets::icon(kind.icon(), ICON_MD, icon_color))

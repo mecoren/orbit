@@ -743,6 +743,34 @@ impl OrbitApp {
         );
         cx.notify();
     }
+    /// 命令面板「清除列表筛选」：重置已应用筛选器、状态/优先级/标签工具栏筛选与 Logbook 过滤。
+    ///
+    /// 只清筛选不改视图/排序/关键词；无筛选可清时仍保持幂等并提示。
+    pub(super) fn clear_list_filters(&mut self, cx: &mut Context<Self>) {
+        let had_filters = self.active_filter.is_some()
+            || self.status_filter != 0
+            || self.priority_filter.is_some()
+            || self.label_filter.is_some()
+            || self.logbook_filters_active();
+        self.active_filter = None;
+        self.status_filter = 0;
+        self.priority_filter = None;
+        self.label_filter = None;
+        self.logbook_range = logic::LogbookRange::All;
+        self.logbook_project = logic::LogbookProject::All;
+        *self.rows_cache.borrow_mut() = None;
+        self.sync_views(cx);
+        self.push_toast(
+            if had_filters {
+                "已清除列表筛选"
+            } else {
+                "当前没有生效的筛选"
+            },
+            crate::ui::toast::ToastKind::Info,
+            cx,
+        );
+        cx.notify();
+    }
     /// 指定排序键（页签栏「⋯」菜单里的六档单选；与 React SortMenu 同语义）。
     pub(super) fn set_sort_key(&mut self, key: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort_key = key;
