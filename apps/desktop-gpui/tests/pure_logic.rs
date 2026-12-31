@@ -6736,3 +6736,58 @@ fn r76_modal_motion_scrim_and_reentry_contract() {
     motion.open();
     assert!(motion.begin_leave().is_some(), "收口后可再次打开并退场");
 }
+
+#[test]
+fn calendar_month_and_year_view_adapt_to_short_viewport() {
+    use orbit_gpui::logic::{
+        CalendarMonthCellDensity, calendar_month_cell_density, calendar_month_cell_height,
+        calendar_year_min_grid_height, calendar_year_month_height, calendar_year_scrollable,
+    };
+
+    // 常规 1280×832：月历日格约 93.7px，日期 + 农历 + 圆点完整显示；年视图无需滚动。
+    let regular = calendar_month_cell_height(832.);
+    assert!((regular - 93.6667).abs() < 0.01);
+    assert_eq!(
+        calendar_month_cell_density(regular, 1.),
+        CalendarMonthCellDensity {
+            lunar: true,
+            dots: true
+        }
+    );
+    assert!(!calendar_year_scrollable(832., 1.));
+
+    // 最小窗 900×600：日格 55px，农历行放不下 → 只保留日期 + 任务圆点；
+    // 年视图月块压到 83.5px 会叠字 → 改为最小可读高度 + 纵向滚动。
+    let compact = calendar_month_cell_height(600.);
+    assert!((compact - 55.).abs() < 0.01);
+    assert_eq!(
+        calendar_month_cell_density(compact, 1.),
+        CalendarMonthCellDensity {
+            lunar: false,
+            dots: true
+        }
+    );
+    assert!(calendar_year_scrollable(600., 1.));
+    assert!(calendar_year_min_grid_height(1.) > calendar_year_month_height(600.) * 4.);
+
+    // 大字号档（1.231）：日格 55px 连圆点行也放不下 → 只留日期；年视图需滚动。
+    assert_eq!(
+        calendar_month_cell_density(compact, 1.231),
+        CalendarMonthCellDensity {
+            lunar: false,
+            dots: false
+        }
+    );
+    assert!(calendar_year_scrollable(832., 1.231));
+
+    // 非法输入钳到安全值，不产生负高度/NaN。
+    assert_eq!(calendar_month_cell_height(f32::NAN), 0.);
+    assert_eq!(calendar_year_month_height(-10.), 0.);
+    let clamped = calendar_month_cell_density(10., f32::NAN);
+    assert!(!clamped.lunar && !clamped.dots);
+    // 层级不变量：显示农历时必显示圆点（不会出现「有农历没圆点」的错档）。
+    for height in 0..200 {
+        let density = calendar_month_cell_density(height as f32, 1.);
+        assert!(!density.lunar || density.dots);
+    }
+}

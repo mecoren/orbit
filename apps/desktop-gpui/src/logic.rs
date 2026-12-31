@@ -3090,6 +3090,103 @@ pub fn calendar_day_dots_plan(total: usize) -> (usize, Option<String>) {
     }
 }
 
+/// 月历视图固定壳层高度（逻辑 px，最小窗 900×600 与常规窗 1280×832 共用）：
+/// 标题栏 48 + 页签栏 44 + 页工具行/纸面留白 66 + 卡片头 48 + 星期行 28 +
+/// 网格内边距 16 + 5 条行距 20 = 270。
+pub const CALENDAR_MONTH_CHROME_H: f32 = 270.;
+/// 月历网格行数（固定 6 周）。
+pub const CALENDAR_MONTH_WEEKS: f32 = 6.;
+
+/// 月历单元格高度：矮窗（最小窗 900×600）下 6 行仍要一屏放下；
+/// 视口非法/过小时夹到 0，不产生负高度。
+pub fn calendar_month_cell_height(viewport_height: f32) -> f32 {
+    let viewport = if viewport_height.is_finite() {
+        viewport_height
+    } else {
+        0.
+    };
+    ((viewport - CALENDAR_MONTH_CHROME_H) / CALENDAR_MONTH_WEEKS).max(0.)
+}
+
+/// 月历日格紧凑档：高度不足时逐级收起副行（先农历/节气，再任务圆点），
+/// 避免 900×600 / 大字号下文字被行高裁成半行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarMonthCellDensity {
+    /// 是否显示农历/节气副行。
+    pub lunar: bool,
+    /// 是否显示任务圆点行。
+    pub dots: bool,
+}
+
+/// 按单元格高度与字号缩放推导月历日格紧凑档。
+///
+/// 依据单元格内三行内容的行盒高度：日期 18px、农历 11px（均按全局行高 1.6），
+/// 圆点行 16px，行距 4px（紧凑档 2px），单元格上下内边距 2px×2，另留 2px 余量。
+pub fn calendar_month_cell_density(cell_height: f32, font_scale: f32) -> CalendarMonthCellDensity {
+    let height = if cell_height.is_finite() {
+        cell_height.max(0.)
+    } else {
+        0.
+    };
+    let scale = if font_scale.is_finite() && font_scale > 0. {
+        font_scale
+    } else {
+        1.
+    };
+    let number = 18. * 1.6 * scale;
+    let lunar = 11. * 1.6 * scale;
+    let pad = 4.;
+    let margin = 2.;
+    let gap = 4.;
+    let dots_height = 16.;
+    let dots = height >= number + pad + gap + dots_height + margin;
+    let lunar = dots && height >= number + pad + gap + lunar + gap + dots_height + margin;
+    CalendarMonthCellDensity { lunar, dots }
+}
+
+/// 年视图月历最小月块高度（逻辑 px）：标题 12px + 星期行 10px + 6 行日号
+/// 各需约 15px 可读行高，再留月块间呼吸，避免矮窗下相邻周数字行叠压；
+/// 取 132 使 1280×832 常规窗保持无滚动，仅在更矮（600 高）或大字号档才滚动。
+pub const CALENDAR_YEAR_MIN_MONTH_H: f32 = 132.;
+/// 年视图网格内固定占用：网格上下内边距 24 + 3 条行距 36。
+pub const CALENDAR_YEAR_GRID_CHROME_H: f32 = 60.;
+/// 年视图网格上方壳层：标题栏/页签栏/页工具行与纸面留白 158 + 卡片头 48 +
+/// 网格内边距 24 + 行距 36 = 266。
+pub const CALENDAR_YEAR_CHROME_H: f32 = 266.;
+/// 年视图网格行数（4 行 × 3 列）。
+pub const CALENDAR_YEAR_ROWS: f32 = 4.;
+
+/// 年视图单个月块可用高度（逻辑 px）。
+pub fn calendar_year_month_height(viewport_height: f32) -> f32 {
+    let viewport = if viewport_height.is_finite() {
+        viewport_height
+    } else {
+        0.
+    };
+    ((viewport - CALENDAR_YEAR_CHROME_H) / CALENDAR_YEAR_ROWS).max(0.)
+}
+
+/// 年视图在矮窗 / 大字号下是否需要纵向滚动：月块高度低于可读最小高度时
+/// 由滚动承载，而不是把 12 个月的日号压叠在一起。
+pub fn calendar_year_scrollable(viewport_height: f32, font_scale: f32) -> bool {
+    let scale = if font_scale.is_finite() && font_scale > 0. {
+        font_scale
+    } else {
+        1.
+    };
+    calendar_year_month_height(viewport_height) < CALENDAR_YEAR_MIN_MONTH_H * scale
+}
+
+/// 年视图滚动内容最小高度（4 个月块行 + 行距 + 上下内边距）。
+pub fn calendar_year_min_grid_height(font_scale: f32) -> f32 {
+    let scale = if font_scale.is_finite() && font_scale > 0. {
+        font_scale
+    } else {
+        1.
+    };
+    CALENDAR_YEAR_ROWS * CALENDAR_YEAR_MIN_MONTH_H * scale + CALENDAR_YEAR_GRID_CHROME_H
+}
+
 /// 虚拟列表「目标行置顶」的滚动偏移（负值，可直接交给 `ScrollHandle::set_offset`）。
 ///
 /// gpui-base 1.1.0 的 `VirtualListScrollHandle::scroll_to_item(..., ScrollStrategy::Top)`

@@ -924,6 +924,10 @@ pub struct OrbitApp {
     calendar_month_scroll: ScrollHandle,
     /// 日历周视图滚动句柄（承载滚轮翻周 + 低窗口兜底滚动）。
     calendar_week_scroll: ScrollHandle,
+    /// 日历年视图滚动句柄（矮窗/大字号下 12 个月块保持可读，不再叠压）。
+    calendar_year_scroll: ScrollHandle,
+    /// 年视图当前帧是否处于滚动模式：为真时滚轮只滚年网格，不切年。
+    calendar_year_scrollable: std::cell::Cell<bool>,
     /// 收起态侧栏图标轨道滚动句柄。
     rail_scroll: ScrollHandle,
     /// 四象限各格虚拟列表滚动句柄。
@@ -1640,6 +1644,8 @@ impl OrbitApp {
             about_scroll: ScrollHandle::new(),
             calendar_month_scroll: ScrollHandle::new(),
             calendar_week_scroll: ScrollHandle::new(),
+            calendar_year_scroll: ScrollHandle::new(),
+            calendar_year_scrollable: std::cell::Cell::new(false),
             rail_scroll: ScrollHandle::new(),
             matrix_scrolls: std::array::from_fn(|_| VirtualListScrollHandle::new()),
             selected_ids: HashSet::new(),

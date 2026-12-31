@@ -97,13 +97,18 @@ impl OrbitApp {
     }
 
     /// 日历入口：按密度档分派到月 / 周 / 时间轴 / 年 / 议程。
-    pub(super) fn calendar_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn calendar_card(
+        &self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *p;
         let card = match self.calendar_sub_mode {
-            CalendarSubMode::Month => self.calendar_month_card(&p, cx),
+            CalendarSubMode::Month => self.calendar_month_card(&p, window, cx),
             CalendarSubMode::Week => self.calendar_week_card(&p, cx),
             CalendarSubMode::Timeline => self.calendar_timeline_card(&p, cx),
-            CalendarSubMode::Year => self.calendar_year_card(&p, cx),
+            CalendarSubMode::Year => self.calendar_year_card(&p, window, cx),
             CalendarSubMode::Agenda => self.calendar_agenda_card(&p, cx),
         };
         let has_today_strip = self.snapshot.is_some() && {
@@ -616,8 +621,17 @@ impl OrbitApp {
             });
         }
     }
-    pub(super) fn calendar_month_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn calendar_month_card(
+        &self,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *p;
+        let cell_density = logic::calendar_month_cell_density(
+            logic::calendar_month_cell_height(f32::from(window.viewport_size().height)),
+            crate::theme::font_scale(),
+        );
         let month = self.calendar_month;
         let now_ms = self.now_ms();
         let today = date_utils::start_of_day(now_ms);
@@ -676,7 +690,7 @@ impl OrbitApp {
                 .h_full()
                 .items_center()
                 .justify_center()
-                .gap(px(4.))
+                .gap(px(if cell_density.lunar { 4. } else { 2. }))
                 .rounded(px(crate::theme::radius_control()));
             if is_today {
                 inner = inner.bg(p.accent);
@@ -714,17 +728,18 @@ impl OrbitApp {
                         .child(if *is_holiday { "休" } else { "班" }),
                 );
             }
-            inner = inner
-                .child(
-                    div()
-                        .relative()
-                        .text_size(crate::theme::font(18.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(number_color)
-                        .when(!in_month, |style| style.opacity(0.4))
-                        .child(dt.day().to_string()),
-                )
-                .child(
+            inner = inner.child(
+                div()
+                    .relative()
+                    .text_size(crate::theme::font(18.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(number_color)
+                    .when(!in_month, |style| style.opacity(0.4))
+                    .child(dt.day().to_string()),
+            );
+            // 矮窗紧凑档：高度不足时逐级收起农历/圆点行，避免文字被裁成半行。
+            if cell_density.lunar {
+                inner = inner.child(
                     div()
                         .relative()
                         .max_w(px(64.))
@@ -737,8 +752,11 @@ impl OrbitApp {
                         })
                         .when(!in_month, |style| style.opacity(0.4))
                         .child(lunar_label),
-                )
-                .child(calendar_day_dots(tasks, day_tasks, is_today, &p));
+                );
+            }
+            if cell_density.dots {
+                inner = inner.child(calendar_day_dots(tasks, day_tasks, is_today, &p));
+            }
             cells.push(
                 div()
                     .id(("cal-day", index as usize))
@@ -1874,8 +1892,18 @@ impl OrbitApp {
         );
     }
     /// 年档：12 个迷你月历（3×4，Tauri `YearOverviewPanel` 1:1）。
-    pub(super) fn calendar_year_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn calendar_year_card(
+        &self,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = *p;
+        let font_scale = crate::theme::font_scale();
+        let year_scrollable =
+            logic::calendar_year_scrollable(f32::from(window.viewport_size().height), font_scale);
+        // 渲染期写回滚动模式标记：滚轮事件据此决定「滚年网格」还是「切年」。
+        self.calendar_year_scrollable.set(year_scrollable);
         let year = Local
             .timestamp_millis_opt(self.calendar_month)
             .single()
@@ -2074,6 +2102,7 @@ impl OrbitApp {
             if current > 1901 {
                 this.calendar_reveal_dir = -1.;
                 this.calendar_month = year_start_ms(current - 1);
+                this.calendar_year_scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }
         });
@@ -2086,6 +2115,7 @@ impl OrbitApp {
             if current < 2100 {
                 this.calendar_reveal_dir = 1.;
                 this.calendar_month = year_start_ms(current + 1);
+                this.calendar_year_scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }
         });
@@ -2156,14 +2186,14 @@ impl OrbitApp {
                     .on_click(next),
             );
 
-        let mut grid = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(12.));
+        // 矮窗 / 大字号：月块高度低于可读下限时改为固定最小高度 + 纵向滚动，
+        // 不再把 12 个月的日号压叠；常规窗仍按 flex 均分、无滚动条。
+        let mut grid = div().flex().flex_col().gap(px(12.)).px(px(16.)).py(px(12.));
+        if year_scrollable {
+            grid = grid.h(px(logic::calendar_year_min_grid_height(font_scale)));
+        } else {
+            grid = grid.flex_1().min_h_0();
+        }
         let mut month_iter = months.into_iter();
         for _ in 0..4 {
             let mut row = div().flex().flex_1().min_h_0().gap(px(24.));
@@ -2175,6 +2205,58 @@ impl OrbitApp {
             grid = grid.child(row);
         }
 
+        let scroll_body = if year_scrollable {
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(crate::ui::scrollbar::glide_driver(
+                    &self.calendar_year_scroll,
+                    crate::ui::smooth_scroll::glide_key("calendar-year"),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .id("calendar-year-scroll")
+                        .track_scroll(&self.calendar_year_scroll)
+                        .overflow_y_scroll()
+                        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                            // 滚动模式：滚轮交给年网格自身滚动，不再同时切年。
+                            if this.calendar_year_scrollable.get() {
+                                return;
+                            }
+                            this.calendar_wheel_input(event, CalendarWheelTarget::Year, cx);
+                        }))
+                        .child(grid),
+                )
+                .child(
+                    crate::ui::scrollbar::scrollbar(
+                        "calendar-year-scrollbar",
+                        &self.calendar_year_scroll,
+                        p.dark,
+                    )
+                    .glide_key(crate::ui::smooth_scroll::glide_key("calendar-year")),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .id("calendar-year-scroll")
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                    this.calendar_wheel_input(event, CalendarWheelTarget::Year, cx);
+                }))
+                .child(grid)
+                .into_any_element()
+        };
+
         let card = widgets::card(&p)
             .flex()
             .flex_col()
@@ -2182,18 +2264,7 @@ impl OrbitApp {
             .min_w_0()
             .min_h_0()
             .child(header)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .id("calendar-year-scroll")
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                        this.calendar_wheel_input(event, CalendarWheelTarget::Year, cx);
-                    }))
-                    .child(grid),
-            );
+            .child(scroll_body);
 
         div()
             .flex()

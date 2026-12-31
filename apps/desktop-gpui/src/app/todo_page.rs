@@ -174,7 +174,7 @@ impl OrbitApp {
                     }
                 }
                 ViewMode::Kanban => self.kanban_card(p, cx),
-                ViewMode::Calendar => self.calendar_card(p, cx),
+                ViewMode::Calendar => self.calendar_card(p, window, cx),
                 ViewMode::Matrix => self.matrix_card(p, cx),
             };
         let seq = self.view_switch_seq;
