@@ -634,6 +634,32 @@ ok(
     /r76_modal_motion_scrim_and_reentry_contract/.test(pureLogic),
 );
 
+// ── R76-B：日期选择器接入 + 关于标签/日期面板切换轻过渡 ────────────────
+const datePickerSrc = read("views/date_picker.rs");
+ok(
+  "R76 日期选择器接入统一进出场（逻辑立即关、100ms 退场窗、减少动效即时收口）",
+  /ModalMotion/.test(datePickerSrc) &&
+    /modal::scrim_bg\(p, &self\.motion\)/.test(datePickerSrc) &&
+    /modal::animated_card\(&self\.motion, "date-picker-card", card\)/.test(datePickerSrc) &&
+    !/\.bg\(p\.scrim\)/.test(datePickerSrc) &&
+    !/\.bg\(crate::theme::modal_scrim\(\)\)/.test(datePickerSrc) &&
+    /self\.motion\.begin_leave\(\)/.test(datePickerSrc) &&
+    /if !self\.open \{\s*return;\s*\}/.test(datePickerSrc) &&
+    /self\.motion\.is_leaving\(\)/.test(datePickerSrc) &&
+    /pub fn is_leaving_visual\(&self\) -> bool/.test(datePickerSrc) &&
+    /secondary_modal_close_window_is_delayed_idempotent_and_reentrant/.test(uiBehavior) &&
+    /date_picker_modal_leave_window_and_reentry/.test(uiBehavior),
+);
+ok(
+  "R76 切换轻过渡补齐（关于标签 / 日期面板走 switch_reveal，滚轮扫月保持即时）",
+  /about-tab-switch-/.test(read("app/about_view.rs")) &&
+    /switch_reveal\(progress\)/.test(read("app/about_view.rs")) &&
+    /date-picker-panel-/.test(datePickerSrc) &&
+    /switch_reveal\(progress\)/.test(datePickerSrc) &&
+    /date-picker-panel-\{panel_key\}/.test(datePickerSrc) &&
+    !/date-picker-panel-\{.*month/.test(datePickerSrc),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

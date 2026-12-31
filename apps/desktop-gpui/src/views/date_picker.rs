@@ -26,6 +26,7 @@ use gpui_kit::*;
 
 use crate::date_utils;
 use crate::theme::Palette;
+use crate::ui::modal;
 use crate::ui::tokens::{FONT_SM, FONT_TINY, FONT_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -164,6 +165,8 @@ pub struct DatePicker {
     focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
     was_open: bool,
+    /// R76：进出场姿态时钟（入场 250ms 落位、退场 100ms 淡出，与根级对话框同源）。
+    motion: modal::ModalMotion,
 }
 
 fn local_date(ms: i64) -> NaiveDate {
@@ -222,6 +225,7 @@ impl DatePicker {
             focus: cx.focus_handle(),
             previous_focus: None,
             was_open: false,
+            motion: modal::ModalMotion::default(),
         }
     }
 
@@ -249,6 +253,7 @@ impl DatePicker {
             .and_then(|ms| Local.timestamp_millis_opt(ms).single())
             .map(|dt| (dt.hour(), dt.minute()))
             .unwrap_or((18, 0));
+        self.motion.open();
         self.open = true;
         self.mode = mode;
         self.panel = PickerPanel::Calendar;
@@ -275,11 +280,46 @@ impl DatePicker {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        self.begin_leave(DatePickerEvent::Closed, cx);
+    }
+
+    /// R76：逻辑关闭立即生效（`is_open()` 当帧 false、事件立即发出），视觉进入
+    /// 100ms 退场窗（遮罩 + 卡面淡出、卡面轻收 8px），窗口结束后下一帧收口归焦点；
+    /// 减弱动效即时收口不进入退场窗。退场窗内重开会作废旧定时器（`seq` 守卫）。
+    fn begin_leave(&mut self, event: DatePickerEvent, cx: &mut Context<Self>) {
+        // 未打开（或被关闭后进入退场窗再按 Esc/点遮罩）一律 no-op：
+        // 既不重复发事件，也绝不凭空起一段退场残影。
+        if !self.open {
+            return;
+        }
         self.open = false;
-        self.panel = PickerPanel::Calendar;
         self.reset_wheels();
-        cx.emit(DatePickerEvent::Closed);
+        cx.emit(event);
+        let reduced = crate::theme::reduced_motion();
+        let Some(seq) = self.motion.begin_leave() else {
+            cx.notify();
+            return;
+        };
         cx.notify();
+        if reduced {
+            self.motion.settle();
+            self.panel = PickerPanel::Calendar;
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(modal::LEAVE_MS))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.motion.still_leaving(seq) {
+                    this.motion.settle();
+                    this.panel = PickerPanel::Calendar;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 根层 Esc 兜底：焦点不在弹层内时也能关闭（与遮罩点击同语义）。
@@ -289,6 +329,11 @@ impl DatePicker {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// R76 视觉退场窗（诊断/测试用）：`is_open()` 已为 false，但残影仍在淡出。
+    pub fn is_leaving_visual(&self) -> bool {
+        self.motion.is_leaving()
     }
 
     /// 文本输入框是否持有键盘焦点（宿主根级 Ctrl+Z 据此让位给字段撤销）。
@@ -342,11 +387,7 @@ impl DatePicker {
     fn confirm(&mut self, cx: &mut Context<Self>) {
         if self.mode == DatePickerMode::DateOnly {
             let value = Some(date_utils::start_of_day(self.day));
-            self.open = false;
-            self.panel = PickerPanel::Calendar;
-            self.reset_wheels();
-            cx.emit(DatePickerEvent::Picked(value));
-            cx.notify();
+            self.begin_leave(DatePickerEvent::Picked(value), cx);
             return;
         }
         // 键入优先，越界钳制到合法时分（空/非数字回落步进值）。
@@ -371,11 +412,7 @@ impl DatePicker {
             .and_hms_opt(self.hour, self.minute, 0)
             .and_then(|naive| Local.from_local_datetime(&naive).single())
             .map(|dt| dt.timestamp_millis());
-        self.open = false;
-        self.panel = PickerPanel::Calendar;
-        self.reset_wheels();
-        cx.emit(DatePickerEvent::Picked(value));
-        cx.notify();
+        self.begin_leave(DatePickerEvent::Picked(value), cx);
     }
 
     /// 按滚轮/按键步数平移显示月，并同步年份分页起点。
@@ -1125,6 +1162,33 @@ impl DatePicker {
                 .into_any_element(),
         };
 
+        let panel_key = match self.panel {
+            PickerPanel::Calendar => "calendar",
+            PickerPanel::Month => "month",
+            PickerPanel::Year => "year",
+        };
+        // R76：面板切换（月历↔月选择↔年选择）轻过渡 160ms `switch_reveal`，与设置分区/
+        // 日历密度档同档；按面板键重播。月份翻页/滚轮扫月保持即时（连续滚动不闪白）。
+        let body = if crate::theme::reduced_motion() {
+            body
+        } else {
+            div()
+                .relative()
+                .w_full()
+                .child(body)
+                .with_animation(
+                    ElementId::Name(format!("date-picker-panel-{panel_key}").into()),
+                    Animation::new(std::time::Duration::from_millis(
+                        crate::ui::motion::SWITCH_MS,
+                    )),
+                    |panel, progress| {
+                        let (opacity, offset) = crate::ui::motion::switch_reveal(progress);
+                        panel.opacity(opacity).top(px(offset))
+                    },
+                )
+                .into_any_element()
+        };
+
         let date_only = self.mode == DatePickerMode::DateOnly;
         let card = widgets::card(p)
             .id("date-picker-card")
@@ -1174,11 +1238,7 @@ impl DatePicker {
                     .child(
                         widgets::button(p, "picker-clear", "清除", ButtonKind::Ghost).on_click(
                             cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.open = false;
-                                this.panel = PickerPanel::Calendar;
-                                this.reset_wheels();
-                                cx.emit(DatePickerEvent::Picked(None));
-                                cx.notify();
+                                this.begin_leave(DatePickerEvent::Picked(None), cx);
                             }),
                         ),
                     )
@@ -1212,7 +1272,7 @@ impl DatePicker {
             .flex()
             .items_center()
             .justify_center()
-            .bg(crate::theme::modal_scrim())
+            .bg(modal::scrim_bg(p, &self.motion))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _window, cx| this.close(cx)),
@@ -1284,7 +1344,7 @@ impl DatePicker {
                         cx.notify();
                         cx.stop_propagation();
                     }))
-                    .child(card),
+                    .child(modal::animated_card(&self.motion, "date-picker-card", card)),
             )
             .into_any_element()
     }
@@ -1293,6 +1353,12 @@ impl DatePicker {
 impl Render for DatePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.open {
+            if self.motion.is_leaving() {
+                // R76 退场窗：逻辑已关（is_open=false），继续按姿态绘制静态淡出帧；
+                // 焦点归还推迟到退场结束后的下一帧。
+                let p = Palette::current(cx);
+                return self.render_overlay(&p, cx);
+            }
             if self.was_open {
                 self.was_open = false;
                 if let Some(previous) = self.previous_focus.take() {

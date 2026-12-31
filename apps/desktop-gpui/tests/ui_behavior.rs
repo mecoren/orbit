@@ -2152,3 +2152,84 @@ fn secondary_modal_close_window_is_delayed_idempotent_and_reentrant(cx: &mut Tes
     orbit_gpui::theme::set_reduced_motion_override(None);
     cx.update(|_, cx| cx.set_reduce_motion(false));
 }
+
+/// R76：日期选择器（最常用的二级模态）——逻辑关闭立即生效（`is_open` 当帧 false），
+/// 视觉留 100ms 退场窗；窗内可重开且不被旧定时器拆掉；减少动效即时摘层。
+#[gpui::test]
+fn date_picker_modal_leave_window_and_reentry(cx: &mut TestAppContext) {
+    use orbit_gpui::ui::modal::LEAVE_MS;
+    use std::time::Duration;
+
+    orbit_gpui::theme::set_reduced_motion_override(Some(false));
+    let (view, cx) = cx.add_window_view(OverlayScrollDemo::new);
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        cx.set_reduce_motion(false);
+        window.draw(cx).clear(cx);
+    });
+
+    let picker = cx.update(|_, cx| view.read(cx).picker.clone());
+    cx.update(|window, cx| {
+        picker.update(cx, |picker, cx| picker.open(None, "选择日期", cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.update(|_, cx| {
+        let p = picker.read(cx);
+        p.is_open() && !p.is_leaving_visual()
+    }));
+
+    // cancel：逻辑关闭当帧生效（宿主/快捷键立即看到 false），视觉进入退场窗。
+    cx.update(|window, cx| {
+        picker.update(cx, |picker, cx| picker.cancel(cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.update(|_, cx| {
+            let p = picker.read(cx);
+            !p.is_open() && p.is_leaving_visual()
+        }),
+        "关闭后 is_open 立即 false，视觉残影留在退场窗"
+    );
+    // 退场窗内再次 cancel（连按 Esc）：不得重复进入或改写状态。
+    cx.update(|_, cx| picker.update(cx, |picker, cx| picker.cancel(cx)));
+    assert!(cx.update(|_, cx| picker.read(cx).is_leaving_visual()));
+
+    // 窗内重开：旧退场定时器醒来不得拆掉新会话。
+    cx.executor().advance_clock(Duration::from_millis(30));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        picker.update(cx, |picker, cx| picker.open(None, "选择日期", cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(Duration::from_millis(LEAVE_MS + 40));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| {
+            let p = picker.read(cx);
+            p.is_open() && !p.is_leaving_visual()
+        }),
+        "退场窗内重开必须存活，不被旧定时器摘层"
+    );
+
+    // 再次关闭并推过窗：退场窗干净收口。
+    cx.update(|window, cx| {
+        picker.update(cx, |picker, cx| picker.cancel(cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(Duration::from_millis(LEAVE_MS + 20));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.update(|_, cx| {
+            let p = picker.read(cx);
+            !p.is_open() && !p.is_leaving_visual()
+        }),
+        "退场到期后干净卸载"
+    );
+
+    orbit_gpui::theme::set_reduced_motion_override(None);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+}

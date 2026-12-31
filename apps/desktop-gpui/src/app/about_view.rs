@@ -69,6 +69,25 @@ impl OrbitApp {
             AboutTab::Licenses => Self::about_licenses(&p),
             AboutTab::Components => self.about_components(&p, cx),
         };
+        // R76：标签切换轻过渡（160ms 淡入 + 4px 上移，与设置分区/详情换任务同档
+        // `switch_reveal`；动画 id 带标签序号，切档即重播；减弱动效直接落位）。
+        let content = if crate::theme::reduced_motion() {
+            content
+        } else {
+            div()
+                .relative()
+                .w_full()
+                .child(content)
+                .with_animation(
+                    ElementId::Name(format!("about-tab-switch-{}", self.about_tab as usize).into()),
+                    Animation::new(std::time::Duration::from_millis(motion::SWITCH_MS)),
+                    |panel, progress| {
+                        let (opacity, offset) = motion::switch_reveal(progress);
+                        panel.opacity(opacity).top(px(offset))
+                    },
+                )
+                .into_any_element()
+        };
 
         // 内容区：居中列 max-w 1000，H1 24px 置顶（与设置页同一排版语言）。
         div()
