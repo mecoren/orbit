@@ -80,7 +80,8 @@
 
 ### 4.2 验证
 
-- `cargo fmt -- --check` 0；`cargo build --offline --lib` 成功；`pure_logic` **243 passed / 0 failed**（--test-threads=1）；
+- `cargo fmt -- --check` 0；`cargo build --offline --lib` 成功；`cargo check --offline --bins --examples` 0；
+- `pure_logic` **243 passed / 0 failed**（--test-threads=1）；`workflow` **4 passed / 0 failed**（--test-threads=1）；
 - `node perf-metrics/gpui-style-audit.mjs` → `GPUI_STYLE_AUDIT_OK（150/150）`；
 - `node perf-metrics/gpui-scorecard.mjs --gate` → `GPUI_SCORECARD_OK`，`--self-test` → `GPUI_SCORECARD_SELFTEST_OK`。
 
@@ -90,8 +91,8 @@
   `INCLUDE`（MSVC 14.44.35207 include + SDK 10.0.26100.0 ucrt/um/shared/winrt）、
   `LIB`（MSVC lib\x64 + SDK ucrt/um x64）、`RC_PATH`（SDK `bin\10.0.26100.0\x64\rc.exe`，winresource 在无法读注册表时
   使用该环境变量定位 rc.exe），并沿用项目内 `TEMP/TMP` 与 `RUST_MIN_STACK`。
-- 本轮完成 `--lib` 构建、`pure_logic` 全量、scorecard 示例（dev profile）与全部静态门禁；**未重跑** `ui_behavior`
-  （`--features ui-test`）/ `workflow` / `clippy -D warnings` / `check --bins --examples` / release 构建 / 真窗冒烟与几何探针，
+- 本轮完成 `--lib` 构建、`--bins --examples` 检查、`pure_logic` 全量、`workflow` 全量、scorecard 示例（dev profile）
+  与全部静态门禁；**未重跑** `ui_behavior`（`--features ui-test`）/ `clippy -D warnings` / release 构建 / 真窗冒烟与几何探针，
   未在 macOS / Linux 验收；命令面板选中淡入仅由编译、样式审计与纯逻辑命令检索锁定，未做逐帧动效录屏验证。
 - `quickCounts` 两项新指标为 dev profile 实测（其余基线保持 release 读数），已在 `$r79Phase1` 注记。
 - CMP 第五十轮（运行时 insights Top-7 增量缓存、触感反馈命令、命令面板选中过渡）见
