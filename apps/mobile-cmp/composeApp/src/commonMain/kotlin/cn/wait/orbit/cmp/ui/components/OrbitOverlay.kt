@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -85,6 +86,18 @@ class OrbitOverlayState {
     private var layers by mutableStateOf(listOf<Layer>())
     private var nextId = 0L
 
+    /** 各层弹层登记的动画关闭入口（`OrbitSheet` 把 `show=false` 注册进来）。 */
+    private val closeHandlers = mutableMapOf<Long, () -> Unit>()
+
+    /** 已触发退场动画、仍在等动画结束摘层的层 id（连续 dismiss 时跳过它们关闭下一层）。 */
+    private val closingLayers = mutableSetOf<Long>()
+
+    /**
+     * 正在收口的层：`OrbitSheet` 退场动画结束后调用 `onDismiss`（通常是 `overlay.dismiss()`），
+     * 此时按该 id 摘层而不是摘栈顶——退场窗内新压入的弹层不会被旧层的收尾误弹掉。
+     */
+    private var pendingRemoval: Long? = null
+
     /** 当前栈顶层内容（无弹层为 null）。 */
     val content: (@Composable () -> Unit)?
         get() = layers.lastOrNull()?.content
@@ -97,19 +110,88 @@ class OrbitOverlayState {
         layers = layers + Layer(nextId++, content)
     }
 
-    /** 弹出栈顶层；空栈时无操作。 */
+    /**
+     * 关闭栈顶弹层：若该层是已登记动画关闭的 `OrbitSheet`，先播退场动画，
+     * 动画结束再由 `finishLayer` 按 id 摘层；其余弹层保持原立即出栈语义。
+     */
     fun dismiss() {
-        if (layers.isNotEmpty()) layers = layers.dropLast(1)
+        val pending = pendingRemoval
+        if (pending != null) {
+            pendingRemoval = null
+            if (layers.any { it.id == pending }) removeLayer(pending)
+            return
+        }
+        // 与同步栈口径一致：一次 dismiss 推进一层；正在退场动画中的层已被逻辑关闭，
+        // 连续 dismiss（如菜单选「全屏」时「关菜单 + 关快加面板」）继续关闭下面一层。
+        val target = layers.lastOrNull { it.id !in closingLayers } ?: return
+        val close = closeHandlers[target.id]
+        if (close != null) {
+            closingLayers += target.id
+            close()
+        } else {
+            removeLayer(target.id)
+        }
     }
 
     /** 清空全部弹层（页面切换 / 宿主销毁时使用）。 */
     fun clear() {
+        closeHandlers.clear()
+        closingLayers.clear()
+        pendingRemoval = null
         if (layers.isNotEmpty()) layers = emptyList()
+    }
+
+    internal fun layerScope(id: Long): OrbitOverlayLayer = OrbitOverlayLayer(this, id)
+
+    internal fun registerClose(id: Long, close: () -> Unit) {
+        closeHandlers[id] = close
+    }
+
+    internal fun unregisterClose(id: Long) {
+        closeHandlers.remove(id)
+    }
+
+    /** 弹层退场动画结束后的统一收口：先按 id 摘掉自己，再执行调用方 `onDismiss` 清理。 */
+    internal fun finishLayer(id: Long, onDismiss: () -> Unit) {
+        closeHandlers.remove(id)
+        closingLayers.remove(id)
+        val previous = pendingRemoval
+        pendingRemoval = id
+        try {
+            onDismiss()
+        } finally {
+            pendingRemoval = previous
+            if (layers.any { it.id == id }) {
+                removeLayer(id)
+            }
+        }
+    }
+
+    private fun removeLayer(id: Long) {
+        closeHandlers.remove(id)
+        closingLayers.remove(id)
+        if (layers.any { it.id == id }) {
+            layers = layers.filterNot { it.id == id }
+        }
     }
 
     internal fun layerEntries(): List<Pair<Long, @Composable () -> Unit>> =
         layers.map { it.id to it.content }
 }
+
+/** 单层弹层作用域：由 [OrbitOverlayHost] 下发，供 `OrbitSheet` 登记/收口退场动画。 */
+class OrbitOverlayLayer internal constructor(
+    private val state: OrbitOverlayState,
+    internal val id: Long,
+) {
+    internal fun registerClose(close: () -> Unit) = state.registerClose(id, close)
+
+    internal fun unregisterClose() = state.unregisterClose(id)
+
+    internal fun finish(onDismiss: () -> Unit) = state.finishLayer(id, onDismiss)
+}
+
+val LocalOrbitOverlayLayer = staticCompositionLocalOf<OrbitOverlayLayer?> { null }
 
 val LocalOverlay = staticCompositionLocalOf { OrbitOverlayState() }
 
@@ -118,7 +200,12 @@ fun OrbitOverlayHost(state: OrbitOverlayState) {
     // 遮罩/形变/拖拽/返回键全部由承载方的 Miuix OverlayBottomSheet 负责；
     // 宿主按层栈顺序挂载，每层用稳定 id 作 key 保持下层组合状态。
     state.layerEntries().forEach { (id, content) ->
-        key(id) { content() }
+        key(id) {
+            val layer = remember(id) { state.layerScope(id) }
+            CompositionLocalProvider(LocalOrbitOverlayLayer provides layer) {
+                content()
+            }
+        }
     }
 }
 

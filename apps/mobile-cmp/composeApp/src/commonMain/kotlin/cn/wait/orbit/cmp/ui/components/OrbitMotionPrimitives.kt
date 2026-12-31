@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -367,3 +368,53 @@ fun Modifier.orbitDirectionalReveal(
         alpha = if (p >= 1f) 1f else 0.55f + 0.45f * p
     }
 }
+
+/**
+ * 居中浮层进出场原语（第四十九轮：命令面板 / 快捷键帮助）。
+ *
+ * 挂载播淡入 + 轻微上浮缩放（仅绘制层 `graphicsLayer`，不触发逐帧重组）；
+ * 关闭时把 `show` 等价态置为 false 并登记到 `LocalOrbitOverlayLayer`，
+ * 因此按钮/遮罩/返回键/`overlay.dismiss()` 都先播退场动画，结束后按层 id 摘层；
+ * 减弱动态直接落终态。`progress` 以函数下发，调用方只在绘制层读取，避免逐帧重组。
+ */
+@Composable
+fun OrbitModalPresence(
+    onExitFinished: () -> Unit = {},
+    content: @Composable (progress: () -> Float) -> Unit,
+) {
+    val reduce = LocalOrbitReduceMotion.current
+    val layer = LocalOrbitOverlayLayer.current
+    var visible by remember { mutableStateOf(true) }
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
+    DisposableEffect(layer) {
+        layer?.registerClose { visible = false }
+        onDispose { layer?.unregisterClose() }
+    }
+    LaunchedEffect(visible, reduce) {
+        if (visible) {
+            if (reduce) {
+                progress.snapTo(1f)
+            } else {
+                progress.snapTo(0f)
+                progress.animateTo(1f, tween(OrbitMotion.normal, easing = OrbitMotion.decelerate))
+            }
+        } else {
+            if (!reduce) {
+                progress.animateTo(0f, tween(OrbitMotion.fast, easing = OrbitMotion.accelerate))
+            }
+            if (layer != null) layer.finish(onExitFinished) else onExitFinished()
+        }
+    }
+    content { progress.value }
+}
+
+/** 居中浮层卡面入场姿态：96%→100% 缩放 + 12dp 上浮；与 [OrbitModalPresence] 同源。 */
+fun Modifier.orbitModalCard(progress: () -> Float): Modifier =
+    graphicsLayer {
+        val p = progress().coerceIn(0f, 1f)
+        alpha = p
+        val scale = 0.96f + 0.04f * p
+        scaleX = scale
+        scaleY = scale
+        translationY = (1f - p) * 12.dp.toPx()
+    }

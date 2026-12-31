@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -296,114 +297,118 @@ private fun commandPaletteContent(
         onAfterDismiss(action)
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        // 遮罩独立成兄弟层：若包住 Card，clickable/clearAndSetSemantics 会把命令行语义吞掉。
+    OrbitModalPresence { presence ->
         Box(
-            modifier =
-                Modifier
-                    .matchParentSize()
-                    .background(colors.background.copy(alpha = 0.32f))
-                    .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
-                    .clearAndSetSemantics { },
-        )
-        Card(
-            modifier =
-                Modifier
-                    .padding(start = 16.dp, end = 16.dp, top = 72.dp)
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    // 空白卡面只消费点击防穿透遮罩；不用 clickable 以免合并子树语义吞掉命令行。
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .semantics { contentDescription = "命令面板" }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) {
-                            false
-                        } else {
-                            when (event.key) {
-                                Key.DirectionDown -> {
-                                    if (items.isNotEmpty()) selectedIndex = (selectedIndex + 1) % items.size
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    if (items.isNotEmpty()) selectedIndex = (selectedIndex - 1 + items.size) % items.size
-                                    true
-                                }
-                                Key.Enter -> {
-                                    items.getOrNull(selectedIndex)?.let { runAction(it.action) }
-                                    true
-                                }
-                                Key.Escape -> {
-                                    onDismiss()
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                    },
-            cornerRadius = OrbitShapes.radiusLarge.dp,
-            insideMargin = PaddingValues(16.dp),
-            colors = CardDefaults.defaultColors(colors.popup),
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OrbitTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "输入命令或搜索…",
-                    focusRequester = focusRequester,
-                    leading = { OrbitIcon(OrbitIconName.search, colors.secondaryText, size = 20.dp) },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(4.dp))
-                OrbitIconButton(OrbitIconName.x, "关闭命令面板", onClick = onDismiss)
-            }
-            Spacer(Modifier.height(8.dp))
-            if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("没有匹配的命令或项目", color = colors.secondaryText, fontSize = 14.sp)
-                }
-            } else {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState()),
-                ) {
-                    for (entry in display) {
-                        when (entry) {
-                            is PaletteDisplay.Header -> {
-                                Text(
-                                    entry.title,
-                                    color = colors.secondaryText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 4.dp),
-                                )
+            // 遮罩独立成兄弟层：若包住 Card，clickable/clearAndSetSemantics 会把命令行语义吞掉。
+            Box(
+                modifier =
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = presence() }
+                        .background(colors.background.copy(alpha = 0.32f))
+                        .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
+                        .clearAndSetSemantics { },
+            )
+            Card(
+                modifier =
+                    Modifier
+                        .padding(start = 16.dp, end = 16.dp, top = 72.dp)
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .orbitModalCard(presence)
+                        // 空白卡面只消费点击防穿透遮罩；不用 clickable 以免合并子树语义吞掉命令行。
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .semantics { contentDescription = "命令面板" }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) {
+                                false
+                            } else {
+                                when (event.key) {
+                                    Key.DirectionDown -> {
+                                        if (items.isNotEmpty()) selectedIndex = (selectedIndex + 1) % items.size
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        if (items.isNotEmpty()) selectedIndex = (selectedIndex - 1 + items.size) % items.size
+                                        true
+                                    }
+                                    Key.Enter -> {
+                                        items.getOrNull(selectedIndex)?.let { runAction(it.action) }
+                                        true
+                                    }
+                                    Key.Escape -> {
+                                        onDismiss()
+                                        true
+                                    }
+                                    else -> false
+                                }
                             }
-                            is PaletteDisplay.Row -> {
-                                paletteRowView(
-                                    item = entry.item,
-                                    selected = entry.index == selectedIndex,
-                                    onClick = { runAction(entry.item.action) },
-                                )
+                        },
+                cornerRadius = OrbitShapes.radiusLarge.dp,
+                insideMargin = PaddingValues(16.dp),
+                colors = CardDefaults.defaultColors(colors.popup),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrbitTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "输入命令或搜索…",
+                        focusRequester = focusRequester,
+                        leading = { OrbitIcon(OrbitIconName.search, colors.secondaryText, size = 20.dp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    OrbitIconButton(OrbitIconName.x, "关闭命令面板", onClick = onDismiss)
+                }
+                Spacer(Modifier.height(8.dp))
+                if (items.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("没有匹配的命令或项目", color = colors.secondaryText, fontSize = 14.sp)
+                    }
+                } else {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        for (entry in display) {
+                            when (entry) {
+                                is PaletteDisplay.Header -> {
+                                    Text(
+                                        entry.title,
+                                        color = colors.secondaryText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 4.dp),
+                                    )
+                                }
+                                is PaletteDisplay.Row -> {
+                                    paletteRowView(
+                                        item = entry.item,
+                                        selected = entry.index == selectedIndex,
+                                        onClick = { runAction(entry.item.action) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "↑↓ 选择 · Enter 执行 · Esc 关闭",
+                    color = colors.deactivatedText,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "↑↓ 选择 · Enter 执行 · Esc 关闭",
-                color = colors.deactivatedText,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(start = 4.dp),
-            )
         }
     }
 }
@@ -636,49 +641,53 @@ private fun shortcutHelpOverlay(onDismiss: () -> Unit) {
     val colors = OrbitTheme.colors
     val scrimInteraction = remember { MutableInteractionSource() }
     val cardInteraction = remember { MutableInteractionSource() }
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(colors.background.copy(alpha = 0.32f))
-                .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        Card(
+    OrbitModalPresence { presence ->
+        Box(
             modifier =
                 Modifier
-                    .padding(horizontal = 16.dp)
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .clickable(interactionSource = cardInteraction, indication = null, onClick = {})
-                    .semantics { contentDescription = "快捷键与查询语法" },
-            cornerRadius = OrbitShapes.radiusLarge.dp,
-            insideMargin = PaddingValues(16.dp),
-            colors = CardDefaults.defaultColors(colors.popup),
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = presence() }
+                    .background(colors.background.copy(alpha = 0.32f))
+                    .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "快捷键与查询语法",
-                    color = colors.titleText,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                OrbitIconButton(OrbitIconName.x, "关闭帮助", onClick = onDismiss)
-            }
-            Spacer(Modifier.height(8.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Card(
+                modifier =
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .orbitModalCard(presence)
+                        .clickable(interactionSource = cardInteraction, indication = null, onClick = {})
+                        .semantics { contentDescription = "快捷键与查询语法" },
+                cornerRadius = OrbitShapes.radiusLarge.dp,
+                insideMargin = PaddingValues(16.dp),
+                colors = CardDefaults.defaultColors(colors.popup),
             ) {
-                Text("桌面快捷键", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                for ((key, desc) in shortcuthelpRows) {
-                    helpRow(key, desc)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "快捷键与查询语法",
+                        color = colors.titleText,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OrbitIconButton(OrbitIconName.x, "关闭帮助", onClick = onDismiss)
                 }
-                Spacer(Modifier.height(6.dp))
-                Text("搜索查询语法", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                for ((syntax, desc) in querySyntaxRows) {
-                    helpRow(syntax, desc)
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("桌面快捷键", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    for ((key, desc) in shortcuthelpRows) {
+                        helpRow(key, desc)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("搜索查询语法", color = colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    for ((syntax, desc) in querySyntaxRows) {
+                        helpRow(syntax, desc)
+                    }
                 }
             }
         }

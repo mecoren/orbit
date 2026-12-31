@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -811,10 +812,19 @@ fun OrbitSheet(
     val colors = OrbitTheme.colors
     var visible by remember { mutableStateOf(true) }
     val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val layer = LocalOrbitOverlayLayer.current
+    // 程序化关闭（按钮/选择行调用 overlay.dismiss()）也走 Miuix 退场动画：
+    // 登记「收起 visible」入口，动画播完 onDismissFinished 再按层 id 摘层。
+    DisposableEffect(layer) {
+        layer?.registerClose { visible = false }
+        onDispose { layer?.unregisterClose() }
+    }
     GlassBottomSheet(
         show = visible,
         onDismissRequest = { visible = false },
-        onDismissFinished = { currentOnDismiss() },
+        onDismissFinished = {
+            if (layer != null) layer.finish { currentOnDismiss() } else currentOnDismiss()
+        },
         backdrop = null,
         modifier = modifier,
         progressiveBlur = false,
