@@ -755,6 +755,36 @@ ok(
     /let undo_visible = self\.undo_delete\.is_some\(\) \|\| self\.undo_exit\.is_some\(\)/.test(overlaysSrc),
 );
 
+// ── R78：剩余可点控件悬停反馈与数据导出/附件清理在途态 ────────────────────
+const detailSrc = read("views/detail.rs");
+const tableSrc = read("views/table.rs");
+const kanbanSrc = read("app/kanban_view.rs");
+const matrixSrc = read("views/matrix.rs");
+ok(
+  "R78 设置数据导出/附件清理在途态（button_busy + 重入守卫 + 收口清标记）",
+  /button_busy\([\s\S]{0,160}"export-plaintext-json"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,160}"export-plaintext-csv"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,160}"export-ics"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,180}"settings-unused-scan"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,220}"settings-unused-clean-selected"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,160}"settings-unused-clean"/.test(settingsView) &&
+    /if self\.plaintext_exporting\.is_some\(\) \{\s*return;\s*\}/.test(settingsView) &&
+    /if self\.ics_exporting \{\s*return;\s*\}/.test(settingsView) &&
+    /if self\.unused_scanning \|\| self\.unused_cleaning \{\s*return;\s*\}/.test(settingsView) &&
+    /this\.plaintext_exporting = None;/.test(settingsView) &&
+    /this\.ics_exporting = false;/.test(settingsView) &&
+    /this\.unused_scanning = false;/.test(settingsView) &&
+    /this\.unused_cleaning = false;/.test(settingsView),
+);
+ok(
+  "R78 剩余可点控件悬停反馈（详情标题/父任务清除/看板多选/表格/矩阵勾选）",
+  /\.hover\(move \|style\| style\.bg\(p\.on_card\(p\.hover_strong\)\)\)/.test(detailSrc) &&
+    /\.id\("subtask-parent-clear"\)[\s\S]{0,200}\.hover\(move \|style\| style\.bg\(p\.hover\)\)/.test(detailSrc) &&
+    /\.hover\(move \|style\| \{[\s\S]{0,260}border_color\(p\.accent\)/.test(kanbanSrc) &&
+    /\.hover\(move \|style\| style\.border_color\(p\.accent\)\)/.test(tableSrc) &&
+    /\.hover\(move \|style\| style\.border_color\(p\.accent\)\)/.test(matrixSrc),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
