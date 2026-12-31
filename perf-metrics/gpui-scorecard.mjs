@@ -162,6 +162,27 @@ function checkSourceGuards() {
     } else if (/special_quick_view_counts\s*\(/.test(quickCountsBody)) {
       errors.push("quick_counts 仍在全表扫描 special_quick_view_counts");
     }
+    // R80：任务按 id 查找热路径必须走 Snapshot::task（task_by_id O(1)），禁止全表线性扫描。
+    const appDir = path.join(SHELL_SRC, "app");
+    const scanFiles = [
+      path.join(SHELL_SRC, "app.rs"),
+      ...fs
+        .readdirSync(appDir)
+        .filter((name) => name.endsWith(".rs"))
+        .map((name) => path.join(appDir, name)),
+    ];
+    for (const file of scanFiles) {
+      const code = fs
+        .readFileSync(file, "utf8")
+        .split("\n")
+        .map((line) => line.replace(/\/\/.*/, ""))
+        .join("\n");
+      if (/tasks\s*\.iter\(\)\s*\.find\(/.test(code) || /tasks\s*\.iter\(\)\s*\.position\(/.test(code)) {
+        errors.push(
+          `${path.relative(ROOT, file)} 存在全表线性任务扫描（按 id 查找应走 Snapshot::task O(1)）`,
+        );
+      }
+    }
   } catch (error) {
     errors.push(`源码守卫读不到 app/queries.rs: ${error.message}`);
   }
@@ -189,6 +210,9 @@ function checkSourceGuards() {
       "quick_view_special_counts",
       "my_day_zero",
       "MY_DAY_UNKNOWN",
+      "pub fn task",
+      "TaskIdMap",
+      "with_capacity_and_hasher",
     ]) {
       if (!service.includes(required)) {
         errors.push(`service.rs 缺少索引接线 ${required}`);
@@ -210,6 +234,8 @@ function checkSourceGuards() {
       "pinyin_bigrams_into",
       "keyword_matches",
       "GramHasher",
+      "pub struct GramHasher",
+      "fn write_i64",
     ]) {
       if (!searchIndex.includes(required)) {
         errors.push(`search_index.rs 缺少槽位化压缩实现 ${required}（posting 必须存 u32 槽位并复用 grams 缓冲、构建/查询用轻量 u64 哈希）`);

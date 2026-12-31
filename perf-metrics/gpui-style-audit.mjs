@@ -806,6 +806,17 @@ ok(
     /Animation::new\(fade_ms\)/.test(read("views/command_palette.rs")),
 );
 
+// ── R80：任务按 id 查找走 Snapshot::task（O(1) 下标表） ───────────────────
+ok(
+  "R80 任务按 id 查找 O(1)（Snapshot::task 下标表 + 热路径零线性扫描）",
+  /pub fn task\(&self, id: i64\)/.test(serviceSrc) &&
+    /task_by_id\.get\(&id\)/.test(serviceSrc) &&
+    /snapshot\.task\(/.test(read("app/writes.rs")) &&
+    /snapshot\.task\(/.test(read("app/menus.rs")) &&
+    /snapshot\.task\(/.test(read("app/calendar_view.rs")) &&
+    /snapshot_task_lookup_matches_linear_scan_across_local_writes/.test(pureLogic),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

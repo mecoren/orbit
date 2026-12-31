@@ -2919,7 +2919,7 @@ impl OrbitApp {
                         let done = this
                             .snapshot
                             .as_ref()
-                            .and_then(|snapshot| snapshot.tasks.iter().find(|task| task.id == *id))
+                            .and_then(|snapshot| snapshot.task(*id))
                             .is_some_and(|task| task.done != 0);
                         this.toggle_task(*id, done, cx);
                         if let Some(view) = this.search_overlay.clone() {

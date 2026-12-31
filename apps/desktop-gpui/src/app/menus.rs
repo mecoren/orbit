@@ -191,7 +191,7 @@ impl OrbitApp {
             let Some(snapshot) = self.snapshot.as_ref() else {
                 return;
             };
-            let Some(task) = snapshot.tasks.iter().find(|task| task.id == task_id) else {
+            let Some(task) = snapshot.task(task_id) else {
                 return;
             };
             let today_zero = date_utils::start_of_day(self.now_ms());

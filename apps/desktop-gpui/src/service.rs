@@ -200,7 +200,8 @@ pub struct Snapshot {
     pub ungrouped_undone: i64,
     pub tasks: Vec<TodoTaskListItem>,
     /// 任务 id → 快照下标（后台装载时建好，UI 线程不再扫全量）。
-    pub task_by_id: std::sync::Arc<std::collections::HashMap<i64, usize>>,
+    /// R80：i64 键走轻量 `GramHasher`（受控内部 id，非对抗输入），按 id 查找不承受 SipHash。
+    pub task_by_id: std::sync::Arc<TaskIdMap>,
     /// 关键词倒排索引（title + description 二元组；派生结构，不持久化/不进同步）。
     /// 懒构建：首次 ≥2 字符关键词查询时才构建，未使用搜索的会话零额外内存/启动成本；
     /// 已构建后本地增删改按 id 增量维护。
@@ -257,6 +258,13 @@ pub struct Snapshot {
 /// `my_day_zero` 的失效哨兵（跨日/未初始化：非法本地日零点）。
 pub const MY_DAY_UNKNOWN: i64 = i64::MIN;
 
+/// 任务 id → 快照下标映射（R80：`GramHasher` 轻量哈希，替代 SipHash）。
+pub type TaskIdMap = std::collections::HashMap<
+    i64,
+    usize,
+    std::hash::BuildHasherDefault<crate::search_index::GramHasher>,
+>;
+
 impl Snapshot {
     /// 「我的一天」「计划内」两档计数（侧栏八宫格热路径）：
     /// 同日直接读装载/写路径增量维护的字段（O(1)、零分配）；跨日或未初始化时
@@ -267,6 +275,15 @@ impl Snapshot {
         } else {
             crate::logic::special_quick_view_counts(&self.tasks, today_zero)
         }
+    }
+
+    /// 按 id 取任务（R80：走快照 `task_by_id` 下标表 O(1)，替代热路径全表线性扫描）。
+    ///
+    /// 与 `tasks.iter().find(|task| task.id == id)` 逐项等价：下标表在装载与本地
+    /// 增删/替换路径同步维护（`task_by_id.get` 后回 `tasks.get`，不绕过下标校验）。
+    pub fn task(&self, id: i64) -> Option<&TodoTaskListItem> {
+        let index = *self.task_by_id.get(&id)?;
+        self.tasks.get(index)
     }
 
     fn push_local_change(&mut self, old: Option<TodoTaskListItem>, new: Option<TodoTaskListItem>) {
@@ -1006,7 +1023,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
     let mut ungrouped_undone: i64 = 0;
     let now_ms = chrono::Local::now().timestamp_millis();
     // 单遍同时产出计数、id 索引与逾期边界，避免启动/重载各再扫一遍 100k 任务。
-    let mut task_by_id = std::collections::HashMap::with_capacity(tasks.len());
+    let mut task_by_id = TaskIdMap::with_capacity_and_hasher(tasks.len(), Default::default());
     let mut due_counts: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
     for (index, task) in tasks.iter().enumerate() {
         task_by_id.insert(task.id, index);

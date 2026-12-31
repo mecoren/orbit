@@ -30,8 +30,11 @@ const NO_INDEX: u32 = u32::MAX;
 /// 内部 u64 二元组键专用 Fx 风格哈希：100k 构建需 2.4M 次哈希查找，
 /// 标准 SipHash 的密码学混合占构建耗时约三分之一；键是受控内部 u64
 /// （非对抗输入），用单次 rotate-multiply 即可，不引第三方依赖。
+///
+/// R80：同一轻量哈希复用到快照 `task_by_id` 下标表（i64 键走 `write_i64` 快路径），
+/// 热路径按 id 取任务不再承受 SipHash；两类键均为受控内部 id，非对抗输入。
 #[derive(Default)]
-struct GramHasher(u64);
+pub struct GramHasher(u64);
 
 impl Hasher for GramHasher {
     fn finish(&self) -> u64 {
@@ -43,6 +46,10 @@ impl Hasher for GramHasher {
         // 造成大量碰撞；再走 Fx 单次 rotate-multiply。
         let folded = value ^ (value >> 32);
         self.0 = (self.0.rotate_left(5) ^ folded).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_i64(&mut self, value: i64) {
+        self.write_u64(value as u64);
     }
 
     fn write(&mut self, bytes: &[u8]) {
