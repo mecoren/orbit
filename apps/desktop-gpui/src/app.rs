@@ -3018,6 +3018,7 @@ impl OrbitApp {
                 self.details_open = !self.details_open;
             }
             Command::ToggleHideDone => self.toggle_hide_done(cx),
+            Command::ClearFilters => self.clear_list_filters(cx),
             Command::CycleDensity => self.cycle_density(cx),
             Command::ToggleReduceMotion => self.toggle_reduce_motion(cx),
             Command::FocusSearch => {
