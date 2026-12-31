@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R76：二级模态弹层统一进出场与切换轻过渡（2026-12-31）
+
+- **二级模态统一进出场**：日期选择器、标签管理、保存筛选器、规划今天、项目回顾、周回顾、分诊七个全窗模态与设置页「同步恢复 / CSV 导入预览」两浮层原先打开/关闭单帧硬切、遮罩 `bg(p.scrim)` 满格瞬切（R75 基线实测日期选择器开/关与标签管理关各 1 帧，相邻差 37.4 / 54.96）；新增 `ui::modal` 原语——`ModalMotion`（`presence` + `leaving` + `seq` 代次令牌）、`ModalClose` 统一关闭流程（100ms 退场窗 `LEAVE_MS = presence::EXIT_FADE_MS` 到期且代次未变才调用 `finish_modal_close` 释放数据/发 Closed/归焦点，重复关闭幂等，退场窗内重开作废旧定时器）、`after_leave` 定时器、`animated_card`（沿用 `presence::pose` 250ms settle 淡入 + 8px→0 上浮，动画 id 带代次）、`scrim_alpha`/`scrim_bg`（167ms 线性淡入与 `ui::scrim::FADE_MS` 同源 / 100ms 线性淡出，入场未满即关从当前值续收）。减少动效 `leave_wait_ms(true)==0` 当帧收口零残影。六个列表/桶型模态采用与根级对话框一致的延迟收口模型；日期选择器保持逻辑立即关（`is_open()` 当帧 false、`Picked/Closed` 立即发）+ 视觉退场窗，未打开 `cancel()` 为 no-op、退场窗内连按 Esc 不重复发事件；分诊退场窗内整体屏蔽业务快捷键（防连按 D/Delete 误删）；设置页恢复/CSV 两浮层全部状态赋值收口到 `show_recovery`/`begin_close_*`/`finish_close_*` 唯一入口。
+- **切换轻过渡补齐**：关于页 4 标签与日期选择器面板（月历/月/年）切换接入 160ms `switch_reveal`（与设置分区/详情换任务同档）；日期滚轮扫月保持即时不闪白。
+- **验证**：`cargo fmt --check` / `clippy --lib -D warnings` / `check --bins --examples` 全 0；`pure_logic` **241**（+`r76_modal_motion_scrim_and_reentry_contract`）、`ui_behavior` **33**（+二级模态延后收口/幂等/重入 + 日期选择器退场窗两条）、`workflow` **4** 全绿；`gpui-style-audit` 137 → **142/142**（+5 R76 守卫）；`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 / `audit-unbounded` 全绿。PrintWindow 逐帧对照 R75 基线：日期选择器开 1 步→**4 步**（61→240ms）、关 1 步→**3 步**（27.6→158.2ms，残余差 0.0）、标签管理关 1 步（差 54.96）→**3 步**（29→133ms，残余差 0.0）、关于标签 1 步→**5 步**（50.6→231.3ms）；详见 `docs/80_gpui-r76-secondary-modal-motion-2026-12-31.md`。
+
 ### GPUI R75：浮层非阻塞退场与 Toast 平滑重排深化（2026-12-31）
 
 - **三主浮层非阻塞退场**：命令面板 / 全局搜索 / 新建抽屉原先关闭当帧直接摘除（1 帧瞬切，与入场不对称）；新增 `motion::overlay_exit_pose`（120ms，opacity/scrim 线性淡出 + Center 上收 4px / Drawer 右收 12px，`ExitKind` 曲线统一）。关闭时交互立即生效（当帧 `is_open=false`、释放 `intercept_keystrokes`、清草稿并发 `Closed` 或 `restore_root_focus`、业务命令立即执行），视觉残影由纯静态快照 `render_exit_ghost` 承担（零 id/role/occlude/监听器/hover/focus_trap/track_scroll/输入实体，点击与滚轮穿透底层，仅残影在场时 `request_animation_frame` 标脏本浮层 Entity）。
