@@ -6670,3 +6670,69 @@ fn toast_exit_pose_and_leave_duration_alignment() {
     assert!(end.done && end.slot == 0. && end.opacity == 0.);
     assert!(toast_exit_pose(0., true).done);
 }
+
+/// R76：二级模态弹层（日期选择器 / 标签管理 / 规划今天 / 分诊 / 回顾客器等）
+/// 进出场契约——退场窗与根级对话框淡出同源（100ms）、遮罩 167ms 淡入 / 100ms 淡出、
+/// 减少动效恒实色不进退场窗，`ModalMotion` 代次令牌保证重复关闭幂等与重开作废旧定时器。
+#[test]
+fn r76_modal_motion_scrim_and_reentry_contract() {
+    use orbit_gpui::ui::modal::{LEAVE_MS, ModalMotion, leave_wait_ms, scrim_alpha};
+    use orbit_gpui::ui::presence::EXIT_FADE_MS;
+    use orbit_gpui::ui::scrim;
+
+    // 退场窗与根级对话框淡出窗同源，不再各写一套 167ms/120ms 硬编码。
+    assert_eq!(LEAVE_MS, EXIT_FADE_MS);
+    assert_eq!(scrim::FADE_MS, 167);
+    // 减少动效：退场窗等待归零（当帧收口，不留残影/零时长动画）。
+    assert_eq!(leave_wait_ms(false), LEAVE_MS);
+    assert_eq!(leave_wait_ms(true), 0);
+
+    // 遮罩入场：167ms 线性到 1（与根级共享遮罩同速）。
+    assert_eq!(scrim_alpha(0., None, false), 0.);
+    assert!((scrim_alpha(83.5, None, false) - 0.5).abs() < 1e-4);
+    assert_eq!(scrim_alpha(167., None, false), 1.);
+    assert_eq!(scrim_alpha(900., None, false), 1.);
+    // 遮罩离场：100ms 线性到 0；入场未满就从当前值继续收，不跳回满格。
+    assert_eq!(scrim_alpha(400., Some(0.), false), 1.);
+    assert!((scrim_alpha(400., Some(50.), false) - 0.5).abs() < 1e-4);
+    assert_eq!(scrim_alpha(400., Some(100.), false), 0.);
+    assert!((scrim_alpha(83.5, Some(50.), false) - 0.25).abs() < 1e-4);
+    // 减少动效：遮罩恒实色；NaN 等非法输入钳到安全值不产生 NaN 透传。
+    assert_eq!(scrim_alpha(0., Some(10.), true), 1.);
+    assert_eq!(scrim_alpha(f32::NAN, Some(f32::NAN), false), 0.);
+    assert_eq!(scrim_alpha(400., Some(f32::NAN), false), 1.);
+
+    // 状态机：open → 入场（未退场）→ begin_leave(seq) → 重复关闭幂等 →
+    // 退场窗内重开作废旧代次 → settle 收口后旧代次不再生效 → 可再次进入退场。
+    let mut motion = ModalMotion::default();
+    assert!(!motion.is_leaving());
+    motion.open();
+    assert!(!motion.is_leaving());
+    let entered = motion.pose();
+    assert!(
+        entered.opacity < 1. && entered.scale < 1.,
+        "打开起点在入场姿态（淡入中 + 未落位），不是瞬间满格硬切"
+    );
+    let seq1 = motion.begin_leave().expect("首次关闭应进入退场窗");
+    assert!(motion.is_leaving());
+    assert!(
+        motion.begin_leave().is_none(),
+        "退场窗内重复关闭幂等，不重播退场"
+    );
+    assert!(motion.still_leaving(seq1));
+    // 姿态继续从当前值收场（不透明不反弹到满格）。
+    let leaving = motion.pose();
+    assert!(leaving.opacity <= 1. && !leaving.settled);
+
+    // 退场窗内重开：代次变化，旧定时器醒来不得把新会话收口。
+    motion.open();
+    assert!(!motion.is_leaving());
+    assert!(!motion.still_leaving(seq1), "重开必须作废旧退场定时器");
+    let seq2 = motion.begin_leave().expect("重开后应能再次进入退场窗");
+    assert_ne!(seq1, seq2);
+    motion.settle();
+    assert!(!motion.is_leaving());
+    assert!(!motion.still_leaving(seq2), "收口后旧定时器不再生效");
+    motion.open();
+    assert!(motion.begin_leave().is_some(), "收口后可再次打开并退场");
+}

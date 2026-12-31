@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+/// 遮罩淡变时长（毫秒，Argus 单条 167ms 线性双向）；二级模态遮罩同速淡入。
+pub const FADE_MS: u64 = 167;
 const SCRIM_FADE: Duration = Duration::from_millis(167);
 
 /// 线性淡变 ramp：vendor `OverlayFade` 的最小等价物。

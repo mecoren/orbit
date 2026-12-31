@@ -611,6 +611,29 @@ ok(
     /toast_exit_pose_and_leave_duration_alignment/.test(pureLogic),
 );
 
+// ── R76-A：二级模态弹层统一进出场原语（ui/modal.rs） ─────────────────────
+const modalSrc = read("ui/modal.rs");
+const presenceSrc = read("ui/presence.rs");
+const scrimSrc = read("ui/scrim.rs");
+ok(
+  "R76 二级模态原语（ModalMotion/ModalClose/after_leave/animated_card/scrim_bg 与根级对话框同源）",
+  /pub const LEAVE_MS: u64 = presence::EXIT_FADE_MS/.test(modalSrc) &&
+    /pub fn leave_wait_ms\(reduced: bool\) -> u64 \{\s*if reduced \{ 0 \} else \{ LEAVE_MS \}/.test(modalSrc) &&
+    /pub fn scrim_alpha\(entered_ms: f32, left_ms: Option<f32>, reduced: bool\) -> f32/.test(modalSrc) &&
+    /if reduced \{\s*return 1\.;\s*\}/.test(modalSrc) &&
+    /pub struct ModalMotion/.test(modalSrc) &&
+    /pub trait ModalClose: Sized \+ 'static/.test(modalSrc) &&
+    /fn begin_modal_close\(&mut self, cx: &mut Context<Self>\)/.test(modalSrc) &&
+    /pub fn after_leave<T, G, F>/.test(modalSrc) &&
+    /pub fn animated_card<T>\(motion: &ModalMotion, id: &str, card: T\) -> AnyElement/.test(modalSrc) &&
+    /pub fn scrim_bg\(palette: &Palette, motion: &ModalMotion\) -> Hsla/.test(modalSrc) &&
+    /if crate::theme::reduced_motion\(\) \{\s*return card\.into_any_element\(\);\s*\}/.test(modalSrc) &&
+    /fn entered_ms\(&self\) -> f32/.test(presenceSrc) &&
+    /fn left_ms\(&self\) -> Option<f32>/.test(presenceSrc) &&
+    /pub const FADE_MS: u64 = 167/.test(scrimSrc) &&
+    /r76_modal_motion_scrim_and_reentry_contract/.test(pureLogic),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

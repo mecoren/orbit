@@ -14,6 +14,7 @@ use gpui::{
 };
 use orbit_gpui::theme::Palette;
 use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuHostGlobal, MenuItem};
+use orbit_gpui::ui::modal::ModalClose as _;
 use orbit_gpui::ui::splitter::{self, ResizeGuide, SplitPointer, SplitPreview, SplitSide};
 use orbit_gpui::ui::widgets::{self, ButtonKind};
 use orbit_gpui::views::command_palette::CommandPalette;
@@ -2008,6 +2009,146 @@ fn toast_host_removes_on_exact_exit_not_ticker_boundary(cx: &mut TestAppContext)
         0,
         "减少动效下关闭不得留下等待 tick 的空盒"
     );
+    orbit_gpui::theme::set_reduced_motion_override(None);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+}
+
+/// R76：二级模态统一关闭流程演示体——验证 `ModalClose::begin_modal_close` 的退场窗
+/// 延后收口（逻辑关闭在窗末生效）、幂等、重开作废旧定时器、减少动效即时收口，
+/// 以及 `modal::animated_card` / `scrim_bg` 在退场窗内可逐帧渲染不 panic。
+struct DemoModal {
+    motion: orbit_gpui::ui::modal::ModalMotion,
+    open: bool,
+    finished: Rc<Cell<u32>>,
+}
+
+impl orbit_gpui::ui::modal::ModalClose for DemoModal {
+    fn modal_motion(&mut self) -> &mut orbit_gpui::ui::modal::ModalMotion {
+        &mut self.motion
+    }
+
+    fn finish_modal_close(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.open = false;
+            self.finished.set(self.finished.get() + 1);
+            cx.notify();
+        }
+    }
+}
+
+impl DemoModal {
+    fn open_modal(&mut self, cx: &mut Context<Self>) {
+        self.motion.open();
+        self.open = true;
+        cx.notify();
+    }
+
+    fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if self.open {
+            self.begin_modal_close(cx);
+        }
+    }
+}
+
+impl Render for DemoModal {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        let p = Palette::current(cx);
+        div()
+            .id("demo-modal-card")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(orbit_gpui::ui::modal::scrim_bg(&p, &self.motion))
+            .child(orbit_gpui::ui::modal::animated_card(
+                &self.motion,
+                "demo-modal-card",
+                div().w(px(320.)).h(px(160.)).bg(p.flyout),
+            ))
+            .into_any_element()
+    }
+}
+
+#[gpui::test]
+fn secondary_modal_close_window_is_delayed_idempotent_and_reentrant(cx: &mut TestAppContext) {
+    use orbit_gpui::ui::modal::{self, LEAVE_MS};
+    use std::time::Duration;
+
+    orbit_gpui::theme::set_reduced_motion_override(Some(false));
+    let finished = Rc::new(Cell::new(0));
+    let sink = finished.clone();
+    let (model, cx) = cx.add_window_view(move |_window, _cx| DemoModal {
+        motion: modal::ModalMotion::default(),
+        open: false,
+        finished: sink,
+    });
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        cx.set_reduce_motion(false);
+        window.draw(cx).clear(cx);
+    });
+
+    // 打开 → 入场姿态可渲染；关闭进入退场窗：逻辑仍 open，收口未发生。
+    cx.update(|window, cx| {
+        model.update(cx, |m, cx| m.open_modal(cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.update(|_, cx| model.read(cx).open));
+    cx.update(|window, cx| {
+        model.update(cx, |m, cx| m.close_modal(cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.update(|_, cx| {
+            let m = model.read(cx);
+            m.open && m.motion.is_leaving() && m.finished.get() == 0
+        }),
+        "关闭先进入 100ms 退场窗：逻辑收口延后、期间继续渲染淡出帧"
+    );
+    // 退场窗内重复关闭幂等：不多收口、不重播。
+    cx.update(|_, cx| model.update(cx, |m, cx| m.close_modal(cx)));
+    assert_eq!(cx.update(|_, cx| model.read(cx).finished.get()), 0);
+
+    // 退场窗内重开：旧定时器醒来不得收口新会话。
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        model.update(cx, |m, cx| m.open_modal(cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(Duration::from_millis(LEAVE_MS + 40));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| {
+            let m = model.read(cx);
+            m.open && !m.motion.is_leaving() && m.finished.get() == 0
+        }),
+        "退场窗内重开必须作废旧关闭定时器"
+    );
+
+    // 再次关闭并推过退场窗：逻辑收口恰好一次（释放数据/发事件/归焦点）。
+    cx.update(|window, cx| {
+        model.update(cx, |m, cx| m.close_modal(cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(Duration::from_millis(LEAVE_MS + 20));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| {
+            let m = model.read(cx);
+            !m.open && !m.motion.is_leaving() && m.finished.get() == 1
+        }),
+        "退场窗到期后干净收口一次并卸载"
+    );
+
     orbit_gpui::theme::set_reduced_motion_override(None);
     cx.update(|_, cx| cx.set_reduce_motion(false));
 }

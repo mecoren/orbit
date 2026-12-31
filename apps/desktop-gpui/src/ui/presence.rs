@@ -109,10 +109,18 @@ impl Presence {
         self.left.is_some()
     }
 
+    /// 入场起点至今的毫秒数（供二级模态遮罩淡变 [`crate::ui::modal`] 采样）。
+    pub fn entered_ms(&self) -> f32 {
+        self.opened.elapsed().as_secs_f32() * 1000.
+    }
+
+    /// 离场起点至今的毫秒数；未进入离场为 `None`。
+    pub fn left_ms(&self) -> Option<f32> {
+        self.left.map(|left| left.elapsed().as_secs_f32() * 1000.)
+    }
+
     /// 当前帧姿态（每帧重算，供 `with_animation` 回调使用）。
     pub fn pose(&self) -> Pose {
-        let entered = self.opened.elapsed().as_secs_f32() * 1000.;
-        let left = self.left.map(|left| left.elapsed().as_secs_f32() * 1000.);
-        pose(entered, left)
+        pose(self.entered_ms(), self.left_ms())
     }
 }

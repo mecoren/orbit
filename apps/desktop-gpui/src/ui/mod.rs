@@ -20,6 +20,7 @@ pub mod field;
 pub mod flip;
 pub mod icon_motion;
 pub mod menu;
+pub mod modal;
 pub mod motion;
 pub mod presence;
 pub mod scrim;
