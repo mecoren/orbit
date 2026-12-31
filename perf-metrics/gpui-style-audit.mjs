@@ -707,6 +707,54 @@ ok(
   })(),
 );
 
+// ── R77：交互与响应式收口（日历矮窗 / 在途态 / 悬停反馈 / 撤销条退场） ─────
+const logicSrc = read("logic.rs");
+const calendarSrc = read("app/calendar_view.rs");
+const overlaysSrc = read("app/overlays.rs");
+const writesSrc = read("app/writes.rs");
+ok(
+  "R77 日历月/年视图矮窗自适应（紧凑档 / 年视图滚动，常规窗不改）",
+  /pub fn calendar_month_cell_density/.test(logicSrc) &&
+    /pub fn calendar_year_scrollable/.test(logicSrc) &&
+    /cell_density\.lunar/.test(calendarSrc) &&
+    /cell_density\.dots/.test(calendarSrc) &&
+    /calendar_year_scrollable\.set\(year_scrollable\)/.test(calendarSrc) &&
+    /calendar_year_scroll/.test(calendarSrc) &&
+    /calendar_month_and_year_view_adapt_to_short_viewport/.test(pureLogic),
+);
+ok(
+  "R77 同步/备份异步操作在途态（button_busy + 忙标记读入渲染 + 重入守卫）",
+  /pub fn button_busy\(/.test(widgets) &&
+    /button_busy\([\s\S]{0,120}"sync-test"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,120}"sync-run"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,160}"backup-export"/.test(settingsView) &&
+    /button_busy\([\s\S]{0,180}"backup-export-cloud"/.test(settingsView) &&
+    /if self\.sync_testing \{\s*return;\s*\}/.test(settingsView) &&
+    /if self\.sync_running \{\s*return;\s*\}/.test(settingsView) &&
+    /if self\.backup_exporting\.is_some\(\) \{\s*return;\s*\}/.test(settingsView) &&
+    /this\.backup_exporting = None;/.test(settingsView),
+);
+ok(
+  "R77 悬停反馈补齐（筛选 chip / 折叠行 / 年份选择 / 时间轴块）",
+  /\.hover\(move \|style\| style\.bg\(chip_hover\)\)/.test(app) &&
+    /\.hover\(move \|style\| style\.bg\(collapse_row_hover\)\)/.test(settingsView) &&
+    /\.hover\(move \|style\| style\.bg\(holiday_row_hover\)\)/.test(settingsView) &&
+    /\.hover\(move \|style\| style\.bg\(hover_bg\)\)/.test(read("views/saved_filter.rs")) &&
+    /\.hover\(move \|style\| style\.bg\(year_hover\)\)/.test(read("views/stats.rs")) &&
+    /color\.opacity\(0\.26\)/.test(calendarSrc),
+);
+ok(
+  "R77 撤销条退场窗与 Toast 栈连续让位",
+  /fn retire_undo/.test(writesSrc) &&
+    /fn show_undo/.test(writesSrc) &&
+    /undo_exit: Option<UndoExit>/.test(app) &&
+    /self\.retire_undo\(cx\)/.test(writesSrc) &&
+    /toast_exit_pose\(elapsed_ms, theme::reduced_motion\(\)\)/.test(app) &&
+    /fn undo_bar\(/.test(overlaysSrc) &&
+    /"undo-toast-stack-bottom"/.test(overlaysSrc) &&
+    /let undo_visible = self\.undo_delete\.is_some\(\) \|\| self\.undo_exit\.is_some\(\)/.test(overlaysSrc),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

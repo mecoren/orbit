@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI R77：交互走查与响应式 / 在途态 / 悬停 / 退场收口（2026-12-31）
+
+- **响应式（日历矮窗）**：`logic` 新增月度日格高度/紧凑档与年视图可滚动纯函数；月视图在 900×600 与字号档 4 下按格高逐级收起农历副行/圆点行（默认 900×600 保留任务圆点、只收起农历；字号 4 仅留日号），不再被行高裁成半行；年视图月块低于 132px 时改为最小可读高度 + 纵向滚动（滚轮滚年网格、不切年，翻年重置滚动），12 个月日号不再叠压；1280×832 常规窗月/年视图逐像素不变（采样差 0）。
+- **在途态（设置页同步/备份）**：新增 `ui::widgets::button_busy`（同按钮外观，忙时转圈 + 忙文案 + aria 同步）；「测试连接 / 立即同步 / 导出本地 / 导出并上传云端」接入忙态，新增 `sync_testing` / `backup_exporting` 状态并在异步回调收口；`test_sync_connection` / `run_sync_now` / `export_backup` 入口加在途重入守卫。
+- **悬停反馈补齐**：快速添加可取消 chip、新建抽屉标签 chip、保存筛选器项目/标签 chip、统计页年份下拉、时间轴任务块（项目色 16%→26%）、设置页同步账本/同步历史/节假日年份折叠行补悬停底（选中态强调色 18–20% / 未选中 `palette.hover`），不改静态布局与默认像素。
+- **撤销条退场与 Toast 让位**：撤销条收起改走 `retire_undo` 120ms 退场窗（复用 `toast_exit_pose` 右滑 24px + 淡出，纯静态无 hitbox 残影；减少动效当帧清空），三处 arm 写入 / 四处清空收口到 `show_undo` / `retire_undo` 与 `UndoExit` 代次令牌；撤销条在场/退场期间 Toast 栈底距经 180ms `ease_move` 连续让位，不再瞬跳 58px。
+- **验证**：`cargo fmt --check` / `clippy --lib -D warnings` / `check --bins --examples` 全 0；`pure_logic` **242**（+日历矮窗自适应用例）、`workflow` **4**、`ui_behavior` **33** 全绿；`gpui-style-audit` 142 → **146/146**（+4 R77 守卫）；`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 / `audit-unbounded` 全绿；真窗复核见 `docs/81_gpui-r77-interaction-responsive-polish-2026-12-31.md`。
+
 ### GPUI R76：二级模态弹层统一进出场与切换轻过渡（2026-12-31）
 
 - **二级模态统一进出场**：日期选择器、标签管理、保存筛选器、规划今天、项目回顾、周回顾、分诊七个全窗模态与设置页「同步恢复 / CSV 导入预览」两浮层原先打开/关闭单帧硬切、遮罩 `bg(p.scrim)` 满格瞬切（R75 基线实测日期选择器开/关与标签管理关各 1 帧，相邻差 37.4 / 54.96）；新增 `ui::modal` 原语——`ModalMotion`（`presence` + `leaving` + `seq` 代次令牌）、`ModalClose` 统一关闭流程（100ms 退场窗 `LEAVE_MS = presence::EXIT_FADE_MS` 到期且代次未变才调用 `finish_modal_close` 释放数据/发 Closed/归焦点，重复关闭幂等，退场窗内重开作废旧定时器）、`after_leave` 定时器、`animated_card`（沿用 `presence::pose` 250ms settle 淡入 + 8px→0 上浮，动画 id 带代次）、`scrim_alpha`/`scrim_bg`（167ms 线性淡入与 `ui::scrim::FADE_MS` 同源 / 100ms 线性淡出，入场未满即关从当前值续收）。减少动效 `leave_wait_ms(true)==0` 当帧收口零残影。六个列表/桶型模态采用与根级对话框一致的延迟收口模型；日期选择器保持逻辑立即关（`is_open()` 当帧 false、`Picked/Closed` 立即发）+ 视觉退场窗，未打开 `cancel()` 为 no-op、退场窗内连按 Esc 不重复发事件；分诊退场窗内整体屏蔽业务快捷键（防连按 D/Delete 误删）；设置页恢复/CSV 两浮层全部状态赋值收口到 `show_recovery`/`begin_close_*`/`finish_close_*` 唯一入口。
