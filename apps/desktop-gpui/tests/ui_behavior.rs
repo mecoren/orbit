@@ -1471,6 +1471,35 @@ fn date_picker_year_trigger_wheel_clamps_at_max_year(cx: &mut TestAppContext) {
     );
 }
 
+/// R86：年面板选完新年份直接确定，选中日应重锚到目标年同月同日（不再写回旧日期）。
+#[gpui::test]
+fn date_picker_year_panel_confirm_reanchors_selected_day(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 3, 15, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_click(&mut cx, "picker-year-trigger");
+    picker_click(&mut cx, "picker-year-option-2025");
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2025, 3, 15, 10, 30)),
+        "年面板选 2025 后不点日直接确定应返回 2025-03-15"
+    );
+}
+
+/// R86：月滚轮跨到短月时，选中日夹到月末（1 月 31 日 → 2 月 28 日）。
+#[gpui::test]
+fn date_picker_month_scroll_clamps_selected_day_to_month_end(cx: &mut TestAppContext) {
+    let initial = picker_local_ms(2026, 1, 31, 10, 30);
+    let (view, mut cx) = open_picker_wheel_demo(cx, initial);
+    picker_scroll(&mut cx, "picker-month-trigger", 120.);
+    picker_click(&mut cx, "picker-confirm");
+    assert_eq!(
+        picker_picked(&mut cx, &view),
+        Some(picker_local_ms(2026, 2, 28, 10, 30)),
+        "1 月 31 日切到 2 月后确定应夹到 2 月 28 日"
+    );
+}
+
 /// 月面板展开时悬停月钮滚轮仍只切月（证明月钮自身热点独立生效，不靠卡片兜底）。
 #[gpui::test]
 fn date_picker_month_trigger_wheel_works_with_month_panel_open(cx: &mut TestAppContext) {
@@ -2611,16 +2640,15 @@ fn label_manager_enter_submits_once_without_duplicates(cx: &mut TestAppContext) 
         })
     };
     // 同一测试线程上交替推进 tokio 任务与 GPUI 前台任务，避免跨线程调度被测试调度器判为不确定。
-    let pump = |cx: &mut gpui::VisualTestContext,
-                runtime: &tokio::runtime::Runtime,
-                rounds: usize| {
-        for _ in 0..rounds {
-            runtime.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            });
-            cx.run_until_parked();
-        }
-    };
+    let pump =
+        |cx: &mut gpui::VisualTestContext, runtime: &tokio::runtime::Runtime, rounds: usize| {
+            for _ in 0..rounds {
+                runtime.block_on(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                });
+                cx.run_until_parked();
+            }
+        };
     pump(cx, &runtime, 5);
 
     // 空输入回车：不写库。

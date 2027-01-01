@@ -945,6 +945,15 @@ ok(
     (labelManager.match(/widgets::keyboard_focus\(swatch, p\.accent\)/g) || []).length === 2 &&
     /\.debug_selector\(\|\| "label-title-input"/.test(labelManager),
 );
+const datePicker = read("views/date_picker.rs");
+ok(
+  "R86 日期选择器切月/切年后重锚选中日（确认不回写旧日期）",
+  /fn reanchor_day_in_month\(day_ms: i64, year: i32, month: u32\) -> i64/.test(datePicker) &&
+    (datePicker.match(/this\.reanchor_day_to_view\(\)/g) || []).length === 2 &&
+    (datePicker.match(/self\.reanchor_day_to_view\(\)/g) || []).length === 2 &&
+    /date_picker_year_panel_confirm_reanchors_selected_day/.test(uiBehavior) &&
+    /date_picker_month_scroll_clamps_selected_day_to_month_end/.test(uiBehavior),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
