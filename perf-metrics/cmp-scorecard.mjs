@@ -233,6 +233,15 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], matrixSpeedup: 999 } } },
     baseline: { ...base, gates: { '100000.matrixSpeedup': { op: '>=', limit: 1000 } } },
   });
+  // 第五十八轮负向断言（周回顾三组归集单槽 memo）。
+  const lowWeeklyReview20k = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], weeklyReviewSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.weeklyReviewSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowWeeklyReview100k = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], weeklyReviewSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.weeklyReviewSpeedup': { op: '>=', limit: 1000 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -266,6 +275,8 @@ function selfTest() {
     ['settings digest speedup below 1000x fails', lowSettingsDigest.failures.length > 0],
     ['matrix 20k speedup below 1000x fails', lowMatrix20k.failures.length > 0],
     ['matrix 100k speedup below 1000x fails', lowMatrix100k.failures.length > 0],
+    ['weekly review 20k speedup below 1000x fails', lowWeeklyReview20k.failures.length > 0],
+    ['weekly review 100k speedup below 1000x fails', lowWeeklyReview100k.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -435,6 +446,16 @@ function sourceGuards() {
   }
   if (!/fun groupEisenhower\(\s*tasks: List<Task>,\s*today: Int = todayLocal\(\)\.epochDay\(\)/.test(taskQuery)) {
     failures.push('TaskQuery.groupEisenhower 缺少可注入 today 参数（记分板/缓存复用口径需确定性）');
+  }
+  // 第五十八轮：周回顾三组归集单槽 memo（同 revision/today/projectId 命中，不得回退全表重算）。
+  if (!repo.includes('fun weeklyReview(') || !repo.includes('weeklyReviewMemo') || !repo.includes('WeeklyReviewKey')) {
+    failures.push('OrbitRepository 缺少第五十八轮周回顾单槽 memo');
+  }
+  if (!repo.includes('fun weeklyReviewComputed(')) {
+    failures.push('OrbitRepository 缺少周回顾未缓存归集基线 weeklyReviewComputed');
+  }
+  if (!/weeklyReviewMemo = null/.test(repo)) {
+    failures.push('OrbitRepository.restore 缺少 weeklyReviewMemo 清槽');
   }
   return failures;
 }

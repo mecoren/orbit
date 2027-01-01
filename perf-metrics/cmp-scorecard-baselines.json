@@ -124,7 +124,10 @@
     "settingsDigestSpeedup",
     "matrixScanMs",
     "matrixCachedMs",
-    "matrixSpeedup"
+    "matrixSpeedup",
+    "weeklyReviewScanMs",
+    "weeklyReviewCachedMs",
+    "weeklyReviewSpeedup"
   ],
   "gates": {
     "1000.heapMb": {
@@ -1046,6 +1049,26 @@
       "op": "<=",
       "limit": 0.05,
       "rationale": "第五十二轮：100k 任务下 eisenhowerBuckets O(1) 读取 ≤0.05ms（实测 0.00073ms）。"
+    },
+    "20000.weeklyReviewSpeedup": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "第五十八轮：周回顾三组归集单槽 memo 相对未缓存 weeklyReviewComputed 重算 ≥1000×。"
+    },
+    "100000.weeklyReviewSpeedup": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "第五十八轮：100k 任务下周回顾缓存读取相对未缓存归集 ≥1000×。"
+    },
+    "20000.weeklyReviewCachedMs": {
+      "op": "<=",
+      "limit": 0.05,
+      "rationale": "第五十八轮：20k 任务下周回顾单槽 memo O(1) 读取 ≤0.05ms。"
+    },
+    "100000.weeklyReviewCachedMs": {
+      "op": "<=",
+      "limit": 0.05,
+      "rationale": "第五十八轮：100k 任务下周回顾单槽 memo O(1) 读取 ≤0.05ms。"
     }
   },
   "measured": {
