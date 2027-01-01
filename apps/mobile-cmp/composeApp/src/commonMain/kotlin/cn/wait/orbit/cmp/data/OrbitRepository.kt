@@ -2748,7 +2748,17 @@ class OrbitRepository(
                     reminders = emptyList(),
                     comments = emptyList(),
                     activities = listOf(Activity(now, "create", "复制自任务", now)),
-                    subtasks = source.subtasks.map { it.copy(id = next++, done = false) },
+                    subtasks = run {
+                        val subtaskIds = HashMap<Long, Long>()
+                        source.subtasks.forEach { subtaskIds[it.id] = next++ }
+                        source.subtasks.map { sub ->
+                            sub.copy(
+                                id = subtaskIds.getValue(sub.id),
+                                parentId = sub.parentId?.let { subtaskIds[it] },
+                                done = false,
+                            )
+                        }
+                    },
                     createdAt = today,
                     updatedAt = now,
                     deletedAt = null,
@@ -4676,11 +4686,21 @@ class OrbitRepository(
         val localRelationByUuid = data.relations.associate { it.uuid to it.id }
 
         val projectMap = HashMap<Long, Long>()
-        val projects =
+        val projectRemapped =
             remote.projects.map { p ->
                 val nid = localProjectByUuid[p.uuid] ?: alloc()
                 projectMap[p.id] = nid
-                p.copy(id = nid)
+                p
+            }
+        // 两遍映射：父项目可能排在子项目之后，先集齐全部旧→新 id 再改写 parentId
+        // （未知/自引用父级置空），避免同步后项目树被拍平或误挂到本机无关项目。
+        val projects =
+            projectRemapped.map { p ->
+                val nid = projectMap.getValue(p.id)
+                p.copy(
+                    id = nid,
+                    parentId = p.parentId?.let { projectMap[it] }?.takeIf { it != nid },
+                )
             }
         val labelMap = HashMap<Long, Long>()
         val labels =
