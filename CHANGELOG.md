@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R83 / CMP 第五十三轮：交互全量验证与两类表单/输入法交互修复（2027-01-01）
+
+- **GPUI R83**：命令面板与全局搜索的按键拦截在 `input.is_composing()` 为真时忽略 Enter（含搜索 `Ctrl/Cmd+Enter`「查看全部」），输入法候选确认回车不再误执行高亮命令或打开选中结果；新增 `ui_behavior` 用例 `command_palette_keyboard_filters_navigates_executes_and_escape_closes`（真实键入过滤 → Enter 执行并关闭 → ↓ 选中第二条执行 → Esc 关闭不执行）；`gpui-style-audit` 157/157。
+- **CMP 第五十三轮**：快速添加表单接入 `TextInputPolicy.isSubmitShortcut`，桌面端 Ctrl/Cmd+Enter 提交（普通 Enter 保留多行换行）；新增 `Round53InteractionUiTest` 2 例（1200×800 桌面宽度 Ctrl+Enter 提交并关闭面板且只创建一条；412×915 空白标题点击禁用发送与 Ctrl+Enter 均不落库）。
+- **交互验证**：GPUI `ui_behavior` **34 passed**、`pure_logic` 246、`workflow` 4、`clippy --lib -D warnings` 0、`cargo fmt --check` 0；debug 真窗几何探针 1280×832 通过，真窗 900×600 列表/日历月/四象限首帧均成功（518/520/509ms）；CMP 16 套 Compose UI 交互测试 **40 passed**，`style-check` / `parity-check` / `token-parity` 85/85 / `ktlint-check` 通过；详见 `docs/87_gpui-r83-cmp-r53-interaction-audit-2027-01-01.md`。
+
 ### GPUI R82：项目按 id 查找 O(1)、打开回顾中心命令与日历选中日柔光淡入（2027-01-01）
 
 - **运行时性能**：`Snapshot` 新增活跃项目下标表 `project_by_id`（`ProjectIdMap`，与任务同款 `GramHasher` 轻量哈希）与 `project(id)` / `project_index(id)`，装载时一次建好、本地新建项目尾插追加、替换/归档重排后重建；应用层 9 处项目/标签线性 id 查找收口为 O(1)（选中项目标题/颜色、`validate_selection`、快速添加 chips、日历时间轴拖拽色、Logbook 项目过滤、标签筛选名、项目编辑父级排除、归档移除定位，标签走 `label_map_shared`）；记分板新增 `projectLookupScanMs` / `projectLookupIndexedMs`，20k **540.3×**（门禁 ≥400×，dev 校准）/ 100k **3,082.7×**（门禁 ≥1000×）；`gpui-scorecard` 源码守卫禁止应用层项目/标签线性 id 扫描。
