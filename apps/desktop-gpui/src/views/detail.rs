@@ -648,6 +648,44 @@ impl DetailDrawer {
             },
         );
         this.subscriptions.push(repeat_sub);
+        // R84：详情内各输入（标题/描述/评论/子任务/标签/关联搜索）处于 IME 组合态时，
+        // Esc 只取消候选（unmark），不得取消编辑、收起评论或关闭详情。
+        let ime_weak = cx.weak_entity();
+        let ime_escape = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let consumed = ime_weak
+                .update(cx, |this, cx| {
+                    if !this.open {
+                        return false;
+                    }
+                    let mut hit = this.title_input.as_ref().is_some_and(|input| {
+                        crate::ui::field::cancel_input_composition(input, window, cx)
+                    }) || this.desc_input.as_ref().is_some_and(|textarea| {
+                        crate::ui::field::cancel_textarea_composition(textarea, window, cx)
+                    });
+                    hit |= crate::ui::field::cancel_textarea_composition(
+                        &this.comment_input,
+                        window,
+                        cx,
+                    );
+                    hit |=
+                        crate::ui::field::cancel_input_composition(&this.subtask_input, window, cx);
+                    hit |= crate::ui::field::cancel_input_composition(&this.new_label, window, cx);
+                    hit |= crate::ui::field::cancel_input_composition(
+                        &this.relation_input,
+                        window,
+                        cx,
+                    );
+                    hit
+                })
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
+        this.subscriptions.push(ime_escape);
         this
     }
 

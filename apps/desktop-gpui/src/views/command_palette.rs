@@ -668,13 +668,13 @@ impl CommandPalette {
             return;
         }
         let this = cx.weak_entity();
-        self.interceptor = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+        self.interceptor = Some(cx.intercept_keystrokes(move |event, window, cx| {
             let key = event.keystroke.key.as_str();
             if !matches!(key, "escape" | "up" | "down" | "enter") {
                 return;
             }
             let handled = this
-                .update(&mut *cx, |this, cx| this.handle_key(key, cx))
+                .update(&mut *cx, |this, cx| this.handle_key(key, window, cx))
                 .unwrap_or(false);
             if handled {
                 cx.stop_propagation();
@@ -685,6 +685,12 @@ impl CommandPalette {
     /// 是否处于打开态（壳层据此遮蔽全局快捷键，避免叠出其他弹层）。
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// 测试用：暴露输入框实体（ui_behavior 以平台输入协议注入 IME 组合文本）。
+    #[cfg(feature = "ui-test")]
+    pub fn input_entity(&self) -> Entity<InputState> {
+        self.input.clone()
     }
 
     /// 关闭面板：业务/焦点/快捷键立即恢复打开前状态（`is_open=false`、立即发
@@ -827,12 +833,16 @@ impl CommandPalette {
     }
 
     /// 键盘：上下移动高亮、回车执行、Esc 关闭。
-    fn handle_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    fn handle_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let results = self.results(cx);
         match key {
             // 焦点始终在输入框，j/k 会作为查询文本进入输入法；导航只认方向键，
             // 避免列表里出现永远触达不到的键位分支。
             "down" => {
+                // R84：输入法组合期间方向键属于候选切换，不得移动命令高亮。
+                if self.input.read(cx).is_composing() {
+                    return false;
+                }
                 if !results.is_empty() {
                     self.cursor = (self.cursor + 1) % results.len();
                     self.scroll_to_cursor(&results);
@@ -841,6 +851,9 @@ impl CommandPalette {
                 true
             }
             "up" => {
+                if self.input.read(cx).is_composing() {
+                    return false;
+                }
                 if !results.is_empty() {
                     self.cursor = (self.cursor + results.len() - 1) % results.len();
                     self.scroll_to_cursor(&results);
@@ -862,6 +875,10 @@ impl CommandPalette {
                 true
             }
             "escape" => {
+                // R84：输入法组合期间 Esc 先取消候选（unmark），不得关闭面板。
+                if crate::ui::field::cancel_input_composition(&self.input, window, cx) {
+                    return true;
+                }
                 self.close(cx);
                 true
             }
@@ -1208,13 +1225,13 @@ impl Render for CommandPalette {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .track_focus(&self.focus)
                     .focus_trap("command-palette", &self.focus)
-                    .on_key_down(cx.listener(
-                        |this, event: &gpui_kit::KeyDownEvent, _window, cx| {
-                            if this.handle_key(event.keystroke.key.as_str(), cx) {
+                    .on_key_down(
+                        cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                            if this.handle_key(event.keystroke.key.as_str(), window, cx) {
                                 cx.stop_propagation();
                             }
-                        },
-                    ))
+                        }),
+                    )
                     .child(
                         div()
                             .flex()

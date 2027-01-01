@@ -486,6 +486,30 @@ impl CreateDrawer {
             if event.keystroke.key != "escape" {
                 return;
             }
+            // R84：文案/标题等输入框处于 IME 组合态时，Esc 只取消候选（unmark），
+            // 不得收起描述编辑、弹放弃确认或关闭抽屉。
+            let composing = this
+                .update(&mut *cx, |this, cx| {
+                    let mut consumed =
+                        crate::ui::field::cancel_input_composition(&this.title, window, cx);
+                    consumed |= crate::ui::field::cancel_textarea_composition(
+                        &this.description,
+                        window,
+                        cx,
+                    );
+                    consumed |=
+                        crate::ui::field::cancel_input_composition(&this.duration, window, cx);
+                    consumed |=
+                        crate::ui::field::cancel_input_composition(&this.new_label, window, cx);
+                    consumed |=
+                        crate::ui::field::cancel_input_composition(&this.subtask_input, window, cx);
+                    consumed
+                })
+                .unwrap_or(false);
+            if composing {
+                cx.stop_propagation();
+                return;
+            }
             // 描述编辑态优先收起（保留草稿）并把焦点还给抽屉根，避免隐藏
             // Textarea 继续吃键或阻塞 Ctrl+Z 让位判断。
             if this

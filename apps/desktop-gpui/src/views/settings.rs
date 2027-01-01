@@ -714,6 +714,14 @@ impl SettingsPage {
                 }
                 let handled = entity
                     .update(cx, |this, cx| {
+                        // R84：IME 组合态 Esc 只取消候选（unmark），不把搜索词清空。
+                        if crate::ui::field::cancel_input_composition(
+                            &this.section_search,
+                            window,
+                            cx,
+                        ) {
+                            return true;
+                        }
                         if this.section_search.read(cx).value().trim().is_empty() {
                             return false;
                         }
@@ -2221,7 +2229,7 @@ impl SettingsPage {
         // 保证 Esc 在任意焦点下都先关闭模态（与搜索/命令面板同口径）。
         if self.overlay_interceptor.is_none() {
             let this = cx.weak_entity();
-            self.overlay_interceptor = Some(cx.intercept_keystrokes(move |event, _window, cx| {
+            self.overlay_interceptor = Some(cx.intercept_keystrokes(move |event, window, cx| {
                 if event.keystroke.key != "escape" {
                     return;
                 }
@@ -2229,6 +2237,14 @@ impl SettingsPage {
                     .update(&mut *cx, |this, cx| {
                         if !this.overlay_open() {
                             return false;
+                        }
+                        // R84：恢复密码框 IME 组合态 Esc 只取消候选（unmark），不关闭模态。
+                        if crate::ui::field::cancel_input_composition(
+                            &this.recovery_password,
+                            window,
+                            cx,
+                        ) {
+                            return true;
                         }
                         this.dismiss_overlay(cx);
                         true

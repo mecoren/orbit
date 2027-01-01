@@ -6,7 +6,8 @@
 //! 页面只传 `gpui-component` 的 `Input`（`appearance(false).bordered(false)`），
 //! 面与焦点态统一在这里绘制。
 
-use gpui_kit::component::input::{Input, InputState};
+use ::gpui::EntityInputHandler as _;
+use gpui_kit::component::input::{Input, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -14,6 +15,36 @@ use crate::theme::Palette;
 
 use super::tokens::SPACE_TEN;
 use super::widgets;
+
+/// IME 组合态下收到 Esc：先取消组合（unmark 候选文本）并返回 true。
+///
+/// 与 gpui-base `InputState::escape` 的组合态分支同口径；调用方必须在该键被消费时
+/// 不再触发关闭抽屉 / 清空搜索 / 放弃草稿等外层行为（R84：中文候选回车与 Esc 都不得
+/// 越过组合态）。
+pub fn cancel_input_composition(
+    input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !input.read(cx).is_composing() {
+        return false;
+    }
+    input.update(cx, |state, cx| state.unmark_text(window, cx));
+    true
+}
+
+/// 多行输入框（Textarea）的 IME 组合态 Esc 口径，同 [`cancel_input_composition`]。
+pub fn cancel_textarea_composition(
+    textarea: &Entity<TextareaState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !textarea.read(cx).is_composing() {
+        return false;
+    }
+    textarea.update(cx, |state, cx| state.unmark_text(window, cx));
+    true
+}
 
 /// 统一输入框：库默认 Medium 档是 14px，Argus 输入文字是 13px。
 ///

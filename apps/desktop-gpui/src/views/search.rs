@@ -378,6 +378,12 @@ impl SearchOverlay {
         self.close_impl(cx);
     }
 
+    /// 测试用：暴露输入框实体（ui_behavior 以平台输入协议注入 IME 组合文本）。
+    #[cfg(feature = "ui-test")]
+    pub fn input_entity(&self) -> Entity<InputState> {
+        self.input.clone()
+    }
+
     /// 是否处于打开态（壳层据此决定是否遮蔽全局快捷键）。
     pub fn is_open(&self) -> bool {
         self.open
@@ -588,10 +594,18 @@ impl SearchOverlay {
     fn handle_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             "escape" => {
+                // R84：输入法组合期间 Esc 先取消候选（unmark），不得关闭搜索浮层。
+                if crate::ui::field::cancel_input_composition(&self.input, window, cx) {
+                    return true;
+                }
                 self.close_impl(cx);
                 true
             }
             "up" => {
+                // R84：输入法组合期间方向键属于候选切换，不得移动结果高亮。
+                if self.input.read(cx).is_composing() {
+                    return false;
+                }
                 let len = self.display_len(cx);
                 self.move_selection(len, -1);
                 self.scroll_to_selected(cx);
@@ -599,6 +613,9 @@ impl SearchOverlay {
                 true
             }
             "down" => {
+                if self.input.read(cx).is_composing() {
+                    return false;
+                }
                 let len = self.display_len(cx);
                 self.move_selection(len, 1);
                 self.scroll_to_selected(cx);

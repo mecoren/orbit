@@ -17,7 +17,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
-    Role, SharedString, Window, div, px,
+    Role, SharedString, Subscription, Window, div, px,
 };
 use orbit_core::api::day_planner_api;
 use orbit_core::api::day_planner_api::{
@@ -86,6 +86,8 @@ pub struct PlanDayDialog {
     unscheduled_scroll: ScrollHandle,
     /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
     motion: ModalMotion,
+    /// R84：IME 组合态 Esc 守卫订阅（时间输入用）。
+    _ime_sub: Option<Subscription>,
 }
 
 /// 排程粒度可选档（与 Tauri 同组）。
@@ -99,6 +101,36 @@ impl PlanDayDialog {
         let end = cx.new(|cx| InputState::new(window, cx).placeholder("18:00"));
         let lunch_start = cx.new(|cx| InputState::new(window, cx).placeholder("12:00"));
         let lunch_end = cx.new(|cx| InputState::new(window, cx).placeholder("13:00"));
+        let weak = cx.weak_entity();
+        let ime_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let consumed = weak
+                .update(cx, |this, cx| {
+                    if !this.open {
+                        return false;
+                    }
+                    let mut hit =
+                        crate::ui::field::cancel_input_composition(&this.start_input, window, cx);
+                    hit |= crate::ui::field::cancel_input_composition(&this.end_input, window, cx);
+                    hit |= crate::ui::field::cancel_input_composition(
+                        &this.lunch_start_input,
+                        window,
+                        cx,
+                    );
+                    hit |= crate::ui::field::cancel_input_composition(
+                        &this.lunch_end_input,
+                        window,
+                        cx,
+                    );
+                    hit
+                })
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
         Self {
             service,
             pool: None,
@@ -122,6 +154,7 @@ impl PlanDayDialog {
             slots_scroll: ScrollHandle::new(),
             unscheduled_scroll: ScrollHandle::new(),
             motion: ModalMotion::default(),
+            _ime_sub: Some(ime_sub),
         }
     }
 

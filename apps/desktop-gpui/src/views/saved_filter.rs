@@ -256,6 +256,8 @@ pub struct SavedFilterDialog {
     form_scroll: ScrollHandle,
     /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
     motion: ModalMotion,
+    /// R84：IME 组合态 Esc 守卫订阅（筛选器名称输入用）。
+    _ime_sub: Option<Subscription>,
 }
 
 impl SavedFilterDialog {
@@ -283,7 +285,23 @@ impl SavedFilterDialog {
             focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             form_scroll: ScrollHandle::new(),
+            _ime_sub: None,
         };
+        let ime_weak = cx.weak_entity();
+        this._ime_sub = Some(cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let consumed = ime_weak
+                .update(cx, |this, cx| {
+                    this.open
+                        && crate::ui::field::cancel_input_composition(&this.name_input, window, cx)
+                })
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        }));
         this.picker_sub = Some(cx.subscribe_in(
             &date_picker,
             window,
