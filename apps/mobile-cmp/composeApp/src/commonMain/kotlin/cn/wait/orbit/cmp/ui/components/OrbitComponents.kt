@@ -414,6 +414,7 @@ fun OrbitChip(
             .background(background)
             .border(1.dp, borderColor, shape)
             .orbitPressHighlight(interaction, shape)
+            .orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)
             .orbitClickable(onClick = onClick, interactionSource = interaction)
             .semantics(mergeDescendants = true) {
                 this.selected = isSelected
@@ -531,9 +532,10 @@ fun OrbitPrimaryButton(
     danger: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusMedium.dp),
         enabled = enabled,
         // 对齐 Flutter OrbitButton（MiuixButton）：48 最小高、14 统一圆角、
         // 水平 16 / 垂直 12 内边距、按钮字阶 17sp。
@@ -548,6 +550,7 @@ fun OrbitPrimaryButton(
             ButtonDefaults.buttonColorsPrimary(color = colors.accent, contentColor = Color.White)
         },
         insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
+        interactionSource = interaction,
     ) {
         Text(text, fontSize = 17.sp)
     }
@@ -571,9 +574,10 @@ fun OrbitTonalButton(
     danger: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusMedium.dp),
         enabled = enabled,
         minHeight = OrbitDimens.touchTarget,
         cornerRadius = OrbitShapes.radiusMedium.dp,
@@ -582,6 +586,7 @@ fun OrbitTonalButton(
             contentColor = if (danger) colors.destructive else colors.bodyText,
         ),
         insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
+        interactionSource = interaction,
     ) {
         Text(text, fontSize = 17.sp)
     }
@@ -600,16 +605,18 @@ fun OrbitTextButton(
         !enabled -> colors.deactivatedText
         else -> color ?: colors.accent
     }
+    val interaction = remember { MutableInteractionSource() }
     // 文字按钮同源 Miuix Button（透明底）：Flutter OrbitButton.text 仍是
     // MiuixButton，48 最小高 / 14 圆角 / 17sp，与主/次按钮同几何。
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusMedium.dp),
         enabled = enabled,
         minHeight = OrbitDimens.touchTarget,
         cornerRadius = OrbitShapes.radiusMedium.dp,
         colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = contentColor),
         insideMargin = PaddingValues(horizontal = OrbitDimens.space16, vertical = OrbitDimens.space12),
+        interactionSource = interaction,
     ) {
         Text(text, fontSize = 17.sp, color = contentColor)
     }
@@ -714,10 +721,12 @@ fun OrbitActionRow(
     showChevron: Boolean = true,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .orbitClickable(onClick = onClick)
+            .orbitHoverFocusRing(interaction)
+            .orbitClickable(onClick = onClick, interactionSource = interaction)
             .semantics(mergeDescendants = true) { role = Role.Button }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -768,10 +777,17 @@ fun OrbitInfoRow(
     trailingIcon: OrbitIconName = OrbitIconName.chevronRight,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.orbitClickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.orbitHoverFocusRing(interaction).orbitClickable(onClick = onClick, interactionSource = interaction)
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1146,8 +1162,14 @@ fun OrbitSettingsRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
     BasicComponent(
-        modifier = modifier,
+        modifier =
+            if (onClick != null) {
+                modifier.orbitHoverFocusRing(interaction)
+            } else {
+                modifier
+            },
         title = title,
         titleColor = if (titleColor != null) {
             BasicComponentDefaults.titleColor(color = titleColor)
@@ -1186,6 +1208,7 @@ fun OrbitSettingsRow(
         },
         onClick = onClick,
         enabled = enabled,
+        interactionSource = if (onClick != null) interaction else null,
     )
 }
 
@@ -1254,11 +1277,14 @@ fun OrbitColorSwatches(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { hex ->
                     val selected = hex.equals(selectedHex, ignoreCase = true)
+                    val interaction = remember(hex) { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .orbitClickable(onClick = { onSelected(hex) }),
+                            .orbitPressHighlight(interaction, CircleShape)
+                            .orbitHoverFocusRing(interaction, cornerRadius = 24.dp)
+                            .orbitClickable(onClick = { onSelected(hex) }, interactionSource = interaction),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
