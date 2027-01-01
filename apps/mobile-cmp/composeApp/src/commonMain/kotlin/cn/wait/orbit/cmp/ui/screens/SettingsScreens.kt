@@ -1297,6 +1297,7 @@ private fun showTemplateEditor(
         var subtasks by remember { mutableStateOf(existing?.subtaskTitles?.joinToString("\n") ?: "") }
         var priority by remember { mutableStateOf(existing?.priority) }
         var offset by remember { mutableStateOf(existing?.dueOffsetDays) }
+        var submitted by remember { mutableStateOf(false) }
         val priorityOptions = listOf<Int?>(null) + (0..5).toList()
         val priorityLabels = priorityOptions.map { p -> if (p == null) "不预填" else Priority.label(p) }
         val offsetOptions = listOf<Int?>(null, 0, 1, 3, 7, 14, 30)
@@ -1341,15 +1342,21 @@ private fun showTemplateEditor(
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                )
                 OrbitPrimaryButton(
                     "保存",
                     onClick = {
+                        if (submitted) return@OrbitPrimaryButton
                         val trimmedName = name.trim()
                         if (trimmedName.isEmpty()) {
                             state.showToast("模板名称不能为空")
                             return@OrbitPrimaryButton
                         }
+                        submitted = true
                         overlay.dismiss()
                         val payload = TaskTemplate(
                             id = existing?.id ?: 0,
@@ -1371,6 +1378,7 @@ private fun showTemplateEditor(
                         }
                     },
                     modifier = Modifier.weight(1f),
+                    enabled = !submitted,
                 )
             }
         }

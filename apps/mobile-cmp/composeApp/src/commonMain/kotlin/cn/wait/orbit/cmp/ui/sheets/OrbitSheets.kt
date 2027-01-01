@@ -118,10 +118,12 @@ fun showTextInputSheet(
 ) {
     overlay.show {
         var text by remember { mutableStateOf(TextInputPolicy.limit(initial, maxLength)) }
+        var submitted by remember { mutableStateOf(false) }
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
         val submit: () -> Unit = {
-            if (text.isNotBlank()) {
+            if (!submitted && text.isNotBlank()) {
+                submitted = true
                 overlay.dismiss()
                 onSave(TextInputPolicy.limit(text, maxLength))
             }
@@ -164,12 +166,16 @@ fun showTextInputSheet(
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                )
                 OrbitPrimaryButton(
                     "保存",
                     onClick = submit,
                     modifier = Modifier.weight(1f),
-                    enabled = text.isNotBlank(),
+                    enabled = text.isNotBlank() && !submitted,
                 )
             }
         }
@@ -263,6 +269,7 @@ fun showPasswordSheet(
 ) {
     overlay.show {
         val values = remember { labels.map { mutableStateOf("") } }
+        var submitted by remember { mutableStateOf(false) }
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
         OrbitSheet(title = title, onDismiss = overlay::dismiss) {
@@ -281,15 +288,22 @@ fun showPasswordSheet(
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                )
                 OrbitPrimaryButton(
                     confirmLabel,
                     onClick = {
-                        overlay.dismiss()
-                        onConfirm(values.map { it.value })
+                        if (!submitted && values.all { it.value.isNotBlank() }) {
+                            submitted = true
+                            overlay.dismiss()
+                            onConfirm(values.map { it.value })
+                        }
                     },
                     modifier = Modifier.weight(1f),
-                    enabled = values.all { it.value.isNotBlank() },
+                    enabled = !submitted && values.all { it.value.isNotBlank() },
                 )
             }
         }
