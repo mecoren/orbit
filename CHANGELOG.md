@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### CMP 第五十八轮：周回顾归集单槽 memo 1000×、周回顾命令与进度条颜色过渡（2027-01-02）
+
+- **CMP 第五十八轮运行时**：`OrbitRepository.weeklyReview` 按 `(tasksRevision, projectsRevision, today, projectId)` 单槽 `@Volatile` memo 命中（拆出 `weeklyReviewComputed` 未缓存基线，`restore` 清槽）；记分板新增 `weeklyReviewScanMs` / `weeklyReviewCachedMs` / `weeklyReviewSpeedup` 与门禁（20k **18,701×** / 100k **58,715×**，≥1000×），`cmp-scorecard` 自检 33→35 项 + 源码守卫；新增 `Round58RuntimeTest` 逐项对拍。
+- **CMP 第五十八轮功能与 UI**：命令面板新增「周回顾」（`WEEKLY_REVIEW`，动作组，执行即打开 `WeeklyReviewSheet` 三步向导）；周回顾进度段底色与行内操作片文字/底色接入 `animateColorAsState` + `orbitTransition`（减弱动效直落终态）；新增 `Round58FeatureTest` 2 例；`parity-check` 增第五十八轮锚点。
+- **验证**：定向 `desktopTest`（Round58RuntimeTest + Round58FeatureTest + CmpScorecardTest）`BUILD SUCCESSFUL`；`cmp-scorecard --gate` → `SCORECARD_OK`、`--self-test` → `SELF_TEST_OK`；`parity-check` → `PARITY_OK`、`style-check` 通过、`ktlint-check` → `KTLINT_OK`、`token-parity` 85/85、`parity-report` 14/14、`release-readiness` 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-02-round58.md`。
+
 ### GPUI R87：单字符关键词一元组倒排 1000×、命令面板补全与侧栏项目行选中淡入（2027-01-02）
 
 - **GPUI R87 运行时**：`TaskSearchIndex` 新增单字符一元组 posting（`UNIGRAM_TAG | char`，标题/描述/拼音全拼与首字母统一建元组），`app/queries.rs` 关键词非空即走倒排索引——旧实现单字符回落全表扫描、ASCII 单字还会逐任务重算 `pinyin_index_text`（10 万条实测 242ms 卡顿）；记分板新增 `searchUnigramScanMs` / `searchUnigramQueryMs` 与 `searchUnigramSpeedup` 门禁（20k **95,966×** / 100k **416,701×**，≥1000×），`searchIndexBytes` 100k 35.84MB（+64%，低于 64MB 阈值）；`pure_logic` 新增单字符索引与全量扫描对拍 + 本地写增量维护用例（247）。
