@@ -944,6 +944,11 @@ check('第五十四轮：共享控件悬停/焦点反馈与像素回归',
   r54Components.includes('interactionSource = if (onClick != null) interaction else null') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round54HoverFocusUiTest.kt')));
 
+// 第五十四轮：命令面板键盘导航（↑↓ 高亮 / 滚动跟随 / 筛选复位 / Enter 执行）
+check('第五十四轮：命令面板键盘导航回归',
+  read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round54PaletteKeyboardUiTest.kt')
+    .includes('arrowKeysNavigateScrollIntoViewAndEnterExecutesSelectedCommand'));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
