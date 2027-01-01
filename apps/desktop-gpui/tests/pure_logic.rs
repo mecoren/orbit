@@ -6909,3 +6909,45 @@ fn snapshot_task_lookup_matches_linear_scan_across_local_writes() {
     assert!(snapshot.task(11).is_none());
     assert_matches(&snapshot);
 }
+
+/// R81：快照截止索引（due_counts 有序 range）与全表扫描逐项一致：
+/// 插入 / 替换（改截止、完成、取消完成、清截止）/ 删除后，多个 now 取值下结果一致。
+#[test]
+fn snapshot_overdue_boundary_matches_linear_scan_across_local_writes() {
+    let mut snapshot = orbit_gpui::service::Snapshot::default();
+    let assert_matches = |snapshot: &orbit_gpui::service::Snapshot| {
+        for now in [0_i64, 100, 250, 500, 650, 999, 5_000] {
+            assert_eq!(
+                snapshot.next_overdue_boundary_after(now),
+                logic::next_overdue_boundary(&snapshot.tasks, now),
+                "快照截止索引边界必须与全表扫描一致（now={now}）"
+            );
+        }
+    };
+    snapshot.insert_task_local(local_item(1, 0, Some(1000)), &[], None, 0);
+    snapshot.insert_task_local(local_item(2, 0, Some(300)), &[], None, 0);
+    snapshot.insert_task_local(local_item(3, 1, Some(200)), &[], None, 0);
+    snapshot.insert_task_local(local_item(4, 0, None), &[], None, 0);
+    assert_eq!(snapshot.next_overdue_boundary_after(100), Some(300));
+    assert_matches(&snapshot);
+
+    // 替换：改截止；完成后不再计入；取消完成后重新计入；清截止后不计入。
+    let mut moved = snapshot.task(2).cloned().expect("task 2");
+    moved.due_date = Some(400);
+    snapshot.replace_task_local(moved.clone(), 0);
+    assert_eq!(snapshot.next_overdue_boundary_after(100), Some(400));
+    assert_matches(&snapshot);
+    moved.done = 1;
+    snapshot.replace_task_local(moved.clone(), 0);
+    assert_eq!(snapshot.next_overdue_boundary_after(100), Some(1000));
+    assert_matches(&snapshot);
+    moved.done = 0;
+    moved.due_date = None;
+    snapshot.replace_task_local(moved, 0);
+    assert_matches(&snapshot);
+
+    // 删除：摘除最早的未来截止后边界推进到下一条（此处无剩余未来截止 → None）。
+    assert!(snapshot.remove_task_local(1, 0).is_some());
+    assert_eq!(snapshot.next_overdue_boundary_after(100), None);
+    assert_matches(&snapshot);
+}

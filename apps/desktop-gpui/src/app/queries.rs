@@ -361,7 +361,7 @@ impl OrbitApp {
             && now_ms >= next
         {
             self.next_overdue_ms
-                .set(logic::next_overdue_boundary(&snapshot.tasks, now_ms));
+                .set(snapshot.next_overdue_boundary_after(now_ms));
             self.overdue_gen.set(self.overdue_gen.get().wrapping_add(1));
         }
         let overdue_gen = self.overdue_gen.get();
