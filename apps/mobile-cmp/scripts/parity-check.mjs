@@ -1040,6 +1040,21 @@ check('第五十七轮：云同步一致性对齐（冲突清空总数/间隔回
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57SyncHardeningUiTest.kt')) &&
   existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round57.md')));
 
+// 第五十七轮：数据层与交互审计修复（日志默认值差分/项目父级映射/复制子任务层级/确认退场闸/桌面到期提醒）
+const r57Journal = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/IncrementalJournal.kt');
+const r57SavedFilters = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt');
+const r57Components = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+check('第五十七轮：数据层与交互审计修复',
+  r57Journal.includes('private val fieldJson') && r57Journal.includes('fieldJson.encodeToJsonElement(Task.serializer(), new)') &&
+  r57Repo.includes('val projectRemapped =') && r57Repo.includes('p.parentId?.let { projectMap[it] }') &&
+  r57Repo.includes('parentId = sub.parentId?.let { subtaskIds[it] }') &&
+  r57SavedFilters.includes('1 to "今天"') && r57SavedFilters.includes('if (days == 1) "截止今天" else') &&
+  r57Components.includes('var submitted by remember(title) { mutableStateOf(false) }') &&
+  r57App.includes('if (ReminderPlatform.showsSystemNotifications)') && r57App.includes('suspend fun deliverDue(') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round57DataFixTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57DataFixUiTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57InteractionFixUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
