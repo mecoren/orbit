@@ -173,11 +173,12 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         OrbitSettingsDivider()
                         val intervalOptions = listOf(10, 30, 60, 120, 360)
                         val intervalLabels = listOf("10 分钟", "30 分钟", "1 小时", "2 小时", "6 小时")
-                        val intervalIndex = intervalOptions.indexOf(config.intervalMinutes)
+                        val effectiveInterval = config.effectiveIntervalMinutes
+                        val intervalIndex = intervalOptions.indexOf(effectiveInterval)
                             .takeIf { it >= 0 } ?: intervalOptions.size
                         OrbitGlassDropdownPreference(
                             title = "同步间隔",
-                            items = intervalLabels + "${config.intervalMinutes} 分钟",
+                            items = intervalLabels + "${effectiveInterval} 分钟",
                             selectedIndex = intervalIndex,
                             enabled = config.autoSyncEnabled,
                             onSelectedIndexChange = { index ->

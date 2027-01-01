@@ -1011,6 +1011,34 @@ check('第五十六轮：主密码表单错误输入即清除',
     .includes('{ newPassword = it; error = null }') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56PasswordErrorUiTest.kt')));
 
+// 第五十七轮：云同步一致性对齐（Flutter 43f2441：冲突清空总数、间隔 0 回退、会话可观察、串行闸、改密回滚）
+const r57Conflicts = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncConflictsScreen.kt');
+const r57Models = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/model/Models.kt');
+const r57Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r57CloudSync = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/CloudSyncService.kt');
+const r57S3 = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/S3SyncClient.kt');
+const r57App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
+const r57SyncSettings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt');
+const r57SyncInfo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/SyncInfoSheet.kt');
+check('第五十七轮：云同步一致性对齐（冲突清空总数/间隔回退/会话可观察/串行闸/改密回滚）',
+  r57Conflicts.includes('val total = state.repo.countConflicts(null)') &&
+  r57Conflicts.includes('enabled = total > 0') &&
+  r57Conflicts.includes('将删除全部 $total 条本地冲突记录（含已处置）') &&
+  r57Models.includes('val effectiveIntervalMinutes: Int') &&
+  r57App.includes('config.effectiveIntervalMinutes') &&
+  r57SyncInfo.includes('config.effectiveIntervalMinutes') &&
+  r57SyncSettings.includes('val effectiveInterval = config.effectiveIntervalMinutes') &&
+  r57Repo.includes('private var syncPasswordCache: String? by mutableStateOf(null)') &&
+  r57Repo.includes('fun verifySyncPassword(') &&
+  r57CloudSync.includes('private val runGate = Mutex()') &&
+  r57CloudSync.includes('runGate.withLock') &&
+  r57CloudSync.includes('fetchRemoteCipher') && r57CloudSync.includes('putRemoteCipher') &&
+  r57CloudSync.includes('deleteRemoteCipher') && r57CloudSync.includes('NonCancellable') &&
+  r57S3.includes('suspend fun delete()') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57CloudSyncTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57SyncHardeningUiTest.kt')) &&
+  existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round57.md')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);

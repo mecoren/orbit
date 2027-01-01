@@ -182,4 +182,23 @@ class S3SyncClient(private val config: SyncConfig) {
             client.close()
         }
     }
+
+    /** 删除同步对象（改密前远端为空、重传失败回滚时清理残留）；404 视为已删除。 */
+    suspend fun delete() {
+        validate()
+        val client = createHttpClient(config.timeoutMillis, config.skipTlsVerify)
+        try {
+            val signed = sign(HttpMethod.Delete.value, ByteArray(0))
+            val response = client.request(signed.url) {
+                method = HttpMethod.Delete
+                signed.headers.forEach { (name, value) -> header(name, value) }
+            }
+            if (response.status.value !in 200..299 && response.status.value != 404) {
+                val detail = runCatching { response.bodyAsText().take(200) }.getOrNull()
+                error("清理云端残留失败：HTTP ${response.status.value}${detail?.let { " · $it" }.orEmpty()}")
+            }
+        } finally {
+            client.close()
+        }
+    }
 }

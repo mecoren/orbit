@@ -286,7 +286,7 @@ data class SyncConfig(
      */
     val syncPassword: String = "",
     val remotePath: String = "orbit/orbit-sync.enc",
-    /** 定时同步总开关与间隔（分钟；0 = 不按间隔调度）。 */
+    /** 定时同步总开关与间隔（分钟；旧版存量 0 按默认 60 处理，见 [effectiveIntervalMinutes]）。 */
     val autoSyncEnabled: Boolean = true,
     val intervalMinutes: Int = 60,
     /** 修改后立即同步（5s 防抖；需定时同步总开关同时开启）。 */
@@ -300,7 +300,14 @@ data class SyncConfig(
 ) {
     val isS3: Boolean get() = protocol.equals("s3", ignoreCase = true)
 
+    /** 生效的同步间隔（分钟）：旧版关闭开关时曾错误持久化 0，回退默认 60 避免定时同步静默失效。 */
+    val effectiveIntervalMinutes: Int get() = intervalMinutes.takeIf { it > 0 } ?: DEFAULT_INTERVAL_MINUTES
+
     val timeoutMillis: Long get() = timeoutSeconds.coerceIn(5, 600) * 1000L
+
+    companion object {
+        const val DEFAULT_INTERVAL_MINUTES = 60
+    }
 }
 
 /**
