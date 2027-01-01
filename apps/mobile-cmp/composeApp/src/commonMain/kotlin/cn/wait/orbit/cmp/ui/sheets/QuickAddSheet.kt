@@ -217,7 +217,7 @@ fun QuickAddSheet(
     }
     // 层栈：选择器压在面板之上时面板保持组合，选择器收层后把焦点要回输入框
     // （IME 不因可选弹层开合而收起或失焦）。
-    val overlayDepth = overlay.depth
+    val overlayDepth = overlay.activeDepth
     val myDepth = remember { overlayDepth }
     var covered by remember { mutableStateOf(false) }
     LaunchedEffect(overlayDepth) {
