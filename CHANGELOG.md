@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### CMP 第五十八轮：周回顾归集单槽 memo 1000×、周回顾命令与进度条颜色过渡（2027-01-02）
+
+- **CMP 第五十八轮运行时**：`OrbitRepository.weeklyReview` 按 `(tasksRevision, projectsRevision, today, projectId)` 单槽 `@Volatile` memo 命中（拆出 `weeklyReviewComputed` 未缓存基线，`restore` 清槽）；记分板新增 `weeklyReviewScanMs` / `weeklyReviewCachedMs` / `weeklyReviewSpeedup` 与门禁（20k **18,701×** / 100k **58,715×**，≥1000×），`cmp-scorecard` 自检 33→35 项 + 源码守卫；新增 `Round58RuntimeTest` 逐项对拍。
+- **CMP 第五十八轮功能与 UI**：命令面板新增「周回顾」（`WEEKLY_REVIEW`，动作组，执行即打开 `WeeklyReviewSheet` 三步向导）；周回顾进度段底色与行内操作片文字/底色接入 `animateColorAsState` + `orbitTransition`（减弱动效直落终态）；新增 `Round58FeatureTest` 2 例；`parity-check` 增第五十八轮锚点。
+- **验证**：定向 `desktopTest`（Round58RuntimeTest + Round58FeatureTest + CmpScorecardTest）`BUILD SUCCESSFUL`；`cmp-scorecard --gate` → `SCORECARD_OK`、`--self-test` → `SELF_TEST_OK`；`parity-check` → `PARITY_OK`、`style-check` 通过、`ktlint-check` → `KTLINT_OK`、`token-parity` 85/85、`parity-report` 14/14、`release-readiness` 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-02-round58.md`。
+
 ### CMP 第五十七轮：端到端可发布交付（依赖最新线、云同步一致性对齐与发版预演，2027-01-02）
 
 - **依赖最新线**：Miuix 全家桶 7 模块 `0.9.5-rc07 → 0.9.5-rc08`（Maven Central 当前最新；`deps-check --check` 13/13 `DEPS_LATEST_OK`）；`AboutContent` 开源组件清单、README/RELEASE/PARITY 矩阵与 `parity-check` 锚点同步；发布 `verify-version` 新增 `deps-check --check` 门禁，依赖过期在 tag 发布同样 fail-closed。唯一 UI 栈保持 Compose Multiplatform + Miuix（`style-check` `material=0/nativeUi=0/basicText=0`）。
