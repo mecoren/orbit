@@ -826,6 +826,16 @@ ok(
     /Animation::new\(fade_ms\)/.test(read("views/search.rs")),
 );
 
+// ── R81：逾期边界推进走 Snapshot due_counts 有序索引 O(log N) ──────────────
+ok(
+  "R81 逾期边界推进 O(log N)（Snapshot::next_overdue_boundary_after due_counts range）",
+  /pub fn next_overdue_boundary_after\(&self, now_ms: i64\)/.test(serviceSrc) &&
+    /due_counts[\s\S]{0,160}\.range\(\(Bound::Excluded\(now_ms\), Bound::Unbounded\)\)/.test(serviceSrc) &&
+    /snapshot\.next_overdue_boundary_after\(now_ms\)/.test(read("app/queries.rs")) &&
+    !/logic::next_overdue_boundary/.test(read("app/queries.rs")) &&
+    /snapshot_overdue_boundary_matches_linear_scan_across_local_writes/.test(pureLogic),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

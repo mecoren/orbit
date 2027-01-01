@@ -515,14 +515,22 @@ impl Snapshot {
         }
     }
 
-    /// 从截止时刻索引推进下一条逾期边界（跳过 ≤ now 的历史键，O(log N)）。
-    pub fn advance_overdue_boundary(&mut self, now_ms: i64) {
+    /// 下一条未完成任务截止时刻（严格大于 `now_ms` 的最早迫近截止）。
+    ///
+    /// 与 `logic::next_overdue_boundary` 全表扫描逐项等价；走 `due_counts`
+    /// 有序索引 `range((Excluded(now_ms), Unbounded))` O(log N)，供跨过逾期
+    /// 边界后的派生列表重算。
+    pub fn next_overdue_boundary_after(&self, now_ms: i64) -> Option<i64> {
         use std::ops::Bound;
-        self.next_overdue_ms = self
-            .due_counts
+        self.due_counts
             .range((Bound::Excluded(now_ms), Bound::Unbounded))
             .next()
-            .map(|(due, _)| *due);
+            .map(|(due, _)| *due)
+    }
+
+    /// 从截止时刻索引推进下一条逾期边界（跳过 ≤ now 的历史键，O(log N)）。
+    pub fn advance_overdue_boundary(&mut self, now_ms: i64) {
+        self.next_overdue_ms = self.next_overdue_boundary_after(now_ms);
     }
 
     /// 写路径本地插入一条新建任务（快速添加/复制等价路径）：

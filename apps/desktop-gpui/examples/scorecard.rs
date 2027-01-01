@@ -505,6 +505,44 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         }
         median(&mut runs)
     };
+    // 逾期边界推进（R81）：全表扫描 vs 快照 due_counts 有序索引 range O(log N)。
+    let overdue_probe_now = summary_ctx.today_zero;
+    let expected_overdue_boundary =
+        logic::next_overdue_boundary(&local_snapshot.tasks, overdue_probe_now);
+    assert_eq!(
+        local_snapshot.next_overdue_boundary_after(overdue_probe_now),
+        expected_overdue_boundary,
+        "快照截止索引推进必须与全表扫描逐项一致"
+    );
+    assert!(
+        expected_overdue_boundary.is_some(),
+        "夹具应存在未完成未来截止任务（用于逾期边界指标）"
+    );
+    let overdue_boundary_scan_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let boundary = logic::next_overdue_boundary(&local_snapshot.tasks, overdue_probe_now);
+            black_box(boundary);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        median(&mut runs)
+    };
+    let overdue_boundary_indexed_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let mut acc = 0i64;
+            for _ in 0..1000 {
+                acc += local_snapshot
+                    .next_overdue_boundary_after(overdue_probe_now)
+                    .unwrap_or(0);
+            }
+            black_box(acc);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0 / 1000.0);
+        }
+        median(&mut runs)
+    };
     let now_ms = Local::now().timestamp_millis();
     let base_id = 900_000_000_i64 + tasks;
     let mut local_create_ms = Vec::new();
@@ -1039,6 +1077,14 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "taskLookupIndexedMs".into(),
         json!(round_precise(task_lookup_indexed_ms, 7)),
+    );
+    out.insert(
+        "overdueBoundaryScanMs".into(),
+        json!(round_precise(overdue_boundary_scan_ms, 4)),
+    );
+    out.insert(
+        "overdueBoundaryIndexedMs".into(),
+        json!(round_precise(overdue_boundary_indexed_ms, 7)),
     );
     out.insert(
         "taskCreateMs".into(),

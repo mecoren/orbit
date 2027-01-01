@@ -142,6 +142,12 @@ function checkSourceGuards() {
     if (/\blogic::build_list_projection\(/.test(queries)) {
       errors.push("app/queries.rs 仍在调用无索引 build_list_projection（必须走 indexed 版本）");
     }
+    if (!queries.includes("snapshot.next_overdue_boundary_after(now_ms)")) {
+      errors.push("app/queries.rs 逾期边界推进未走 Snapshot::next_overdue_boundary_after（必须用 due_counts O(log N)）");
+    }
+    if (/logic::next_overdue_boundary/.test(queries)) {
+      errors.push("app/queries.rs 仍在调用 logic::next_overdue_boundary 全表扫描");
+    }
     const labelSummaryBody = extractFunctionBody(queries, "task_labels_shared");
     if (!labelSummaryBody) {
       errors.push("app/queries.rs 找不到 task_labels_shared");
@@ -213,6 +219,9 @@ function checkSourceGuards() {
       "pub fn task",
       "TaskIdMap",
       "with_capacity_and_hasher",
+      "pub fn next_overdue_boundary_after",
+      "due_counts",
+      ".range((Bound::Excluded(now_ms), Bound::Unbounded))",
     ]) {
       if (!service.includes(required)) {
         errors.push(`service.rs 缺少索引接线 ${required}`);
