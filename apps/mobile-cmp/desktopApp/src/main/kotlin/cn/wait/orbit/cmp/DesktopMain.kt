@@ -26,7 +26,8 @@ import kotlinx.coroutines.runBlocking
  * 桌面快捷键映射：仅按下事件触发，Ctrl/Cmd 组合（与文本输入不冲突）。
  * - Ctrl/Cmd+N 新建任务；Ctrl/Cmd+F / K 全局搜索；Ctrl/Cmd+Shift+P 命令面板；Ctrl/Cmd+, 设置；
  * - Alt+Shift+O 应用内快速捕捉（OS 级全局热键需原生扩展，见 docs/PARITY §二）；
- * - Esc 发返回动作（根装配先关弹层再退栈；不吞事件，让弹层/输入法仍能收到）。
+ * - Esc 不在预览阶段派发：改为窗口冒泡阶段兜底，焦点内的弹层（命令面板/输入法组合态）
+ *   先消费自己那一层，只有无人处理时才转成全局返回，避免一次 Esc 连关两层弹层。
  */
 private fun shortcutFor(event: KeyEvent): AppShortcut? {
     if (event.type != KeyEventType.KeyDown) return null
@@ -40,10 +41,16 @@ private fun shortcutFor(event: KeyEvent): AppShortcut? {
         accel && (event.key == Key.F || event.key == Key.K) -> AppShortcut.SEARCH
         accel && event.key == Key.Comma -> AppShortcut.SETTINGS
         event.isAltPressed && event.isShiftPressed && event.key == Key.O -> AppShortcut.NEW_TASK
-        event.key == Key.Escape -> AppShortcut.BACK
         else -> null
     }
 }
+
+private fun isPlainEscape(event: KeyEvent): Boolean =
+    event.type == KeyEventType.KeyDown &&
+        event.key == Key.Escape &&
+        !event.isCtrlPressed &&
+        !event.isMetaPressed &&
+        !event.isAltPressed
 
 fun main() = application {
     Window(
@@ -55,10 +62,7 @@ fun main() = application {
         state = rememberWindowState(size = DpSize(420.dp, 920.dp)),
         title = "循迹 Orbit",
         onPreviewKeyEvent = { event ->
-            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape &&
-                !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed &&
-                ListKeyboardGuard.consumeEscape()
-            ) {
+            if (isPlainEscape(event) && ListKeyboardGuard.consumeEscape()) {
                 // 列表多选态 Esc 先清选择并消费，不触发全局返回。
                 true
             } else {
@@ -67,8 +71,16 @@ fun main() = application {
                         it.yieldsToTextEditing(TextInputFocusGuard.isEditingText())
                     }
                 if (shortcut != null) PendingShortcuts.emit(shortcut)
-                // Esc 不消费：根装配负责返回，库内弹层/输入法仍可自行响应。
-                shortcut != null && shortcut != AppShortcut.BACK
+                shortcut != null
+            }
+        },
+        onKeyEvent = { event ->
+            // 冒泡阶段兜底：焦点内弹层/输入法没有消费的 Esc 才转成全局返回（关一层或退栈）。
+            if (isPlainEscape(event)) {
+                PendingShortcuts.emit(AppShortcut.BACK)
+                true
+            } else {
+                false
             }
         },
     ) {

@@ -8035,10 +8035,7 @@
         <error line="15" column="79" source="standard:statement-wrapping" />
     </file>
     <file name="desktopApp/src/main/kotlin/cn/wait/orbit/cmp/DesktopMain.kt">
-        <error line="48" column="14" source="standard:multiline-expression-wrapping" />
-        <error line="48" column="14" source="standard:function-signature" />
-        <error line="58" column="55" source="standard:condition-wrapping" />
-        <error line="59" column="41" source="standard:condition-wrapping" />
-        <error line="59" column="65" source="standard:condition-wrapping" />
+        <error line="55" column="14" source="standard:multiline-expression-wrapping" />
+        <error line="55" column="14" source="standard:function-signature" />
     </file>
 </baseline>
