@@ -63,6 +63,7 @@ fun SyncSettingsScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
     val scope = rememberCoroutineScope()
     var config by remember { mutableStateOf(state.repo.settings.syncConfig) }
+    var timeoutDraft by remember(config.timeoutSeconds) { mutableStateOf(config.timeoutSeconds.toString()) }
     var busy by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -206,10 +207,12 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                         OrbitSettingsDivider()
                         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                             OrbitTextField(
-                                config.timeoutSeconds.toString(),
+                                timeoutDraft,
                                 { draft ->
-                                    draft.toIntOrNull()?.let { seconds ->
-                                        save(config.copy(timeoutSeconds = seconds.coerceIn(5, 600)))
+                                    val digits = draft.filter(Char::isDigit).take(3)
+                                    timeoutDraft = digits
+                                    digits.toIntOrNull()?.takeIf { it in 5..600 }?.let { seconds ->
+                                        save(config.copy(timeoutSeconds = seconds))
                                     }
                                 },
                                 "请求超时（秒，5–600）",
