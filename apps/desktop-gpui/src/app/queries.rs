@@ -492,8 +492,10 @@ impl OrbitApp {
         if self.status_filter == status_bit(2) {
             effective_prefs.hide_done = false;
         }
-        // 关键词 ≥2 字符才懒构建/使用倒排索引；单字符或空关键词走全量扫描，不付索引构建/内存成本。
-        let search = (self.keyword.trim().chars().count() >= 2).then(|| snapshot.search_index());
+        // R87：关键词非空即走倒排索引（≥2 字符走二元组、1 字符走一元组）；
+        // 旧实现要求 ≥2 字符才用索引，单字关键词回落全表扫描，ASCII 单字还会逐任务
+        // 重算拼音（`keyword_matches` → `title_pinyin_matches`），10 万条时明显卡顿。
+        let search = (!self.keyword.trim().is_empty()).then(|| snapshot.search_index());
         // 标签筛选与项目/未分组视图候选集（互斥场景各自生效；同时存在时取较短一路，
         // 另一维由 prefilter/可见性判定收口，语义与原全量扫描逐项等价）。
         let label_candidates = if has_toolbar_filters {

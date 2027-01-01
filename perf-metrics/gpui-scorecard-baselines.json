@@ -60,7 +60,9 @@
       "overdueBoundaryScanMs",
       "overdueBoundaryIndexedMs",
       "projectLookupScanMs",
-      "projectLookupIndexedMs"
+      "projectLookupIndexedMs",
+      "searchUnigramScanMs",
+      "searchUnigramQueryMs"
     ],
     "ratioGates": [
       {
@@ -268,6 +270,16 @@
         "datasets": [
           "100000"
         ]
+      },
+      {
+        "name": "searchUnigramSpeedup",
+        "numerator": "searchUnigramScanMs",
+        "denominator": "searchUnigramQueryMs",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
       }
     ],
     "maxGates": []
@@ -296,6 +308,8 @@
       "visibleCloneAllocBytes": 4194304,
       "searchIndexBuildMs": 20,
       "searchIndexQueryMs": 0.05,
+      "searchUnigramScanMs": 20,
+      "searchUnigramQueryMs": 0.05,
       "searchIndexBytes": 2097152,
       "searchIndexQueryAllocBytes": 65536,
       "quickCountsScanMs": 2,
@@ -330,6 +344,8 @@
       "visibleCloneAllocBytes": 33554432,
       "searchIndexBuildMs": 100,
       "searchIndexQueryMs": 0.05,
+      "searchUnigramScanMs": 300,
+      "searchUnigramQueryMs": 0.05,
       "searchIndexBytes": 16777216,
       "searchIndexQueryAllocBytes": 65536,
       "quickCountsScanMs": 10,
@@ -364,6 +380,8 @@
       "visibleCloneAllocBytes": 134217728,
       "searchIndexBuildMs": 500,
       "searchIndexQueryMs": 0.05,
+      "searchUnigramScanMs": 1500,
+      "searchUnigramQueryMs": 0.05,
       "searchIndexBytes": 67108864,
       "searchIndexQueryAllocBytes": 65536,
       "quickCountsScanMs": 40,
@@ -407,7 +425,9 @@
       "viewBindAllocBytes": 0,
       "searchIndexBuildMs": 2.705,
       "searchIndexQueryMs": 0.000532,
-      "searchIndexBytes": 237368,
+      "searchIndexBytes": 380968,
+      "searchUnigramScanMs": 3.0277,
+      "searchUnigramQueryMs": 0.0005282,
       "searchIndexQueryAllocBytes": 40,
       "labelFilterScanMs": 0.0084,
       "labelFilterIndexMs": 0.0000168,
@@ -462,7 +482,9 @@
       "viewBindAllocBytes": 0,
       "searchIndexBuildMs": 40.86,
       "searchIndexQueryMs": 0.000438,
-      "searchIndexBytes": 4359772,
+      "searchIndexBytes": 7140460,
+      "searchUnigramScanMs": 54.8737,
+      "searchUnigramQueryMs": 0.0005718,
       "searchIndexQueryAllocBytes": 40,
       "labelFilterScanMs": 0.2061,
       "labelFilterIndexMs": 0.0000107,
@@ -517,7 +539,9 @@
       "viewBindAllocBytes": 0,
       "searchIndexBuildMs": 158.105,
       "searchIndexQueryMs": 0.000388,
-      "searchIndexBytes": 21861892,
+      "searchIndexBytes": 35844012,
+      "searchUnigramScanMs": 242.4367,
+      "searchUnigramQueryMs": 0.0005818,
       "searchIndexQueryAllocBytes": 40,
       "labelFilterScanMs": 2.81,
       "labelFilterIndexMs": 0.0000106,
@@ -552,5 +576,6 @@
   "$r79Phase1": "侧栏「我的一天 / 计划内」计数 O(1) 门禁（2027-01-01）：quickCountsScanMs 为 logic::special_quick_view_counts 全表扫描基线，quickCountsO1Ms 为 Snapshot 增量字段读取；两项均为本机 dev profile（deps opt-level=3）1000/20000/100000 实测（20k 38,857× / 100k 150,433×，相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
   "$r80Phase1": "任务按 id 查找门禁（2027-01-01）：taskLookupScanMs 为旧全表 tasks.iter().find（表尾命中最坏情形），taskLookupIndexedMs 为 Snapshot::task（task_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 536× / 100k 4,332×；own crate 未优化放大 O(1) 查找固定开销，100k 硬门禁 ≥1000×，20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
   "$r81Phase1": "逾期边界推进门禁（2027-01-01）：overdueBoundaryScanMs 为旧 logic::next_overdue_boundary 全表扫描，overdueBoundaryIndexedMs 为 Snapshot::next_overdue_boundary_after（due_counts BTreeMap range O(log N)）均摊；两项为本机 dev profile 实测（20k 1,493× / 100k 8,633×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×，其余既有指标沿用 release 基线。",
-  "$r82Phase1": "项目按 id 查找门禁（2027-01-01）：projectLookupScanMs 为旧全表 projects.iter().find（表尾命中最坏情形），projectLookupIndexedMs 为 Snapshot::project（project_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 540× / 100k 3,083×；与 R80 任务查找同口径，100k 硬门禁 ≥1000×、20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。"
+  "$r82Phase1": "项目按 id 查找门禁（2027-01-01）：projectLookupScanMs 为旧全表 projects.iter().find（表尾命中最坏情形），projectLookupIndexedMs 为 Snapshot::project（project_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 540× / 100k 3,083×；与 R80 任务查找同口径，100k 硬门禁 ≥1000×、20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
+  "$r87Phase1": "单字符关键词一元组倒排门禁（2027-01-02）：searchUnigramScanMs 为旧单字符全表 keyword_matches 扫描（ASCII 单字逐任务 pinyin_index_text 转换，10 万条规模可见卡顿），searchUnigramQueryMs 为 TaskSearchIndex 一元组 posting（UNIGRAM_TAG | char）候选 + keyword_matches 精确校验的均摊；两项为本机 dev profile 实测（20k 95,966× / 100k 416,701×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×；一元组 posting 使 searchIndexBytes 增约 64%（100k 21,861,892→35,844,012B，仍远低于 64MB 阈值）；其余既有指标沿用 release 基线。"
 }
