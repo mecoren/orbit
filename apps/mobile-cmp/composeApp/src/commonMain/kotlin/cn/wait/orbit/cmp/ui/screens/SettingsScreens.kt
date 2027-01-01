@@ -2513,13 +2513,13 @@ private fun showMasterPasswordSheet(
             onDismiss = overlay::dismiss,
         ) {
             if (mode != PasswordMode.ENABLE) {
-                OrbitTextField(oldPassword, { oldPassword = it }, "当前主密码", password = true)
+                OrbitTextField(oldPassword, { oldPassword = it; error = null }, "当前主密码", password = true)
                 Spacer(Modifier.height(10.dp))
             }
             if (mode != PasswordMode.DISABLE) {
-                OrbitTextField(newPassword, { newPassword = it }, "新主密码（至少 6 位）", password = true)
+                OrbitTextField(newPassword, { newPassword = it; error = null }, "新主密码（至少 6 位）", password = true)
                 Spacer(Modifier.height(10.dp))
-                OrbitTextField(confirmPassword, { confirmPassword = it }, "再次输入新主密码", password = true)
+                OrbitTextField(confirmPassword, { confirmPassword = it; error = null }, "再次输入新主密码", password = true)
             }
             if (error != null) {
                 Spacer(Modifier.height(8.dp))

@@ -1006,6 +1006,10 @@ check('第五十六轮：自定义时刻不覆盖已有预设时间',
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMonthGrid.kt')
     .includes('if (selectedMinutes == null) onSelect(9 * 60)') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56TimePresetUiTest.kt')));
+check('第五十六轮：主密码表单错误输入即清除',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt')
+    .includes('{ newPassword = it; error = null }') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56PasswordErrorUiTest.kt')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
