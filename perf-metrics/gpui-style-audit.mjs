@@ -928,6 +928,24 @@ ok(
     /settings_search_text_focus_is_detected_and_released/.test(uiBehavior),
 );
 
+// ── R86：标签管理弹层表单 / 键盘 / 可访问性闭环 ─────────────────────────────
+const labelManager = read("views/label_manager.rs");
+ok(
+  "R86 标签管理回车提交 + 在途守卫 + 草稿保留",
+  /_input_sub: Option<Subscription>/.test(labelManager) &&
+    /InputEvent::PressEnter \{ \.\. \} if !input\.read\(cx\)\.is_composing\(\)/.test(labelManager) &&
+    /if self\.busy \{\s*return;/.test(labelManager) &&
+    /this\.busy = false;/.test(labelManager) &&
+    /button_busy\(/.test(labelManager) &&
+    /label_manager_enter_submits_once_without_duplicates/.test(uiBehavior),
+);
+ok(
+  "R86 标签色板键盘可达（Tab 焦点链 + Enter/Space 激活）",
+  /widgets::keyboard_focus\(swatch, p\.accent\)/.test(labelManager) &&
+    (labelManager.match(/widgets::keyboard_focus\(swatch, p\.accent\)/g) || []).length === 2 &&
+    /\.debug_selector\(\|\| "label-title-input"/.test(labelManager),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
