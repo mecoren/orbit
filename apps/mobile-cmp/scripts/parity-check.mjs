@@ -956,6 +956,32 @@ check('第五十四轮：模块切换轻过渡',
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt')
     .includes('fun Modifier.orbitSwitchReveal('));
 
+// 第五十五轮：表单/键盘/焦点/可访问性交互修复
+const r55QuickAdd = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt');
+const r55Overlay = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt');
+check('第五十五轮：同步超时输入草稿与撤销让位输入框',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SyncBackupScreens.kt')
+    .includes('timeoutDraft') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/TextInputFocusGuard.kt')
+    .includes('fun AppShortcut.yieldsToTextEditing(') &&
+  read('desktopApp/src/main/kotlin/cn/wait/orbit/cmp/DesktopMain.kt')
+    .includes('it.yieldsToTextEditing(TextInputFocusGuard.isEditingText())') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55FormInputUiTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55TextUndoGuardUiTest.kt')));
+check('第五十五轮：快速添加防重复提交与焦点基线',
+  r55QuickAdd.includes('if (submitted) return') &&
+  r55QuickAdd.includes('overlay.activeDepth') &&
+  r55Overlay.includes('val activeDepth: Int') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55QuickAddSubmitUiTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55QuickAddFocusUiTest.kt')));
+check('第五十五轮：月历日格可访问与日期选择器年代同步',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMonthGrid.kt')
+    .includes('orbitCombinedClickable(') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt')
+    .includes('decadeStart = (year / 10) * 10') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55MonthGridA11yUiTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55DatePickerDecadeUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
