@@ -28,10 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -144,20 +144,21 @@ fun OrbitMonthGrid(
                                 animationSpec = colorSpec,
                                 label = "month-cell-day",
                             )
+                            val cellInteraction = remember(day) { MutableInteractionSource() }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .pointerInput(day) {
-                                        detectTapGestures(
-                                            onTap = { onSelectDay(day) },
-                                            onLongPress = { onLongPressDay?.invoke(day) },
-                                        )
-                                    }
                                     .semantics {
                                         contentDescription = "${year}年${month}月${day}日"
                                         this.selected = isSelected
-                                        role = Role.Button
-                                    },
+                                    }
+                                    .orbitHoverFocusRing(cellInteraction, cornerRadius = 10.dp)
+                                    .orbitCombinedClickable(
+                                        onClick = { onSelectDay(day) },
+                                        onLongClick = onLongPressDay?.let { callback -> { callback(day) } },
+                                        role = Role.Button,
+                                        interactionSource = cellInteraction,
+                                    ),
                             ) {
                                 Column(
                                     modifier = Modifier
