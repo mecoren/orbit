@@ -25,6 +25,27 @@
 
 ## [Unreleased]
 
+### GPUI R82：项目按 id 查找 O(1)、打开回顾中心命令与日历选中日柔光淡入（2027-01-01）
+
+- **运行时性能**：`Snapshot` 新增活跃项目下标表 `project_by_id`（`ProjectIdMap`，与任务同款 `GramHasher` 轻量哈希）与 `project(id)` / `project_index(id)`，装载时一次建好、本地新建项目尾插追加、替换/归档重排后重建；应用层 9 处项目/标签线性 id 查找收口为 O(1)（选中项目标题/颜色、`validate_selection`、快速添加 chips、日历时间轴拖拽色、Logbook 项目过滤、标签筛选名、项目编辑父级排除、归档移除定位，标签走 `label_map_shared`）；记分板新增 `projectLookupScanMs` / `projectLookupIndexedMs`，20k **540.3×**（门禁 ≥400×，dev 校准）/ 100k **3,082.7×**（门禁 ≥1000×）；`gpui-scorecard` 源码守卫禁止应用层项目/标签线性 id 扫描。
+- **功能覆盖**：命令面板新增 `Command::ReviewCenter`「打开回顾中心」（38 条，动作组），分派到壳层既有 `open_review` 回顾中心弹层。
+- **UI 表现力**：日历月/周视图选中日（非今天）格新增 `accent_soft` 柔光底色层，绝对定位不参与布局，120ms 淡入（与命令面板 R79 / 搜索 R80 / 侧栏 R81 选中过渡同源，减弱动效直落终位），描边保持即时强调色、今天格不变。
+- **验证**：`pure_logic` **246 passed / 0 failed**（新增 `snapshot_project_lookup_matches_linear_scan_across_local_writes` 与命令检索断言）；`workflow` 4 passed；`clippy --lib -D warnings` 0；`cargo check --lib --bins --examples` 与 `cargo fmt -- --check` 通过；`gpui-style-audit` **156/156**；`gpui-scorecard --gate` / `--self-test` 全绿；详见 `docs/86_gpui-r82-three-line-upgrade-2027-01-01.md`。
+
+### GPUI R81：逾期边界推进 O(log N)、完成历史命令与侧栏选中行淡入（2027-01-01）
+
+- **运行时性能**：`Snapshot::next_overdue_boundary_after` 走 `due_counts` `BTreeMap` range O(log N)，`visible_rows` 跨逾期边界重算不再全表扫描；记分板新增 `overdueBoundaryScanMs` / `overdueBoundaryIndexedMs`，20k **1,493.6×** / 100k **8,633.1×**（≥1000× 硬门禁），源码守卫锁定 `due_counts` 接线。
+- **功能覆盖**：命令面板新增 `Command::ViewLogbook`「完成历史」（37 条，视图组），切到待办页已完成快捷视图并清空筛选。
+- **UI 表现力**：侧栏导航选中行底色 120ms 淡入（覆盖层 1→0 淡出，终帧静态像素与旧版一致，减弱动效直落终位）。
+- **验证**：`pure_logic` **245 passed / 0 failed**（新增逾期边界对拍与命令检索断言）；`workflow` 4 passed；`clippy --lib -D warnings` 0；`cargo check --bins --examples` 与 `cargo fmt -- --check` 通过；`gpui-style-audit` **154/154**；`gpui-scorecard --gate` / `--self-test` 全绿；详见 `docs/85_gpui-r81-three-line-upgrade-2027-01-01.md`。
+
+### CMP 第五十二轮：四象限分桶 O(1) 缓存、规划今天命令与矩阵行颜色过渡（2027-01-01）
+
+- **运行时性能 6.2**：`OrbitRepository.eisenhowerBuckets(today)` 单槽 memo（键 `tasksRevision/projectsRevision/today`，`restore` 同步清理）复用 `groupEisenhower(derived().activeTasks, today)`；`groupEisenhower` 支持注入 `today`；`MatrixScreen` 与任务列表「矩阵」视图接入缓存，不再在组合期全表分组排序。
+- **记分板门禁**：新增 `matrixScanMs` / `matrixCachedMs` / `matrixSpeedup`，20k **19,767×** / 100k **61,563×**（≥1000× 硬门禁），`matrixCachedMs ≤ 0.05ms`；`cmp-scorecard` 自检 33→35 项、源码守卫锁定缓存接线；基线 `requiredMetrics` 120→123、`gates` 180→184。
+- **功能与 UI**：命令面板新增 `PLAN_DAY`「规划今天」（打开 `PlanDaySheet` 排程预览）；矩阵行截止日期色/星标色改 `animateColorAsState` + `orbitTransition`（减弱动效直落终态）。
+- **验证**：新增 `Round52RuntimeTest`、`Round52FeatureTest` 2 例；定向 desktopTest 通过；`parity-check` / `style-check` / `token-parity` 85/85 / `parity-report` 14/14 / `cmp-scorecard --gate` / `--self-test` 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-01-round52.md`。
+
 ### CMP 第五十一轮：设置页小组件刷新 / 每日摘要预览 O(1)、每日摘要命令与月历选中过渡（2027-01-01）
 
 - **运行时性能 6.1**：`OrbitRepository.digestBody(today)` 复用 `homeSummary` 直方图；`widgetSnapshot(today, now)` 复用 `insights` 增量缓存（摘要 + Top-7，仅刷新 `updatedAt`）；`SettingsScreens` 三处热路径（摘要口径提示、通知预览、刷新小组件按钮）改走上述 O(1) 入口，不再在界面层全表扫描 `DigestLogic.body` / `WidgetSnapshotBuilder.build`。
