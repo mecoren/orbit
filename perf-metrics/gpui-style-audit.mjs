@@ -898,6 +898,14 @@ ok(
   /this\.error\.take\(\)\.is_some\(\)/.test(read("views/create.rs")),
 );
 
+// ── R85：项目创建/编辑/评论表单在途与校验闭环 ──────────────────────────────
+ok(
+  "R85 侧栏新建项目在途守卫（Enter+Blur 不重复建项）",
+  /new_project_inflight: bool/.test(app) &&
+    /if self\.new_project_inflight/.test(read("app/writes.rs")) &&
+    /this\.new_project_inflight = false/.test(read("app/writes.rs")),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
