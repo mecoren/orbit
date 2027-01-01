@@ -2197,6 +2197,55 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// 任一设置页文本输入持有焦点（根层 Ctrl+Z 与 `?` 让位给字段/输入法）。
+    pub fn has_text_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(focused) = window.focused(cx) else {
+            return false;
+        };
+        let inputs = [
+            &self.section_search,
+            &self.template_name,
+            &self.template_title,
+            &self.template_due_offset,
+            &self.backup_time,
+            &self.backup_day,
+            &self.backup_minute,
+            &self.timeout_input,
+            &self.session_input,
+            &self.recovery_password,
+            &self.sync_old_password,
+            &self.sync_new_password,
+            &self.endpoint_input,
+            &self.bucket_input,
+            &self.region_input,
+            &self.username_input,
+            &self.password_input,
+            &self.base_path_input,
+            &self.interval_input,
+            &self.sync_password,
+            &self.sync_confirm_password,
+            &self.old_password,
+            &self.new_password,
+            &self.confirm_password,
+            &self.clear_password,
+        ];
+        if inputs
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+        {
+            return true;
+        }
+        [&self.template_notes, &self.template_subtasks]
+            .iter()
+            .any(|input| input.read(cx).focus_handle(cx) == focused)
+    }
+
+    /// 测试用：暴露设置搜索输入框实体以校验焦点让位。
+    #[cfg(feature = "ui-test")]
+    pub fn section_search_entity(&self) -> Entity<InputState> {
+        self.section_search.clone()
+    }
+
     /// 设置页模态浮层是否打开（根层据此阻断全局快捷键并渲染全窗遮罩）。
     pub fn overlay_open(&self) -> bool {
         self.recovery_open || self.csv_import_file.is_some()
