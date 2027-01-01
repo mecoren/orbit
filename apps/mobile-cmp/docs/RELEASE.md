@@ -409,3 +409,25 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
 - **宿主边界**：无在线 Android 设备（真机 jank / Android vitals 未测）、Play Console 灰度/Halt 与真实签名
   Secrets、iOS Xcode/TestFlight、OS 级全局热键、Rust 全景桥主路径如实登记（`docs/PARITY.md §二`、满分
   验收矩阵 §五）。
+
+## 13. 第五十七轮端到端发版预演验证记录（2027-01-02，版本 0.1.5 / versionCode 11）
+
+- **依赖最新线**：Miuix 七模块 `0.9.5-rc07 → 0.9.5-rc08`（Maven Central 当前最新），`deps-check --check`
+  13/13 `DEPS_LATEST_OK`；发布 `verify-version` 增 `deps-check --check` 门禁（过期依赖同样拦停 tag 发布）。
+- **一致性与容错修复**：云同步对齐 Flutter `43f2441`（冲突清空全量计数、`effectiveIntervalMinutes` 旧 0 回退 60、
+  会话解锁态可观察、`CloudSyncService` 进程级串行闸、改密云端备份回滚、推送/拉取 `lastError`）；数据层审计修复
+  （增量日志默认值回退、远端项目父级重映射、保存筛选器今天半开窗口、复制子任务层级）；交互审计修复
+  （`OrbitConfirmSheet` 退场窗提交闸、桌面启动到期提醒即时送达）。
+- **静态/发版门禁 ×2**：`sync-version --check` 0.1.5 (11)、`version-monotonic` 11 + 自检、`parity-check`
+  `PARITY_OK`、`token-parity` 85/85、`style-check` 通过（`hex=0 duration=0 material=0 basicText=0 nativeUi=0`）、
+  `ktlint-check` `KTLINT_OK`、`release-log-check` 0.1.5、`release-readiness` + 自检 12 项（检出 13 项）、
+  `release-rollback --self-test` 18 项、`beta-version --self-test` 14 项、`cmp-mobile --self-test` 14 项、
+  `cmp-scorecard --self-test`、`deps-check --self-test` 18 项与 `--check` 13/13 全绿。
+- **回归**：全量 `:composeApp:desktopTest --rerun-tasks` **{TEST_SUMMARY}**；`cmp-scorecard --run --gate`
+  `SCORECARD_OK`（20k `pinyinHitSpeedup` 265.6× / 100k 1,281.7×）。
+- **产物**：Debug APK **{DEBUG_APK}** / Release unsigned **{RELEASE_APK}** / AAB **{AAB}** /
+  desktop app **{DESKTOP_APP}** / MSI **{MSI}**（`Orbit CMP-0.1.5.msi`）；`aapt2` 复核 Release APK：
+  `cn.wait.orbit.cmp` / 0.1.5 / versionCode 11 / minSdk 26 / targetSdk 36；未签名 Release 默认硬失败策略不变。
+- **本机环境注记**：MSI 由 JDK 25 `jpackage` + `WIX_PATH=<gradle>/compose-jb/wix311` 在 UTF-8 控制台
+  （`chcp 65001`）下构建成功；Android/iOS 真机、Play Console 分档灰度、真实签名 Secrets、iOS Xcode 工程仍属
+  外部宿主边界（与 §7 同口径），本轮不伪造；`cmp-mobile --gate --allow-jank-skip` 无在线设备按脚本约定显式 SKIP。

@@ -34,7 +34,7 @@
 | 节假日 | ✅ | 内置 2025–2026（NateScarlet/holiday-cn 快照）+ 设置页按年联网更新缓存；月历「休/班」标记 |
 | 左滑 / 右滑 | ✅ | 右滑完成/恢复、左滑删除（确认 + 可撤销），两向统一 56dp 阈值；回弹走 folmeSpring |
 | 拖拽排序 | ✅ | 手动排序档行尾手柄长按拖拽，落库 `reorderTasks`；支持撤销 |
-| 版本最新线（第五十七轮复核） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc08**（ui/blur/glass/nav/preference/material/icons-symbol）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.1** + AndroidX activity 1.13.1 / fragment **1.9.2** / biometric 1.4.0（2026-12-30 线上核验当前最新线，`deps-check.mjs` 常态化巡检） |
+| 版本最新线（第五十七轮复核） | ✅ | CMP 1.13.0 + Miuix **0.9.5-rc08**（ui/blur/glass/nav/preference/material/icons-symbol）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle **9.9.4** + Ktor **3.6.3** + kotlinx-datetime **0.9.1** + AndroidX activity 1.13.1 / fragment **1.9.2** / biometric 1.4.0（2027-01-02 线上核验当前最新线，`deps-check.mjs` 常态化巡检） |
 | 主题与 OS4 视觉（第三十二轮） | ✅ | Miuix `ThemeController`（默认 #3482FF 原生亮/暗 + 18 档种子色 Monet 派生）、OS4 `GlassTopAppBar` 渐进模糊顶栏、OS4 `GlassNavigationBar` 胶囊底栏、Miuix `Card`/偏好行设置页、外观页亮暗预览卡 + 主题色下拉 + 自定义取色、模块根页 `HorizontalPager` 左右滑动切页 |
 | 模块结构 | ✅ | AGP 9 官方拆分：`composeApp`(KMP 库) + `androidApp` + `desktopApp` |
 | MSI 安装包 | ✅ | `Orbit CMP-0.1.5.msi` **71,220,881 B**（jpackage + WiX 3.11；中文控制台需 `chcp 65001`） |
@@ -564,6 +564,17 @@
 | 交互 · 页头双击回顶与滚动尽头触感（参考 c001apk `TopBarScroll` / `scrollEndHaptic`） | ✅ | 新增 `ui/components/OrbitTopBarScroll.kt`（`OrbitTopBarScrollBus` / `OrbitTopBarScrollEffect` / `Modifier.orbitTopBarDoubleTap`）；`OrbitPageHeader` 非 `titleWidget` 标题区挂双击发射；任务列表/侧栏/设置主页/搜索页持有 `rememberLazyListState` 并接入 `animateScrollToItem(0)`；`orbitVerticalScrollBar` 叠加 Miuix `scrollEndHaptic()`；UI 用例「设置滚到底部→双击页头→顶部同步分组回到视口」通过。 |
 | 运行时 · 根装配摘要 O(1) | ✅ | `HomeSummary` + `AppInsightsCalc.digestBody` 共享文案；`StatsAccumulator.homeSummary(today)` 直读 `openDueByDay`/`doneDays` 直方图（不扫描任务表），`OrbitRepository.homeSummary` 单槽快路径；`App.kt` 每日摘要/启动器角标、`HomeShell` 底栏与导航栏今日角标改吃 O(1)；`insights()` 保留小组件快照；`Round48RuntimeTest` 对拍 `AppInsightsCalc.compute` 覆盖新建/勾选/改期/归档/软删/恢复；记分板 20k **14,125×** / 100k **18,275×**、编辑后 0.11/0.35ms。 |
 | 运行时 · 拼音检索倒排 | ✅ | `SearchPinyinCache` 增标题+评论全拼/首字母的字符与二元组 posting（`IntArray` 存 source 下标，4B/项），`candidates(queryLower)` 取最稀有二元组候选 / 单字符查字符 posting / 缺失即 `None` / 过大回落 `Sequential`；`OrbitRepository.search()` 拼音分支按候选 id 校验并保持 old-order 截断与排序；`Round48RuntimeTest` 10 组查询与旧全表拼音扫描逐项对拍 + 评论命中 + 大 posting 回落；记分板 20k **386×** / 100k **972×**（多次实测 972–1,058×；旧 1.86ms → 0.0019ms）、索引 13.15MB / 构建 385ms（按需懒建）。 |
+
+## 一之三十九、第五十七轮：端到端可发布交付（2027-01-02）
+
+| 项 | 状态 | 落地证据 |
+| --- | --- | --- |
+| 依赖最新线（Miuix 0.9.5-rc08） | ✅ | Maven Central 当前最新 `0.9.5-rc08`（7 模块同版本），`gradle/libs.versions.toml` 由 rc07 升级；`AboutContent` 组件清单 7 条与 README/RELEASE/PARITY 同步；`deps-check --check` **13/13 `DEPS_LATEST_OK`**（Kotlin 2.5.0 / CMP 1.13.0 / AGP 9.5.3 / coroutines 1.11.0 / serialization 1.13.0 / datetime 0.9.1 / Ktor 3.6.3 / cryptography 0.6.0 / AndroidX activity 1.13.1 / fragment 1.9.2 / biometric 1.4.0 / Gradle 9.9.4 均为最新）；`parity-check` 锚点同步 |
+| 云同步一致性对齐（Flutter `43f2441`） | ✅ | 冲突记录清空按全表总数（含已处置）计数与启用（`SyncConflictsScreen`，待处理为空亦可清空）；`SyncConfig.effectiveIntervalMinutes` 旧版 0 回退默认 60（设置页/同步状态面板/自动调度/间隔下拉去重）；同步会话解锁态改 Compose 状态，侧栏云图标/设置/备份页即时刷新；`CloudSyncService` 进程级 `runGate` 串行化自动调度与手动同步；改密重传前备份云端旧密文，失败/取消时恢复本机旧密钥并把旧密文写回（无旧对象清理残留）；推送/拉取失败写 `lastError` 成功清除；`S3SyncClient.delete()` |
+| 云同步回归用例 | ✅ | 新增 `Round57CloudSyncTest` 6 例（并发串行/改密失败回滚/空远端清理/改密成功/错误留档/短密码拒绝）、`Round57SyncHardeningUiTest` 2 例（仅已处置冲突清空/解锁即时刷新）、`SyncSettingsTest` +1、`SyncCryptoTest` +1；全量 `desktopTest` 与静态门禁读数见 `docs/PLAN-2027-01-02-round57.md` |
+| 数据层审计修复 | ✅ | 增量日志字段差分改用带默认值编码（批量重置默认值/清空字段不再丢键，日志回放与重做不复活旧值）；远端项目两遍映射改写 `Project.parentId`（项目树不被拍平/误挂）；保存筛选器「今天」落 1 天半开窗口（原 0 天恒无命中）+ 摘要/回显口径；批量复制任务子任务 `parentId` 重映射保留嵌套层级；`Round57DataFixTest` 4 例 + `Round57DataFixUiTest` 1 例 |
+| 交互审计修复 | ✅ | 确认弹层 `OrbitConfirmSheet` 增退场窗提交闸（连点/回车只执行一次且不二次摘下层弹层）；桌面启动立即送达关闭期间到期的提醒（弹窗/轻提示+通知历史+标记已通知，不再静默吞掉），随后 30s 轮询；`Round57InteractionFixUiTest` 2 例 |
+| 端到端发版预演 | ✅ | 14 项静态/发版门禁 ×2 全 0；Debug/Release APK、AAB、桌面 distributable、MSI 构建与 `aapt2` 元数据核验、`cmp-scorecard --run --gate` 与 `parity-report` 见当轮计划；发布 `verify-version` 增 `deps-check --check` 门禁；纯 Miuix 纯度门禁（`style-check` `material=0/nativeUi=0/basicText=0`）保持 |
 
 ## 二、差距与平台边界（第三十五轮复核 2026-12-21）
 

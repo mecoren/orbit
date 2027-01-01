@@ -60,6 +60,8 @@ jobs:
         run: node apps/mobile-cmp/scripts/version-monotonic.mjs
       - name: versionCode 单调校验自检
         run: node apps/mobile-cmp/scripts/version-monotonic.mjs --self-test
+      - name: 依赖新鲜度检查（发布前必须全部为当前最新线）
+        run: node apps/mobile-cmp/scripts/deps-check.mjs --check
       - name: Feature parity check
         run: node apps/mobile-cmp/scripts/parity-check.mjs
       - name: Flutter token 逐值对拍（色彩/间距/圆角/字阶）

@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### CMP 第五十七轮：端到端可发布交付（依赖最新线、云同步一致性对齐与发版预演，2027-01-02）
+
+- **依赖最新线**：Miuix 全家桶 7 模块 `0.9.5-rc07 → 0.9.5-rc08`（Maven Central 当前最新；`deps-check --check` 13/13 `DEPS_LATEST_OK`）；`AboutContent` 开源组件清单、README/RELEASE/PARITY 矩阵与 `parity-check` 锚点同步；发布 `verify-version` 新增 `deps-check --check` 门禁，依赖过期在 tag 发布同样 fail-closed。唯一 UI 栈保持 Compose Multiplatform + Miuix（`style-check` `material=0/nativeUi=0/basicText=0`）。
+- **云同步一致性对齐（Flutter `43f2441`）**：冲突记录「清空」按全表总数（含已处置）计数与启用，待处理为空仍可清空；`SyncConfig.effectiveIntervalMinutes` 把旧版存量 `intervalMinutes<=0` 回退默认 60（设置页 / 同步状态面板 / 自动调度统一，间隔下拉对预设档去重）；同步会话解锁态改 Compose 状态，侧栏云图标/同步设置/备份页即时刷新；`CloudSyncService` 进程级 `runGate` 串行化自动调度、设置页与同步面板；改密重传前备份云端旧密文，失败/取消时恢复本机旧密钥并把旧密文写回（无旧对象清理残留，回滚用 `NonCancellable`）；改密前显式校验新密码 ≥6 位；推送/拉取失败统一写 `lastError`、成功清除；`S3SyncClient.delete()`。新增 `Round57CloudSyncTest` 6 例、`Round57SyncHardeningUiTest` 2 例与 `SyncSettingsTest`/`SyncCryptoTest` 各 +1。
+- **数据层审计修复**：增量日志字段差分改用带默认值/显式 null 编码，批量清空截止/项目/我的一天、取消收藏、恢复待办等重置字段在日志回放/重做后不再复活旧值；云同步远端项目两遍映射改写 `Project.parentId`（项目树不再被拍平/误挂）；保存筛选器「今天」落 1 天半开窗口 `[today, today+1)`（原 0 天恒无命中）并同步摘要「截止今天」与回显；批量复制任务先分配子任务 id 再映射 `parentId` 保留嵌套层级。新增 `Round57DataFixTest` 4 例 + `Round57DataFixUiTest` 1 例。
+- **交互审计修复**：`OrbitConfirmSheet` 增退场窗 `submitted` 闸（连点/回车只执行一次回调且不二次摘掉下层弹层）；桌面（`showsSystemNotifications=false`）启动不再静默标记关闭期间到期提醒，启动即按前台送达路径弹窗/轻提示 + 通知历史 + 标记已通知后再进入 30s 轮询。新增 `Round57InteractionFixUiTest` 2 例。
+- **端到端验证与产物**：全量 `desktopTest --rerun-tasks` {TEST_SUMMARY}；14 项静态/发版门禁 ×2 全绿；`cmp-scorecard --run --gate` `SCORECARD_OK`（20k pinyinHitSpeedup 265.6× / 100k 1,281.7×）；构建产物 Debug APK {DEBUG_APK} / Release unsigned {RELEASE_APK} / AAB {AAB} / desktop app {DESKTOP_APP} / MSI {MSI}，Release APK `aapt2` 复核 `cn.wait.orbit.cmp` / 0.1.5 / versionCode 11 / minSdk 26 / targetSdk 36；`parity-report` 14/14 → `apps/mobile-cmp/docs/对齐报告-CMP-2027-01-02.md`；详见 `apps/mobile-cmp/docs/PLAN-2027-01-02-round57.md`。
+
 ### GPUI R87：单字符关键词一元组倒排 1000×、命令面板补全与侧栏项目行选中淡入（2027-01-02）
 
 - **GPUI R87 运行时**：`TaskSearchIndex` 新增单字符一元组 posting（`UNIGRAM_TAG | char`，标题/描述/拼音全拼与首字母统一建元组），`app/queries.rs` 关键词非空即走倒排索引——旧实现单字符回落全表扫描、ASCII 单字还会逐任务重算 `pinyin_index_text`（10 万条实测 242ms 卡顿）；记分板新增 `searchUnigramScanMs` / `searchUnigramQueryMs` 与 `searchUnigramSpeedup` 门禁（20k **95,966×** / 100k **416,701×**，≥1000×），`searchIndexBytes` 100k 35.84MB（+64%，低于 64MB 阈值）；`pure_logic` 新增单字符索引与全量扫描对拍 + 本地写增量维护用例（247）。
