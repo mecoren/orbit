@@ -77,6 +77,7 @@ import cn.wait.orbit.cmp.navigation.PaletteCommand
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.navigation.fuzzyMatch
 import cn.wait.orbit.cmp.ui.sheets.PlanDaySheet
+import cn.wait.orbit.cmp.ui.sheets.WeeklyReviewSheet
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -237,6 +238,9 @@ private fun executeCommand(
         CommandId.SHORTCUT_HELP -> Unit
         CommandId.GO_TRIAGE -> state.navigate(Screen.Triage)
         CommandId.GO_REVIEW_CENTER -> state.navigate(Screen.ReviewCenter())
+        CommandId.WEEKLY_REVIEW -> {
+            overlay.show { WeeklyReviewSheet(state, overlay) }
+        }
         CommandId.GO_LABELS -> {
             state.selectModule(NavModule.SETTINGS)
             state.navigate(Screen.Labels)
