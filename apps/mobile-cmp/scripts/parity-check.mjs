@@ -936,6 +936,14 @@ check('第五十二轮：四象限分桶 O(1) + 规划今天命令 + 矩阵行�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round52RuntimeTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round52FeatureTest.kt')));
 
+// 第五十四轮：共享控件桌面端悬停/焦点反馈全覆盖（按钮/操作行/信息行/筛选标签/设置行/色板）
+const r54Components = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitComponents.kt');
+check('第五十四轮：共享控件悬停/焦点反馈与像素回归',
+  (r54Components.match(/orbitHoverFocusRing\(/g) ?? []).length >= 8 &&
+  r54Components.includes('interactionSource = interaction') &&
+  r54Components.includes('interactionSource = if (onClick != null) interaction else null') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round54HoverFocusUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
