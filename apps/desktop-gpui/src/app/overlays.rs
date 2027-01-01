@@ -1038,11 +1038,17 @@ impl OrbitApp {
                         })),
                 )
                 .child(
-                    widgets::button(p, "edit-project-save", "保存", ButtonKind::Primary).on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.save_project_edit(window, cx)
-                        }),
-                    ),
+                    widgets::button_busy(
+                        p,
+                        "edit-project-save",
+                        "保存",
+                        "保存中…",
+                        state.busy,
+                        ButtonKind::Primary,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.save_project_edit(window, cx)
+                    })),
                 ),
         );
 

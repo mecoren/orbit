@@ -571,6 +571,7 @@ struct EditProjectState {
     parent_uuid: Option<String>,
     review_days: i64,
     error: Option<String>,
+    busy: bool,
 }
 
 /// 项目颜色预设（与 Tauri `PRESET_10` 逐字一致）。
@@ -1933,13 +1934,21 @@ impl OrbitApp {
         this._subs.push(cx.subscribe_in(
             &this.edit_project_title,
             window,
-            |_this, input, event: &InputEvent, window, cx| {
+            |this, input, event: &InputEvent, window, cx| {
                 if let InputEvent::Change = event {
+                    // R85：开始修正名称即收起过期校验红条（与新建抽屉同口径）。
+                    let cleared = this
+                        .edit_project
+                        .as_mut()
+                        .is_some_and(|edit| edit.error.take().is_some());
                     // 实时 50 字符上限（Tauri 编辑项目 maxLength=50）：超限即钳回。
                     let value = input.read(cx).value().to_string();
                     if value.chars().count() > logic::PROJECT_TITLE_MAX_CHARS {
                         let clamped = logic::clamp_chars(&value, logic::PROJECT_TITLE_MAX_CHARS);
                         input.update(cx, |state, cx| state.set_value(clamped, window, cx));
+                    }
+                    if cleared {
+                        cx.notify();
                     }
                 }
             },
