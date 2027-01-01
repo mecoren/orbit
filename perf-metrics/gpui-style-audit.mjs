@@ -905,6 +905,13 @@ ok(
     /if self\.new_project_inflight/.test(read("app/writes.rs")) &&
     /this\.new_project_inflight = false/.test(read("app/writes.rs")),
 );
+ok(
+  "R85 项目编辑错误输入即清除 + 保存按钮在途态",
+  /edit\.error\.take\(\)\.is_some\(\)/.test(app) &&
+    /if state\.busy/.test(read("app/writes.rs")) &&
+    /edit\.busy = true/.test(read("app/writes.rs")) &&
+    /"edit-project-save"[\s\S]{0,120}state\.busy/.test(read("app/overlays.rs")),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

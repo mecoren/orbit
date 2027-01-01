@@ -593,6 +593,7 @@ impl OrbitApp {
             parent_uuid: project.parent_uuid.clone(),
             review_days: project.review_interval_days.unwrap_or(0),
             error: None,
+            busy: false,
         });
         self.edit_project_leaving = false;
         self.edit_project_presence.open();
@@ -608,6 +609,9 @@ impl OrbitApp {
         let Some(state) = self.edit_project.clone() else {
             return;
         };
+        if state.busy {
+            return;
+        }
         let Some(pool) = self.db.clone() else {
             return;
         };
@@ -622,6 +626,11 @@ impl OrbitApp {
             cx.notify();
             return;
         }
+        if let Some(edit) = self.edit_project.as_mut() {
+            edit.busy = true;
+            edit.error = None;
+        }
+        cx.notify();
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let project_id = state.id;
@@ -642,6 +651,7 @@ impl OrbitApp {
                 }
                 Err(error) => {
                     if let Some(edit) = this.edit_project.as_mut() {
+                        edit.busy = false;
                         edit.error = Some(error);
                     }
                     cx.notify();
