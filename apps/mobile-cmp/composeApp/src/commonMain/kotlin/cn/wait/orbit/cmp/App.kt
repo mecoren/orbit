@@ -397,11 +397,15 @@ private fun OrbitRoot(repo: OrbitRepository) {
         }
         val now = Clock.System.now().toEpochMilliseconds()
         if (repo.settings.notificationEnabled) {
-            // 应用被杀期间由闹钟触发过的提醒：持续档推进到下一次、单次档标记已通知。
+            // 应用被杀期间由系统闹钟触发过的提醒：持续档推进到下一次、单次档标记已通知。
             // 不先清掉过期态的话，下面的「只排未来」重排会把它永久卡在已过期未通知。
             // 第四十六轮：到期/未来提醒均走 REMINDER 倒排候选，不再两次全表扫描。
-            repo.dueReminders(now).forEach { (task, reminder) ->
-                repo.markReminderNotified(task.id, reminder.id, now)
+            // 仅限有系统通知通道的平台静默清账；桌面无后台闹钟（showsSystemNotifications=false），
+            // 其到期提醒须走下方前台送达路径（弹窗/轻提示 + 通知历史），不得静默吞掉。
+            if (ReminderPlatform.showsSystemNotifications) {
+                repo.dueReminders(now).forEach { (task, reminder) ->
+                    repo.markReminderNotified(task.id, reminder.id, now)
+                }
             }
             ReminderPlatform.rescheduleAll(
                 repo.pendingReminders(now).map { (task, reminder) ->
@@ -419,18 +423,22 @@ private fun OrbitRoot(repo: OrbitRepository) {
             ReminderPlatform.cancelAll()
         }
         if (!ReminderPlatform.showsSystemNotifications) {
-            while (true) {
-                delay(30_000)
-                val now = Clock.System.now().toEpochMilliseconds()
-                val due = repo.dueReminders(now)
+            suspend fun deliverDue(currentNow: Long) {
+                val due = repo.dueReminders(currentNow)
                 due.forEach { (task, reminder) ->
                     if (repo.settings.notificationEnabled) {
                         ReminderPlatform.notifyNow("提醒：${task.title}", "提醒时间到")
                         state.showToast("提醒：${task.title}")
                     }
-                    repo.logNotification("reminder_due", task.id, task.title, now)
-                    repo.markReminderNotified(task.id, reminder.id, now)
+                    repo.logNotification("reminder_due", task.id, task.title, currentNow)
+                    repo.markReminderNotified(task.id, reminder.id, currentNow)
                 }
+            }
+            // 启动立即补送应用关闭期间到期的提醒（首次前台送达），随后每 30s 轮询。
+            deliverDue(now)
+            while (true) {
+                delay(30_000)
+                deliverDue(Clock.System.now().toEpochMilliseconds())
             }
         }
     }

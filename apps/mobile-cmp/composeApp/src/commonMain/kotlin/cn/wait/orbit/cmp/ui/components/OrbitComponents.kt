@@ -917,26 +917,39 @@ fun OrbitConfirmSheet(
 ) {
     val colors = OrbitTheme.colors
     var remaining by remember(title, holdSeconds) { mutableStateOf(holdSeconds.coerceAtLeast(0)) }
+    // 退场窗提交闸：确认后按钮立即失效且回调至多触发一次；否则连点/退场动画内
+    // 回车会二次 `overlay.dismiss()`（摘掉下层弹层）并重复执行删除/覆盖等业务动作。
+    var submitted by remember(title) { mutableStateOf(false) }
     LaunchedEffect(title, holdSeconds) {
         while (remaining > 0) {
             delay(1000)
             remaining -= 1
         }
     }
-    OrbitSheet(title = title, onDismiss = onDismiss) {
+    OrbitSheet(title = title, onDismiss = { if (!submitted) onDismiss() }) {
         Text(message, color = colors.secondaryText, fontSize = 14.sp)
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (cancelLabel != null) {
-                OrbitTonalButton(cancelLabel, onClick = onDismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    cancelLabel,
+                    onClick = { if (!submitted) onDismiss() },
+                    modifier = Modifier.weight(1f),
+                    enabled = !submitted,
+                )
             }
             OrbitPrimaryButton(
                 if (remaining > 0) "$confirmLabel（${remaining}s）" else confirmLabel,
                 // 先收确认层再跑回调：回调里再 `dismiss()` 会弹掉下层弹层（如编辑
                 // 抽屉内确认删除 → 确认层与抽屉一起关闭），层栈语义下顺序敏感。
-                onClick = { onDismiss(); onConfirm() },
+                onClick = {
+                    if (submitted) return@OrbitPrimaryButton
+                    submitted = true
+                    onDismiss()
+                    onConfirm()
+                },
                 modifier = Modifier.weight(1f),
-                enabled = remaining <= 0,
+                enabled = remaining <= 0 && !submitted,
                 danger = destructive,
             )
         }
