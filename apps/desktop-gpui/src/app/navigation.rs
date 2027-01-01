@@ -228,6 +228,7 @@ impl OrbitApp {
             &self.new_project,
             &self.detail_title,
             &self.capacity_input,
+            &self.components_filter,
         ];
         if inputs
             .iter()
@@ -265,6 +266,7 @@ impl OrbitApp {
         self.create_view
             .as_ref()
             .is_some_and(|view| view.read(cx).has_text_focus(window, cx))
+            || self.settings_view.read(cx).has_text_focus(window, cx)
     }
     /// j/k 光标在当前可见任务间移动（分组头不占光标位）。
     pub(super) fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {

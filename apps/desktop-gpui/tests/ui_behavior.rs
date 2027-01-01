@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FocusHandle, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent, ScrollHandle,
     ScrollSource, Subscription, TestAppContext, TouchPhase, Window, div, point, px,
 };
@@ -2494,4 +2494,61 @@ fn search_overlay_ime_composition_escape_cancels_without_closing(cx: &mut TestAp
         "未组合时 Esc 应关闭搜索浮层"
     );
     assert_eq!(cx.update(|_, cx| view.read(cx).closed_events.get()), 1);
+}
+
+/// 设置页搜索框宿主：校验输入焦点识别，供根层 Ctrl+Z / `?` 让位。
+struct SettingsFocusDemo {
+    page: Option<Entity<orbit_gpui::views::settings::SettingsPage>>,
+}
+
+impl Render for SettingsFocusDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut root = div().size_full();
+        if let Some(page) = self.page.clone() {
+            root = root.child(page);
+        }
+        root
+    }
+}
+
+#[gpui::test]
+fn settings_search_text_focus_is_detected_and_released(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let _guard = runtime.enter();
+    let handle = runtime.handle().clone();
+    let (view, cx) = cx.add_window_view(|_, _| SettingsFocusDemo { page: None });
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let page = cx.new(|cx| {
+            orbit_gpui::views::settings::SettingsPage::new(handle.clone(), false, window, cx)
+        });
+        view.update(cx, |this, cx| {
+            this.page = Some(page);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let page = cx.update(|_, cx| view.read(cx).page.clone().expect("settings page"));
+    let input = cx.update(|_, cx| page.read(cx).section_search_entity());
+    let focus = cx.update(|_, cx| input.read(cx).focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    assert!(
+        cx.update(|window, cx| {
+            page.read(cx).has_text_focus(window, cx)
+        }),
+        "设置搜索框聚焦后应识别为文本输入焦点"
+    );
+
+    let other = cx.update(|_, cx| cx.focus_handle());
+    cx.update(|window, cx| window.focus(&other, cx));
+    assert!(
+        !cx.update(|window, cx| {
+            page.read(cx).has_text_focus(window, cx)
+        }),
+        "焦点离开设置输入后应释放文本焦点识别"
+    );
 }

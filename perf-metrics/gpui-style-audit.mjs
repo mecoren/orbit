@@ -920,6 +920,13 @@ ok(
     /comment_error\.take\(\)\.is_some\(\)/.test(app) &&
     /"comment-save"[\s\S]{0,140}self\.comment_saving/.test(read("app/overlays.rs")),
 );
+ok(
+  "R85 设置/关于页文本焦点让位 Ctrl+Z 与 ?",
+  /pub fn has_text_focus\(&self, window: &Window, cx: &App\)/.test(read("views/settings.rs")) &&
+    /settings_view\.read\(cx\)\.has_text_focus\(window, cx\)/.test(read("app/navigation.rs")) &&
+    /&self\.components_filter,/.test(read("app/navigation.rs")) &&
+    /settings_search_text_focus_is_detected_and_released/.test(uiBehavior),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
