@@ -770,9 +770,9 @@ const r48Nightly = existsSync(join(repo, '.github/workflows/mobile-cmp-nightly.y
   ? readFileSync(join(repo, '.github/workflows/mobile-cmp-nightly.yml'), 'utf8')
   : '';
 const r48About = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/AboutContent.kt');
-check('第四十八轮阶段一：Miuix 0.9.5-rc07 最新线与 deps-check 依赖新鲜度巡检',
-  r48Catalog.includes('miuix = "0.9.5-rc07"') &&
-  r48About.includes('"0.9.5-rc07"') &&
+check('依赖最新线（当前 Miuix 0.9.5-rc08）与 deps-check 依赖新鲜度巡检',
+  r48Catalog.includes('miuix = "0.9.5-rc08"') &&
+  r48About.includes('"0.9.5-rc08"') &&
   r48Deps.includes('DEPS_SELF_TEST_OK') && r48Deps.includes('DEPS_LATEST_OK') &&
   r48Deps.includes('evaluateDependencies') && r48Deps.includes('parseTomlVersions') &&
   r48Nightly.includes('deps-check.mjs --check') && r48Nightly.includes('deps-check.mjs --self-test') &&
