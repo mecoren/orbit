@@ -224,6 +224,15 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], settingsDigestSpeedup: 999 } } },
     baseline: { ...base, gates: { '100000.settingsDigestSpeedup': { op: '>=', limit: 1000 } } },
   });
+  // 第五十二轮负向断言（四象限分桶 O(1) 缓存）。
+  const lowMatrix20k = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], matrixSpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.matrixSpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowMatrix100k = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], matrixSpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.matrixSpeedup': { op: '>=', limit: 1000 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -255,6 +264,8 @@ function selfTest() {
     ['insights after edit latency over cap fails', highInsightsAfterEdit.failures.length > 0],
     ['widget refresh speedup below 1000x fails', lowWidgetRefresh.failures.length > 0],
     ['settings digest speedup below 1000x fails', lowSettingsDigest.failures.length > 0],
+    ['matrix 20k speedup below 1000x fails', lowMatrix20k.failures.length > 0],
+    ['matrix 100k speedup below 1000x fails', lowMatrix100k.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -407,6 +418,23 @@ function sourceGuards() {
   }
   if (!settingsScreens.includes('state.repo.digestBody(') || !settingsScreens.includes('state.repo.widgetSnapshot(')) {
     failures.push('SettingsScreens 未接 digestBody/widgetSnapshot O(1) 路径');
+  }
+  // 第五十二轮：四象限分桶 O(1) 缓存（矩阵页共享单槽 memo）不得回退全表分组。
+  if (!repo.includes('fun eisenhowerBuckets(') || !repo.includes('eisenhowerMemo')) {
+    failures.push('OrbitRepository 缺少第五十二轮四象限分桶 O(1) 缓存');
+  }
+  const matrixScreen = readFileSync(
+    path.join(APP, 'composeApp', 'src', 'commonMain', 'kotlin', 'cn', 'wait', 'orbit', 'cmp', 'ui', 'screens', 'MatrixScreen.kt'),
+    'utf8',
+  );
+  if (!matrixScreen.includes('repo.eisenhowerBuckets(')) {
+    failures.push('MatrixScreen 未接 eisenhowerBuckets O(1) 缓存');
+  }
+  if (matrixScreen.includes('state.repo.activeTasks')) {
+    failures.push('MatrixScreen 仍把全量 activeTasks 直接交给矩阵板（应走 eisenhowerBuckets 缓存）');
+  }
+  if (!/fun groupEisenhower\(\s*tasks: List<Task>,\s*today: Int = todayLocal\(\)\.epochDay\(\)/.test(taskQuery)) {
+    failures.push('TaskQuery.groupEisenhower 缺少可注入 today 参数（记分板/缓存复用口径需确定性）');
   }
   return failures;
 }

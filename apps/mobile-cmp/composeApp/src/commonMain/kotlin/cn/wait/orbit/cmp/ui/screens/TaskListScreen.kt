@@ -94,6 +94,7 @@ import cn.wait.orbit.cmp.data.MotionDirection
 import cn.wait.orbit.cmp.data.activeListFilters
 import cn.wait.orbit.cmp.data.clearAllListFilters
 import cn.wait.orbit.cmp.data.clearListFilter
+import cn.wait.orbit.cmp.data.groupEisenhower
 import cn.wait.orbit.cmp.data.motionDirection
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.OrbitHapticAction
@@ -579,9 +580,10 @@ fun TaskListScreen(
             }
             Box(modifier = Modifier.weight(1f).orbitDirectionalReveal(viewMode, viewDirection)) {
                 if (viewMode == TaskViewMode.MATRIX) {
+                    val matrixBuckets = remember(displayTasks, todayDay) { groupEisenhower(displayTasks, todayDay) }
                     EisenhowerMatrixBoard(
                         state = state,
-                        tasks = displayTasks,
+                        buckets = matrixBuckets,
                         onOpen = { state.openTask(it) },
                         modifier = Modifier.fillMaxSize(),
                         selectionMode = selectionMode,

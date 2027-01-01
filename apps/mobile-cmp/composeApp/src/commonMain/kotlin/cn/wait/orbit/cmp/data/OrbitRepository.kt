@@ -833,6 +833,7 @@ class OrbitRepository(
         taskListMemo = null
         statsMemo = null
         insightsMemo = null
+        eisenhowerMemo = null
         data = snapshot
         bumpRevisions(previous)
         bumpBusinessWrite(previous, snapshot)
@@ -1107,6 +1108,11 @@ class OrbitRepository(
         val value: HomeSummary,
     )
 
+    private class EisenhowerMemo(
+        val key: InsightsKey,
+        val value: Map<EisenhowerQuadrant, List<Task>>,
+    )
+
     @Volatile
     private var taskListMemo: TaskListMemo? = null
 
@@ -1118,6 +1124,9 @@ class OrbitRepository(
 
     @Volatile
     private var homeSummaryMemo: HomeSummaryMemo? = null
+
+    @Volatile
+    private var eisenhowerMemo: EisenhowerMemo? = null
 
     private fun reconcileSearchIndex(
         previous: DerivedIndexes?,
@@ -1808,6 +1817,20 @@ class OrbitRepository(
         today: Int = todayLocal().epochDay(),
         now: Long = nowEpochMillis(),
     ): cn.wait.orbit.cmp.core.platform.WidgetSnapshot = insights(today).widgetSnapshot.copy(updatedAt = now)
+
+    /**
+     * 四象限分桶 O(1) 缓存（第五十二轮）：同 (tasksRevision, projectsRevision, today) 命中单槽 memo，
+     * 首次按 [groupEisenhower] 口径构建一次（重要=priority≥3 / 紧急=due≤今天，未完成且未删除，
+     * 组内按优先级降序、截止升序）；矩阵页与后续复用方不再每次重组全表分组 + 全量排序。
+     */
+    fun eisenhowerBuckets(today: Int = todayLocal().epochDay()): Map<EisenhowerQuadrant, List<Task>> {
+        val key = InsightsKey(tasksRevision, projectsRevision, today)
+        val memo = eisenhowerMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value = groupEisenhower(derived().activeTasks, today)
+        eisenhowerMemo = EisenhowerMemo(key, value)
+        return value
+    }
 
     /** 侧栏快捷视图计数：增量直方图口径，键数级求和，不扫描任务表。 */
     fun quickViewCounts(
