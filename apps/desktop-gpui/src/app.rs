@@ -816,6 +816,8 @@ pub struct OrbitApp {
     /// 项目拖拽当前横移量（on_drop 时读取，避免依赖鼠标位置）。
     project_drag_delta_x: f32,
     show_new_project: bool,
+    /// 侧栏行内新建项目在途守卫：Enter 与 Blur 同帧触发时只发一次创建。
+    new_project_inflight: bool,
     collapsed: HashSet<String>,
     /// 侧栏项目树的折叠集合（项目本地 id）。与列表段头 `collapsed` 分开，
     /// 避免折叠项目把任务列表的派生缓存一起作废。
@@ -1592,6 +1594,7 @@ impl OrbitApp {
             project_drag_origin_x: None,
             project_drag_delta_x: 0.,
             show_new_project: false,
+            new_project_inflight: false,
             collapsed: settings.collapsed_sections.iter().cloned().collect(),
             collapsed_projects: settings.collapsed_projects.iter().copied().collect(),
             archived_open,

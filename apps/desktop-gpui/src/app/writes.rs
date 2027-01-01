@@ -1136,6 +1136,9 @@ impl OrbitApp {
         cx.notify();
     }
     pub(super) fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_project_inflight {
+            return;
+        }
         let title = self.new_project.read(cx).value().to_string();
         let title = title.trim().to_string();
         if title.is_empty() {
@@ -1144,6 +1147,7 @@ impl OrbitApp {
         let Some(pool) = self.db.clone() else {
             return;
         };
+        self.new_project_inflight = true;
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -1152,6 +1156,7 @@ impl OrbitApp {
             match result.unwrap_or_else(|error| Err(error.to_string())) {
                 Ok(project) => {
                     this.update_in(cx, |this, window, cx| {
+                        this.new_project_inflight = false;
                         this.new_project
                             .update(cx, |state, cx| state.set_value("", window, cx));
                         this.show_new_project = false;
@@ -1162,6 +1167,7 @@ impl OrbitApp {
                 }
                 Err(error) => {
                     this.update(cx, |this, cx| {
+                        this.new_project_inflight = false;
                         this.notice = Some(format!("创建项目失败：{error}").into());
                         cx.notify();
                     })
