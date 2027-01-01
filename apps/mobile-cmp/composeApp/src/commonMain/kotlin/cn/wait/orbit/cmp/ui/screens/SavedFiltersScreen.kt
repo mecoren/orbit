@@ -281,6 +281,7 @@ private fun showFilterEditor(
             mutableStateOf(existing?.conditions ?: initialConditions ?: TaskFilterConditions())
         }
         var pickerField by remember { mutableStateOf<FilterDateField?>(null) }
+        var submitted by remember { mutableStateOf(false) }
         var pickerYear by remember { mutableStateOf(todayLocal().year) }
         var pickerMonth by remember { mutableStateOf(todayLocal().month.number) }
         var customDays by remember {
@@ -483,10 +484,16 @@ private fun showFilterEditor(
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                )
                 OrbitPrimaryButton(
                     "保存",
                     onClick = {
+                        if (submitted) return@OrbitPrimaryButton
+                        submitted = true
                         if (existing == null) {
                             state.repo.createSavedFilter(name, conditions)
                         } else {
@@ -495,7 +502,7 @@ private fun showFilterEditor(
                         overlay.dismiss()
                     },
                     modifier = Modifier.weight(1f),
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && !submitted,
                 )
             }
         }

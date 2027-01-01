@@ -56,6 +56,7 @@ fun showRepeatEditor(
         val colors = OrbitTheme.colors
         var draft by remember { mutableStateOf(initial) }
         var showEndCalendar by remember { mutableStateOf(false) }
+        var submitted by remember { mutableStateOf(false) }
         val today = remember { todayLocal() }
         val monthState = remember { mutableStateOf(today.year to today.month.number) }
         OrbitSheet(title = "重复", onDismiss = overlay::dismiss) {
@@ -250,14 +251,21 @@ fun showRepeatEditor(
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                )
                 OrbitPrimaryButton(
                     "确定",
                     onClick = {
+                        if (submitted) return@OrbitPrimaryButton
+                        submitted = true
                         onSave(draft.normalized())
                         overlay.dismiss()
                     },
                     modifier = Modifier.weight(1f),
+                    enabled = !submitted,
                 )
             }
         }
