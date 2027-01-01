@@ -74,6 +74,7 @@ fun SyncConflictsScreen(state: OrbitAppState) {
     var showAll by remember { mutableStateOf(false) }
     var expandedId by remember { mutableStateOf<Long?>(null) }
     val pending = state.repo.countConflicts("unresolved")
+    val total = state.repo.countConflicts(null)
     val rows = state.repo.listConflicts(if (showAll) null else "unresolved", 200)
 
     OrbitGlassHeaderPage(
@@ -109,13 +110,13 @@ fun SyncConflictsScreen(state: OrbitAppState) {
                             Spacer(Modifier.weight(1f))
                             OrbitTextButton(
                                 "清空",
-                                enabled = rows.isNotEmpty(),
+                                enabled = total > 0,
                                 color = colors.destructive,
                                 onClick = {
                                     showConfirm(
                                         overlay,
                                         "清空冲突记录？",
-                                        "将删除全部 ${rows.size} 条本地冲突记录，此操作不可撤销。记录仅存于本机，不影响任务数据与云同步。",
+                                        "将删除全部 $total 条本地冲突记录（含已处置），此操作不可撤销。记录仅存于本机，不影响任务数据与云同步。",
                                         "清空",
                                         true,
                                     ) {

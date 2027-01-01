@@ -142,10 +142,10 @@ private fun syncStatusLabel(
 }
 
 private fun nextSyncLabel(config: SyncConfig): String {
-    if (!config.autoSyncEnabled || config.intervalMinutes <= 0 || config.lastSyncAt <= 0L) {
+    if (!config.autoSyncEnabled || config.lastSyncAt <= 0L) {
         return if (config.autoSyncEnabled) "等待首次同步" else "已关闭自动同步"
     }
-    val next = config.lastSyncAt + config.intervalMinutes * 60_000L
+    val next = config.lastSyncAt + config.effectiveIntervalMinutes * 60_000L
     return formatReminderAt(next)
 }
 

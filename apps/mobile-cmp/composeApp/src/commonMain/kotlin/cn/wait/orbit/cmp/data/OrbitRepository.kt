@@ -286,7 +286,9 @@ class OrbitRepository(
     }
 
     /** 同步口令的进程内会话（lock 即清；永不落明文）。 */
-    private var syncPasswordCache: String? = null
+    // 会话解锁态走 Compose 状态：解锁/锁定/改密后侧栏云图标、同步设置与备份页即时刷新，
+    // 不再依赖碰巧有其它状态（toast/data）触发整树重绘。
+    private var syncPasswordCache: String? by mutableStateOf(null)
     private var syncKeyCache: ByteArray? = null
 
     init {
@@ -647,14 +649,22 @@ class OrbitRepository(
         return true
     }
 
+    /** 校验密码并返回派生密钥（不写会话/缓存）；配置缺失、迭代不匹配或校验器不符返回 null。 */
+    private fun verifiedSyncKey(password: String): ByteArray? {
+        val meta = settings.syncCrypto
+        if (!meta.configured) return null
+        if (meta.iterations != OrbitCrypto.SYNC_ITERATIONS) return null
+        val key = runCatching { OrbitCrypto.syncKey(password) }.getOrNull() ?: return null
+        val ok = runCatching { OrbitCrypto.sha256(key).b64() == meta.verifierBase64 }.getOrDefault(false)
+        return key.takeIf { ok }
+    }
+
+    /** 仅校验同步密码（不改会话/缓存；改密前预检与云端备份用，避免失败时已改动本机状态）。 */
+    fun verifySyncPassword(password: String): Boolean = verifiedSyncKey(password) != null
+
     /** 校验密码并写入内存会话（不触碰持久缓存）。 */
     private fun verifyAndCacheSyncPassword(password: String): Boolean {
-        val meta = settings.syncCrypto
-        if (!meta.configured) return false
-        if (meta.iterations != OrbitCrypto.SYNC_ITERATIONS) return false
-        val key = runCatching { OrbitCrypto.syncKey(password) }.getOrNull() ?: return false
-        val ok = runCatching { OrbitCrypto.sha256(key).b64() == meta.verifierBase64 }.getOrDefault(false)
-        if (!ok) return false
+        val key = verifiedSyncKey(password) ?: return false
         syncPasswordCache = password
         syncKeyCache = key
         return true

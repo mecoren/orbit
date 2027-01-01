@@ -64,6 +64,18 @@ class SyncCryptoTest {
     }
 
     @Test
+    fun verifySyncPasswordIsSideEffectFree() {
+        val repo = OrbitRepository(CryptoStorage())
+        repo.setSyncPassword("secret-123")
+        repo.lockSyncPassword()
+
+        assertTrue(repo.verifySyncPassword("secret-123"))
+        assertFalse(repo.syncCryptoUnlocked, "改密预检不得擅自解锁会话")
+        assertFalse(repo.verifySyncPassword("wrong-pass"))
+        assertFalse(repo.syncCryptoUnlocked)
+    }
+
+    @Test
     fun changePasswordSwapsVerifier() {
         val repo = OrbitRepository(CryptoStorage())
         repo.setSyncPassword("secret-123")
