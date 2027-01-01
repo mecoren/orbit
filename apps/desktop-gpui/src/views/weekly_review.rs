@@ -308,6 +308,9 @@ impl WeeklyReviewDialog {
     }
 
     fn mark_handled(&mut self, ids: &[i64], label: &str, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() {
+            return;
+        }
         if !ids.is_empty() {
             if let Some(buckets) = self.buckets.as_mut() {
                 buckets.remove(ids);
@@ -323,6 +326,9 @@ impl WeeklyReviewDialog {
 
     /// 批量改期（逾期顺延 / 无日期排期）。
     fn set_due(&mut self, ids: Vec<i64>, preset: DuePreset, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             self.message = Some("数据库未初始化".into());
             cx.notify();
@@ -369,6 +375,9 @@ impl WeeklyReviewDialog {
 
     /// 唤醒停滞任务：空 patch 仍会刷新 `updated_at`。
     fn wake(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             self.message = Some("数据库未初始化".into());
             cx.notify();
@@ -436,6 +445,9 @@ impl WeeklyReviewDialog {
     }
 
     fn next_step(&mut self, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() {
+            return;
+        }
         match self.step.next() {
             Some(next) => {
                 self.step = next;

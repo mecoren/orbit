@@ -609,7 +609,7 @@ impl OrbitApp {
         let Some(state) = self.edit_project.clone() else {
             return;
         };
-        if state.busy {
+        if state.busy || self.edit_project_leaving {
             return;
         }
         let Some(pool) = self.db.clone() else {
@@ -1659,7 +1659,7 @@ impl OrbitApp {
         let Some(task_id) = self.comment_target else {
             return;
         };
-        if self.comment_saving {
+        if self.comment_saving || self.comment_leaving {
             return;
         }
         let content = self.comment_input.read(cx).value().trim().to_string();

@@ -315,6 +315,9 @@ impl PlanDayDialog {
 
     /// 保存当前工作时段到 core 排程偏好（下次打开沿用）。
     fn save_prefs(&mut self, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -379,6 +382,9 @@ impl PlanDayDialog {
 
     /// 应用勾选的槽位（core 单事务；成功后发事件让宿主 reload）。
     fn apply(&mut self, cx: &mut Context<Self>) {
+        if self.applying || self.motion.is_leaving() {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -419,6 +425,7 @@ impl PlanDayDialog {
                 this.applying = false;
                 match result {
                     Ok(applied) => {
+                        this.motion.settle();
                         this.open = false;
                         cx.emit(PlanDayEvent::Applied(applied.applied));
                     }
@@ -433,6 +440,9 @@ impl PlanDayDialog {
 
     /// 切换一个槽位的勾选。
     fn toggle_slot(&mut self, task_id: i64, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() {
+            return;
+        }
         if !self.selected.remove(&task_id) {
             self.selected.insert(task_id);
         }
@@ -770,14 +780,12 @@ impl Render for PlanDayDialog {
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close(cx))),
                 )
                 .child(
-                    widgets::button(
+                    widgets::button_busy(
                         &p,
                         "plan-day-apply",
-                        if self.applying {
-                            "应用中…"
-                        } else {
-                            "应用排程"
-                        },
+                        "应用排程",
+                        "应用中…",
+                        self.applying,
                         ButtonKind::Primary,
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.apply(cx))),

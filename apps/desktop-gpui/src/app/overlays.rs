@@ -449,7 +449,7 @@ impl OrbitApp {
                             "comment-save",
                             "保存",
                             "保存中…",
-                            self.comment_saving,
+                            self.comment_saving || self.comment_leaving,
                             ButtonKind::Primary,
                         )
                         .on_click(
@@ -499,6 +499,10 @@ impl OrbitApp {
     }
     /// 执行确认动作（按钮与 Enter 共用）。
     pub(super) fn run_confirm(&mut self, kind: ConfirmKind, cx: &mut Context<Self>) {
+        // R86：取消/Esc 进入退场窗后，残留的 OK/Enter 不得再执行破坏性动作。
+        if self.confirm_leaving {
+            return;
+        }
         self.confirm = None;
         match kind {
             ConfirmKind::DeleteTask(id) => self.delete_task(id, cx),

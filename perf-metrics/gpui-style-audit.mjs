@@ -954,6 +954,18 @@ ok(
     /date_picker_year_panel_confirm_reanchors_selected_day/.test(uiBehavior) &&
     /date_picker_month_scroll_clamps_selected_day_to_month_end/.test(uiBehavior),
 );
+ok(
+  "R86 模态退场窗不再接受业务动作（确认/评论/项目/规划今天/回顾）",
+  /pub\(super\) fn run_confirm[\s\S]{0,180}if self\.confirm_leaving/.test(read("app/overlays.rs")) &&
+    /self\.comment_saving \|\| self\.comment_leaving/.test(read("app/overlays.rs")) &&
+    /self\.comment_saving \|\| self\.comment_leaving/.test(read("app/writes.rs")) &&
+    /state\.busy \|\| self\.edit_project_leaving/.test(read("app/writes.rs")) &&
+    /fn apply\(&mut self, cx: &mut Context<Self>\) \{\s*if self\.applying \|\| self\.motion\.is_leaving\(\)/.test(read("views/plan_day.rs")) &&
+    /this\.motion\.settle\(\);\s*this\.open = false;/.test(read("views/plan_day.rs")) &&
+    (read("views/weekly_review.rs").match(/self\.motion\.is_leaving\(\)/g) || []).length >= 4 &&
+    /busy: bool,/.test(read("views/review.rs")) &&
+    (read("views/review.rs").match(/self\.motion\.is_leaving\(\) \|\| self\.busy/g) || []).length === 3,
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
