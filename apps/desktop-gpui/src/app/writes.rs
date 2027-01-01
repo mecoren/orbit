@@ -722,11 +722,7 @@ impl OrbitApp {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
-        let Some(index) = snapshot
-            .projects
-            .iter()
-            .position(|project| project.id == id)
-        else {
+        let Some(index) = snapshot.project_index(id) else {
             return;
         };
         let project = snapshot.projects.remove(index);

@@ -847,6 +847,18 @@ ok(
     /filter_commands\("logbook"/.test(pureLogic),
 );
 
+// ── R82：项目按 id 查找 O(1) + 回顾中心命令 + 日历选中日淡入 ──────────────
+ok(
+  "R82 项目按 id 查找 O(1)（Snapshot::project + project_by_id 下标表）",
+  /pub fn project\(&self, id: i64\)/.test(serviceSrc) &&
+    /project_by_id: ProjectIdMap/.test(serviceSrc) &&
+    /snapshot\.project\(id\)/.test(read("app/queries.rs")) &&
+    /snapshot\.project\(project_id\)/.test(app) &&
+    !/projects\s*\.iter\(\)\s*\.find\(/.test(app) &&
+    !/projects\s*\.iter\(\)\s*\.find\(/.test(read("app/queries.rs")) &&
+    /snapshot_project_lookup_matches_linear_scan_across_local_writes/.test(pureLogic),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

@@ -829,14 +829,10 @@ impl OrbitApp {
             .unwrap_or_default();
         let status_current = self.status_filter;
         let priority_current = self.priority_filter;
-        let label_filter_name = self.snapshot.as_ref().and_then(|snapshot| {
-            self.label_filter.and_then(|id| {
-                snapshot
-                    .labels
-                    .iter()
-                    .find(|label| label.id == id)
-                    .map(|label| label.title.clone())
-            })
+        let label_filter_name = self.label_filter.and_then(|id| {
+            self.label_map_shared()
+                .get(&id)
+                .map(|(title, _)| title.to_string())
         });
 
         let mut items = Vec::new();

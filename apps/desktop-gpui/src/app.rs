@@ -3235,7 +3235,7 @@ impl OrbitApp {
         let exists = self
             .snapshot
             .as_ref()
-            .is_some_and(|snapshot| snapshot.projects.iter().any(|project| project.id == id));
+            .is_some_and(|snapshot| snapshot.project(id).is_some());
         if !exists {
             self.selection = Selection::QuickView(QuickView::All);
             self.remember_selection();
@@ -3800,20 +3800,21 @@ impl OrbitApp {
             }
         }
         if let Some(project_id) = parsed.project_id.or(self.qa_project)
-            && let Some(project) = snapshot.projects.iter().find(|p| p.id == project_id)
+            && let Some(project) = snapshot.project(project_id)
         {
             let key = format!("project:{project_id}");
             if !self.qa_dismissed.contains(&key) {
                 chips.push((key, project.title.clone()));
             }
         }
+        let label_map = self.label_map_shared();
         for label_id in &parsed.label_ids {
             let key = format!("label:{label_id}");
             if self.qa_dismissed.contains(&key) {
                 continue;
             }
-            if let Some(label) = snapshot.labels.iter().find(|label| label.id == *label_id) {
-                chips.push((key, label.title.clone()));
+            if let Some((title, _)) = label_map.get(label_id) {
+                chips.push((key, title.to_string()));
             }
         }
         if let Some(minutes) = parsed.duration_minutes {

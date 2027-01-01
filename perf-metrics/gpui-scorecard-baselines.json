@@ -58,7 +58,9 @@
       "taskLookupScanMs",
       "taskLookupIndexedMs",
       "overdueBoundaryScanMs",
-      "overdueBoundaryIndexedMs"
+      "overdueBoundaryIndexedMs",
+      "projectLookupScanMs",
+      "projectLookupIndexedMs"
     ],
     "ratioGates": [
       {
@@ -248,6 +250,24 @@
           "20000",
           "100000"
         ]
+      },
+      {
+        "name": "projectLookupSpeedup20k",
+        "numerator": "projectLookupScanMs",
+        "denominator": "projectLookupIndexedMs",
+        "min": 400,
+        "datasets": [
+          "20000"
+        ]
+      },
+      {
+        "name": "projectLookupSpeedup",
+        "numerator": "projectLookupScanMs",
+        "denominator": "projectLookupIndexedMs",
+        "min": 1000,
+        "datasets": [
+          "100000"
+        ]
       }
     ],
     "maxGates": []
@@ -283,7 +303,9 @@
       "taskLookupScanMs": 2,
       "taskLookupIndexedMs": 0.01,
       "overdueBoundaryScanMs": 2,
-      "overdueBoundaryIndexedMs": 0.01
+      "overdueBoundaryIndexedMs": 0.01,
+      "projectLookupScanMs": 2,
+      "projectLookupIndexedMs": 0.01
     },
     "20000": {
       "snapshotLoadMs": 200,
@@ -315,7 +337,9 @@
       "taskLookupScanMs": 10,
       "taskLookupIndexedMs": 0.01,
       "overdueBoundaryScanMs": 10,
-      "overdueBoundaryIndexedMs": 0.01
+      "overdueBoundaryIndexedMs": 0.01,
+      "projectLookupScanMs": 10,
+      "projectLookupIndexedMs": 0.01
     },
     "100000": {
       "snapshotLoadMs": 1200,
@@ -347,7 +371,9 @@
       "taskLookupScanMs": 40,
       "taskLookupIndexedMs": 0.01,
       "overdueBoundaryScanMs": 40,
-      "overdueBoundaryIndexedMs": 0.01
+      "overdueBoundaryIndexedMs": 0.01,
+      "projectLookupScanMs": 40,
+      "projectLookupIndexedMs": 0.01
     }
   },
   "datasets": {
@@ -402,7 +428,9 @@
       "taskLookupScanMs": 0.0014,
       "taskLookupIndexedMs": 0.0000525,
       "overdueBoundaryScanMs": 0.0085,
-      "overdueBoundaryIndexedMs": 0.0001226
+      "overdueBoundaryIndexedMs": 0.0001226,
+      "projectLookupScanMs": 0.0031,
+      "projectLookupIndexedMs": 0.0000733
     },
     "20000": {
       "tasks": 20000,
@@ -455,7 +483,9 @@
       "taskLookupScanMs": 0.0272,
       "taskLookupIndexedMs": 0.0000507,
       "overdueBoundaryScanMs": 0.1879,
-      "overdueBoundaryIndexedMs": 0.0001258
+      "overdueBoundaryIndexedMs": 0.0001258,
+      "projectLookupScanMs": 0.0369,
+      "projectLookupIndexedMs": 0.0000683
     },
     "100000": {
       "tasks": 100000,
@@ -508,7 +538,9 @@
       "taskLookupScanMs": 0.3648,
       "taskLookupIndexedMs": 0.0000842,
       "overdueBoundaryScanMs": 1.2613,
-      "overdueBoundaryIndexedMs": 0.0001461
+      "overdueBoundaryIndexedMs": 0.0001461,
+      "projectLookupScanMs": 0.2087,
+      "projectLookupIndexedMs": 0.0000677
     }
   },
   "$r64Phase2": "写路径本地增量补丁门禁：20k/100k 本地创建刷新相对整快照重拉耗时 ≥1000×、分配字节 ≥1000×；本地删除分配字节 ≥1000×且耗时 ≥50×；源码守卫覆盖写路径禁止 reload。",
@@ -519,5 +551,6 @@
   "$r70Phase3": "标签反查索引门禁：Snapshot 新增 label_task_index（标签 id → 升序快照下标）与本地差量维护（insert/remove swap_remove 搬移/attach/detach/remove_label_local）；build_list_projection_indexed 增加 extra_candidates，与关键词倒排索引取较短候选集；标签筛选查询对照全表逐任务扫 task_label_index（稀有标签命中 3 条）20k 0.9438→0.00002ms 47,190× / 100k 7.3462→0.0000237ms 309,966×，索引查找 0 分配；端到端标签候选投影 100k 19.3997→0.006003ms 3,232×（20k 377×，未设 20k 门禁）；源码守卫锁定 label_task_index/label_task_indices/extra_candidates 与 queries 候选路径。",
   "$r79Phase1": "侧栏「我的一天 / 计划内」计数 O(1) 门禁（2027-01-01）：quickCountsScanMs 为 logic::special_quick_view_counts 全表扫描基线，quickCountsO1Ms 为 Snapshot 增量字段读取；两项均为本机 dev profile（deps opt-level=3）1000/20000/100000 实测（20k 38,857× / 100k 150,433×，相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
   "$r80Phase1": "任务按 id 查找门禁（2027-01-01）：taskLookupScanMs 为旧全表 tasks.iter().find（表尾命中最坏情形），taskLookupIndexedMs 为 Snapshot::task（task_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 536× / 100k 4,332×；own crate 未优化放大 O(1) 查找固定开销，100k 硬门禁 ≥1000×，20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
-  "$r81Phase1": "逾期边界推进门禁（2027-01-01）：overdueBoundaryScanMs 为旧 logic::next_overdue_boundary 全表扫描，overdueBoundaryIndexedMs 为 Snapshot::next_overdue_boundary_after（due_counts BTreeMap range O(log N)）均摊；两项为本机 dev profile 实测（20k 1,493× / 100k 8,633×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×，其余既有指标沿用 release 基线。"
+  "$r81Phase1": "逾期边界推进门禁（2027-01-01）：overdueBoundaryScanMs 为旧 logic::next_overdue_boundary 全表扫描，overdueBoundaryIndexedMs 为 Snapshot::next_overdue_boundary_after（due_counts BTreeMap range O(log N)）均摊；两项为本机 dev profile 实测（20k 1,493× / 100k 8,633×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×，其余既有指标沿用 release 基线。",
+  "$r82Phase1": "项目按 id 查找门禁（2027-01-01）：projectLookupScanMs 为旧全表 projects.iter().find（表尾命中最坏情形），projectLookupIndexedMs 为 Snapshot::project（project_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 540× / 100k 3,083×；与 R80 任务查找同口径，100k 硬门禁 ≥1000×、20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。"
 }

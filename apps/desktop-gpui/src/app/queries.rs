@@ -119,16 +119,12 @@ impl OrbitApp {
         }
         match self.selection {
             Selection::QuickView(view) => view.label().to_string(),
+            // R82：项目头名/色走快照项目下标表 O(1)，不再每帧线性扫 projects。
             Selection::Project(id) => self
                 .snapshot
                 .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .projects
-                        .iter()
-                        .find(|project| project.id == id)
-                        .map(|project| project.title.clone())
-                })
+                .and_then(|snapshot| snapshot.project(id))
+                .map(|project| project.title.clone())
                 .unwrap_or_else(|| "项目".into()),
             Selection::Ungrouped => "未分组".into(),
         }
@@ -142,13 +138,8 @@ impl OrbitApp {
             Selection::Project(id) => self
                 .snapshot
                 .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .projects
-                        .iter()
-                        .find(|project| project.id == id)
-                        .map(|project| project_color(&project.hex_color))
-                })
+                .and_then(|snapshot| snapshot.project(id))
+                .map(|project| project_color(&project.hex_color))
                 .unwrap_or_else(|| Hsla::from(rgb(crate::theme::todo_accent_hex()))),
             Selection::Ungrouped => Palette::of(false).muted,
         }
