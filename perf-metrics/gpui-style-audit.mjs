@@ -876,6 +876,23 @@ ok(
     /command_palette_keyboard_filters_navigates_executes_and_escape_closes/.test(uiBehavior),
 );
 
+// ── R84：IME 组合态 Esc / 方向键守卫（全输入面）+ 真实 marked text 组合回归 ──────────
+ok(
+  "R84 IME 组合态 Esc/方向键守卫与真实 marked text 组合用例",
+  /cancel_input_composition\(&self\.input, window, cx\)/.test(read("views/command_palette.rs")) &&
+    /cancel_input_composition\(&self\.input, window, cx\)/.test(read("views/search.rs")) &&
+    /cancel_input_composition\(\s*&this\.title/.test(read("views/create.rs")) &&
+    /cancel_textarea_composition\(\s*&this\.description/.test(read("views/create.rs")) &&
+    /cancel_input_composition\(\s*&this\.section_search/.test(read("views/settings.rs")) &&
+    /cancel_input_composition\(\s*&this\.recovery_password/.test(read("views/settings.rs")) &&
+    /let ime_escape = cx\.intercept_keystrokes/.test(read("views/detail.rs")) &&
+    /let ime_escape = cx\.intercept_keystrokes/.test(app) &&
+    /cancel_input_composition/.test(read("views/label_manager.rs")) &&
+    /cancel_input_composition/.test(read("views/saved_filter.rs")) &&
+    /cancel_input_composition/.test(read("views/plan_day.rs")) &&
+    /command_palette_ime_composition_guards_enter_arrows_and_escape/.test(uiBehavior),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

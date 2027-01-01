@@ -1778,6 +1778,58 @@ impl OrbitApp {
             _subs: Vec::new(),
         };
 
+        // R84：根级输入（快速添加 / 列表关键词 / 评论 / 编辑项目 / 新建项目 / 详情内联标题与描述等）
+        // 处于 IME 组合态时，Esc 只取消候选（unmark），不得触发快速添加重置、清空关键词或
+        // 关闭所在弹层/详情。
+        let ime_weak = cx.weak_entity();
+        let ime_escape = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let consumed = ime_weak
+                .update(cx, |this, cx| {
+                    let mut hit =
+                        crate::ui::field::cancel_input_composition(&this.quick_add, window, cx);
+                    hit |= crate::ui::field::cancel_input_composition(&this.search, window, cx);
+                    hit |= crate::ui::field::cancel_textarea_composition(
+                        &this.comment_input,
+                        window,
+                        cx,
+                    );
+                    hit |= crate::ui::field::cancel_input_composition(
+                        &this.edit_project_title,
+                        window,
+                        cx,
+                    );
+                    hit |=
+                        crate::ui::field::cancel_input_composition(&this.new_project, window, cx);
+                    hit |=
+                        crate::ui::field::cancel_input_composition(&this.detail_title, window, cx);
+                    hit |= crate::ui::field::cancel_textarea_composition(
+                        &this.detail_desc,
+                        window,
+                        cx,
+                    );
+                    hit |= crate::ui::field::cancel_input_composition(
+                        &this.capacity_input,
+                        window,
+                        cx,
+                    );
+                    hit |= crate::ui::field::cancel_input_composition(
+                        &this.components_filter,
+                        window,
+                        cx,
+                    );
+                    hit |= crate::ui::field::cancel_input_composition(&this.password, window, cx);
+                    hit
+                })
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
+        this._subs.push(ime_escape);
+
         // 每日容量预算：回车或失焦解析（空 = 清除预算）并落盘。
         this._subs.push(cx.subscribe_in(
             &this.capacity_input,

@@ -13,7 +13,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
-    KeyDownEvent, Role, SharedString, Window, div, px,
+    KeyDownEvent, Role, SharedString, Subscription, Window, div, px,
 };
 use orbit_core::api::business_api;
 use orbit_core::models::business::{TodoLabel, TodoLabelCreateInput, TodoLabelUpdateInput};
@@ -78,11 +78,28 @@ pub struct LabelManager {
     scroll: ScrollHandle,
     /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
     motion: ModalMotion,
+    /// R84：IME 组合态 Esc 守卫订阅（标签名输入用）。
+    _ime_sub: Option<Subscription>,
 }
 
 impl LabelManager {
     pub fn new(service: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("标签名称"));
+        let weak = cx.weak_entity();
+        let ime_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let consumed = weak
+                .update(cx, |this, cx| {
+                    this.open
+                        && crate::ui::field::cancel_input_composition(&this.title_input, window, cx)
+                })
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
         Self {
             service,
             pool: None,
@@ -97,6 +114,7 @@ impl LabelManager {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             motion: ModalMotion::default(),
+            _ime_sub: Some(ime_sub),
         }
     }
 

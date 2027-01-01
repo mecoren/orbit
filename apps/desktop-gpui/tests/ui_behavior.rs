@@ -2329,3 +2329,85 @@ fn command_palette_keyboard_filters_navigates_executes_and_escape_closes(cx: &mu
     );
     assert!(!cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()));
 }
+
+/// R84：命令面板 IME 组合态（真实 marked text 协议）——组合期间 Enter/↓/Esc 均不越过
+/// 候选上屏：Enter 不执行、↓ 不移动高亮、Esc 只取消组合（unmark）不关闭面板；
+/// 取消组合后 Enter 才执行首条命中命令。
+#[gpui::test]
+fn command_palette_ime_composition_guards_enter_arrows_and_escape(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| PaletteKeyDemo::new(window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let input = cx.update(|_, cx| view.read(cx).palette.read(cx).input_entity());
+
+    // 用 gpui 输入协议写入 marked text（preedit），对应中文输入法候选未上屏阶段。
+    cx.update(|window, cx| {
+        use gpui::EntityInputHandler as _;
+        input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "view", Some(0..4), window, cx);
+        });
+    });
+    assert!(
+        cx.update(|_, cx| input.read(cx).is_composing()),
+        "preedit 应把输入框置入 IME 组合态"
+    );
+
+    // 组合期间 Enter：候选提交，不执行当前高亮命令。
+    cx.simulate_keystrokes("enter");
+    assert!(
+        cx.update(|_, cx| view.read(cx).executed.borrow().is_none()),
+        "组合态回车不得执行命令"
+    );
+    assert!(cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()));
+
+    // 重新打开（清空输入与光标），单独验证组合期间 ↓ / Esc 的守卫：
+    // 真实 IME 回车提交候选后会结束组合态，故重置后重新注入 marked text。
+    cx.update(|window, cx| {
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        use gpui::EntityInputHandler as _;
+        input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "view", Some(0..4), window, cx);
+        });
+    });
+    assert!(
+        cx.update(|_, cx| input.read(cx).is_composing()),
+        "preedit 应重新进入 IME 组合态"
+    );
+
+    // 组合期间 ↓：候选切换，不移动面板高亮。
+    cx.simulate_keystrokes("down");
+
+    // 组合期间 Esc：只取消组合（unmark），面板保持打开。
+    cx.simulate_keystrokes("escape");
+    assert!(
+        cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()),
+        "组合态 Esc 不得关闭命令面板"
+    );
+    assert!(
+        !cx.update(|_, cx| input.read(cx).is_composing()),
+        "Esc 应取消 IME 组合态"
+    );
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // 取消组合后 Enter 执行首条命中（若组合期 ↓ 漏进面板，这里会变成第二条 ViewTable）。
+    let expected = orbit_gpui::views::command_palette::filter_commands("view", &[])[0].command;
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        cx.update(|_, cx| *view.read(cx).executed.borrow()),
+        Some(expected),
+        "取消组合后回车应执行首条命中命令（组合期方向键未移动高亮）"
+    );
+    assert!(
+        !cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()),
+        "执行命令后面板应关闭"
+    );
+}
