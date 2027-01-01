@@ -66,6 +66,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitIconButton
 import cn.wait.orbit.cmp.ui.components.OrbitWindowClass
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.orbitDetailPaneWidth
+import cn.wait.orbit.cmp.ui.components.orbitSwitchReveal
 import cn.wait.orbit.cmp.ui.components.orbitWindowClass
 import cn.wait.orbit.cmp.ui.components.rememberOrbitGlassSource
 import cn.wait.orbit.cmp.ui.components.showCommandPalette
@@ -256,6 +257,9 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
+                                    // R54：宽屏/「更多」模块切换轻过渡（160ms 淡入 + 4dp 上浮，
+                                    // 减弱动态直落；首次组合不播）。分栏内栈深变化不重置 key。
+                                    .orbitSwitchReveal(state.activeModule)
                                     .then(
                                         if (splitDetail != null) {
                                             Modifier.semantics { contentDescription = "任务列表主栏" }

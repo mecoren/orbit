@@ -949,6 +949,13 @@ check('第五十四轮：命令面板键盘导航回归',
   read('composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round54PaletteKeyboardUiTest.kt')
     .includes('arrowKeysNavigateScrollIntoViewAndEnterExecutesSelectedCommand'));
 
+// 第五十四轮：模块切换轻过渡（宽屏 / 「更多」模块；与 GPUI switch_reveal 同档）
+check('第五十四轮：模块切换轻过渡',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt')
+    .includes('orbitSwitchReveal(state.activeModule)') &&
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMotionPrimitives.kt')
+    .includes('fun Modifier.orbitSwitchReveal('));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);

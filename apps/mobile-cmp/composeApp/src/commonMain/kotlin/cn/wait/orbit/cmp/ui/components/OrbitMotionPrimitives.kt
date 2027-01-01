@@ -370,6 +370,37 @@ fun Modifier.orbitDirectionalReveal(
 }
 
 /**
+ * 模块切换轻过渡（第五十四轮）：宽屏 / 「更多」模块切换时新内容 160ms 淡入 + 4dp 上浮
+ * （与 GPUI `switch_reveal` 同档：起始不透明度 0.60），首次组合直落终态、减弱动态直落终态；
+ * 只作用绘制层位移与透明度，不改布局与语义。
+ */
+@Composable
+fun Modifier.orbitSwitchReveal(revealKey: Any?): Modifier {
+    val reduce = LocalOrbitReduceMotion.current
+    val progress = remember(revealKey) { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    val spec = orbitTween(OrbitMotion.fast, OrbitMotion.decelerate)
+    LaunchedEffect(revealKey, reduce) {
+        if (!initialized) {
+            initialized = true
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (reduce) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(1f, spec)
+        }
+    }
+    return this.graphicsLayer {
+        val p = progress.value
+        alpha = if (p >= 1f) 1f else 0.60f + 0.40f * p
+        translationY = (1f - p) * 4.dp.toPx()
+    }
+}
+
+/**
  * 居中浮层进出场原语（第四十九轮：命令面板 / 快捷键帮助）。
  *
  * 挂载播淡入 + 轻微上浮缩放（仅绘制层 `graphicsLayer`，不触发逐帧重组）；
