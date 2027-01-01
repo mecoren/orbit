@@ -188,6 +188,29 @@ class Round57CloudSyncTest {
     }
 
     @Test
+    fun rekeyRejectsShortNewPasswordWithoutTouchingCloud() = runBlocking {
+        val fake = FakeWebDavServer57()
+        try {
+            val repo = OrbitRepository(SyncHardeningStorage())
+            repo.setSyncPassword("old-pass-123")
+            repo.createTask(TaskDraft(title = "短密码"))
+            val config = fake.config()
+            repo.updateSettings { it.copy(syncConfig = config) }
+            val service = CloudSyncService(repo)
+
+            val error = assertFailsWith<IllegalStateException> {
+                service.changePasswordAndRekey("old-pass-123", "123")
+            }
+            assertTrue(error.message.orEmpty().contains("至少 6 位"), "应给出新密码长度提示：${error.message}")
+            assertNull(fake.stored, "校验失败不应触碰云端")
+            repo.lockSyncPassword()
+            assertTrue(repo.unlockSyncPassword("old-pass-123"), "本机原密码应保持不变")
+        } finally {
+            fake.stop()
+        }
+    }
+
+    @Test
     fun rekeySuccessUploadsCiphertextForNewPassword() = runBlocking {
         val fake = FakeWebDavServer57()
         try {

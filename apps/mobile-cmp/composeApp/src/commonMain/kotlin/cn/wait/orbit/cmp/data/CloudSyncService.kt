@@ -103,6 +103,7 @@ class CloudSyncService(private val repo: OrbitRepository) {
     ): String = runGate.withLock {
         val oldMeta = repo.settings.syncCrypto
         if (!repo.verifySyncPassword(oldPassword)) error("当前同步密码错误")
+        if (newPassword.length < 6) error("新同步密码至少 6 位")
         val config = repo.settings.syncConfig
         if (config.serverUrl.isBlank()) {
             if (!repo.changeSyncPassword(oldPassword, newPassword)) error("当前同步密码错误")

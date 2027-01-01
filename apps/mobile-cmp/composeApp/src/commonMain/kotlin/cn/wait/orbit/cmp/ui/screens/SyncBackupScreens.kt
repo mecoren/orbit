@@ -178,7 +178,11 @@ fun SyncSettingsScreen(state: OrbitAppState) {
                             .takeIf { it >= 0 } ?: intervalOptions.size
                         OrbitGlassDropdownPreference(
                             title = "同步间隔",
-                            items = intervalLabels + "${effectiveInterval} 分钟",
+                            items = if (intervalIndex == intervalOptions.size) {
+                                intervalLabels + "${effectiveInterval} 分钟"
+                            } else {
+                                intervalLabels
+                            },
                             selectedIndex = intervalIndex,
                             enabled = config.autoSyncEnabled,
                             onSelectedIndexChange = { index ->
