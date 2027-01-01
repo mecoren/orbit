@@ -336,6 +336,7 @@ fun showDatePicker(
         fun jump(delta: Int) {
             if (zoom == 1) {
                 year += delta
+                decadeStart = (year / 10) * 10
                 return
             }
             var m = month + delta
@@ -366,7 +367,10 @@ fun showDatePicker(
                         1 -> "$year 年"
                         else -> "$decadeStart – ${decadeStart + 11}"
                     },
-                    modifier = Modifier.weight(1f).clickable { zoom = (zoom + 1) % 3 },
+                    modifier = Modifier.weight(1f).clickable {
+                        zoom = (zoom + 1) % 3
+                        if (zoom == 2) decadeStart = (year / 10) * 10
+                    },
                     color = OrbitTheme.colors.titleText,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
