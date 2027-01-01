@@ -3006,6 +3006,7 @@ impl OrbitApp {
             Command::ViewKanban => self.set_view_mode(ViewMode::Kanban, cx),
             Command::ViewCalendar => self.set_view_mode(ViewMode::Calendar, cx),
             Command::ViewMatrix => self.set_view_mode(ViewMode::Matrix, cx),
+            Command::ViewLogbook => self.open_logbook(cx),
             Command::PageTodo => self.switch_page(Page::Todo, cx),
             Command::PageStats => self.switch_page(Page::Stats, cx),
             Command::PageTrash => self.switch_page(Page::Trash, cx),

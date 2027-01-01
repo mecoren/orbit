@@ -5519,8 +5519,8 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     };
     assert_eq!(
         Command::ALL.len(),
-        36,
-        "命令面板 36 条（R80 新增清除列表筛选；R79 新增切换减弱动态效果）"
+        37,
+        "命令面板 37 条（R81 新增完成历史；R80 新增清除列表筛选；R79 新增切换减弱动态效果）"
     );
     let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
     ids.sort_unstable();
@@ -5559,6 +5559,20 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
             .map(|item| item.command),
         Some(Command::ClearFilters),
         "英文关键词应命中清除列表筛选命令"
+    );
+    assert_eq!(
+        filter_commands("完成历史", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::ViewLogbook),
+        "搜索「完成历史」应命中完成历史命令"
+    );
+    assert_eq!(
+        filter_commands("logbook", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::ViewLogbook),
+        "英文关键词应命中完成历史命令"
     );
     let label_hit = fuzzy_match("切视", "切换到列表视图", "").expect("标签子序列命中");
     assert_eq!(label_hit.label_ranges.len(), 2);
