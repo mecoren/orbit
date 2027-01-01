@@ -989,6 +989,10 @@ check('第五十六轮：Esc 单一归属与弹层层栈',
   r56DesktopMain.includes('PendingShortcuts.emit(AppShortcut.BACK)') &&
   !r56DesktopMain.includes('event.key == Key.Escape -> AppShortcut.BACK') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56OverlayEscapeUiTest.kt')));
+check('第五十六轮：保存筛选器绝对日期按所选年月日与相对窗口独立',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt')
+    .includes('kotlinx.datetime.LocalDate(pickerYear, pickerMonth, day).epochDay()') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56SavedFilterDateUiTest.kt')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'

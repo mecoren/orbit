@@ -443,9 +443,19 @@ private fun showFilterEditor(
                 OrbitMonthGrid(
                     year = pickerYear,
                     month = pickerMonth,
-                    selectedDay = conditions.dateFor(field)?.let { dateFromEpochDay(epochDayOfMillis(it)).day },
+                    selectedDay =
+                        conditions.dateFor(field)?.let { dateFromEpochDay(epochDayOfMillis(it)) }
+                            ?.takeIf { it.year == pickerYear && it.month.number == pickerMonth }
+                            ?.day,
                     onSelectDay = { day ->
-                        conditions = conditions.withDate(field, epochDayStartMillis(day)).copy(dueWithinDays = null)
+                        val picked = kotlinx.datetime.LocalDate(pickerYear, pickerMonth, day).epochDay()
+                        val next = conditions.withDate(field, epochDayStartMillis(picked))
+                        conditions =
+                            if (field == FilterDateField.DUE_FROM || field == FilterDateField.DUE_UNTIL) {
+                                next.copy(dueWithinDays = null)
+                            } else {
+                                next
+                            }
                         pickerField = null
                     },
                 )
