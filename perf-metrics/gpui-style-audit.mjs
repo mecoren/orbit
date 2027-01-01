@@ -868,6 +868,14 @@ ok(
     /filter_commands\("review center"/.test(pureLogic),
 );
 
+// ── R83：命令面板/全局搜索 IME 组合态 Enter 不执行选中项 + 键盘主路径用例 ──────────
+ok(
+  "R83 命令面板/全局搜索 IME 组合态回车不触发执行",
+  /self\.input\.read\(cx\)\.is_composing\(\)/.test(read("views/command_palette.rs")) &&
+    /self\.input\.read\(cx\)\.is_composing\(\)/.test(read("views/search.rs")) &&
+    /command_palette_keyboard_filters_navigates_executes_and_escape_closes/.test(uiBehavior),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

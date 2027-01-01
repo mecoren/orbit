@@ -4,6 +4,7 @@
 //! （gpui 的 KeyboardClickEvent 路径），其它键不得触发。
 
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -17,7 +18,7 @@ use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuHostGlobal, MenuItem};
 use orbit_gpui::ui::modal::ModalClose as _;
 use orbit_gpui::ui::splitter::{self, ResizeGuide, SplitPointer, SplitPreview, SplitSide};
 use orbit_gpui::ui::widgets::{self, ButtonKind};
-use orbit_gpui::views::command_palette::CommandPalette;
+use orbit_gpui::views::command_palette::{Command, CommandEvent, CommandPalette};
 use orbit_gpui::views::date_picker::{DatePicker, DatePickerEvent};
 
 struct CounterView {
@@ -2232,4 +2233,99 @@ fn date_picker_modal_leave_window_and_reentry(cx: &mut TestAppContext) {
 
     orbit_gpui::theme::set_reduced_motion_override(None);
     cx.update(|_, cx| cx.set_reduce_motion(false));
+}
+
+/// 命令面板键盘主路径宿主：捕获 `CommandEvent::Execute`。
+struct PaletteKeyDemo {
+    palette: Entity<CommandPalette>,
+    executed: Rc<RefCell<Option<Command>>>,
+    _sub: Subscription,
+}
+
+impl PaletteKeyDemo {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let palette = cx.new(|cx| CommandPalette::new(window, cx));
+        let executed = Rc::new(RefCell::new(None));
+        let sink = executed.clone();
+        let sub = cx.subscribe(&palette, move |_, _, event: &CommandEvent, _| {
+            if let CommandEvent::Execute(command) = event {
+                *sink.borrow_mut() = Some(*command);
+            }
+        });
+        Self {
+            palette,
+            executed,
+            _sub: sub,
+        }
+    }
+}
+
+impl Render for PaletteKeyDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().relative().size_full().child(self.palette.clone())
+    }
+}
+
+/// R83：命令面板键盘主路径——输入关键词过滤 → Enter 执行并关闭；↓ 移动高亮；Esc 关闭不执行。
+#[gpui::test]
+fn command_palette_keyboard_filters_navigates_executes_and_escape_closes(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| PaletteKeyDemo::new(window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()));
+
+    // 输入「review center」唯一命中打开回顾中心命令。
+    for key in [
+        "r", "e", "v", "i", "e", "w", "space", "c", "e", "n", "t", "e", "r",
+    ] {
+        cx.simulate_keystrokes(key);
+    }
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        cx.update(|_, cx| *view.read(cx).executed.borrow()),
+        Some(Command::ReviewCenter),
+        "输入关键词后回车应执行命中的打开回顾中心命令"
+    );
+    assert!(
+        !cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()),
+        "执行命令后面板应关闭"
+    );
+
+    // 重新打开：输入「view」命中多条视图命令，↓ 跳到第二条（ViewTable）后回车执行。
+    cx.update(|window, cx| {
+        *view.read(cx).executed.borrow_mut() = None;
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    for key in ["v", "i", "e", "w"] {
+        cx.simulate_keystrokes(key);
+    }
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        cx.update(|_, cx| *view.read(cx).executed.borrow()),
+        Some(Command::ViewTable),
+        "↓ 应移动高亮到第二条视图命令（ViewTable）并由回车执行"
+    );
+
+    // 重新打开：无用关键词 + Esc 关闭且不执行任何命令。
+    cx.update(|window, cx| {
+        *view.read(cx).executed.borrow_mut() = None;
+        let palette = view.read(cx).palette.clone();
+        palette.update(cx, |palette, cx| palette.open(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("z");
+    cx.simulate_keystrokes("escape");
+    assert!(
+        cx.update(|_, cx| view.read(cx).executed.borrow().is_none()),
+        "Esc 不得执行任何命令"
+    );
+    assert!(!cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()));
 }

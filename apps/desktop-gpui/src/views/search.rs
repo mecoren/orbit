@@ -477,6 +477,10 @@ impl SearchOverlay {
             let control = event.keystroke.modifiers.control;
             let handled = if control && key == "enter" {
                 this.update(&mut *cx, |this, cx| {
+                    // R83：IME 组合期间不把 Ctrl/Cmd+Enter 当作「查看全部」。
+                    if this.input.read(cx).is_composing() {
+                        return false;
+                    }
                     this.show_all_in_list(cx);
                     true
                 })
@@ -602,6 +606,10 @@ impl SearchOverlay {
                 true
             }
             "enter" => {
+                // R83：输入法组合期间的回车属于候选提交（is_composing），不得打开/完成选中结果。
+                if self.input.read(cx).is_composing() {
+                    return false;
+                }
                 self.activate_selected(window, cx);
                 true
             }
