@@ -145,6 +145,9 @@ function checkSourceGuards() {
     if (!queries.includes("snapshot.next_overdue_boundary_after(now_ms)")) {
       errors.push("app/queries.rs 逾期边界推进未走 Snapshot::next_overdue_boundary_after（必须用 due_counts O(log N)）");
     }
+    if (!queries.includes("snapshot.project(id)")) {
+      errors.push("app/queries.rs 选中项目标题/颜色未走 Snapshot::project（必须用 project_by_id O(1)）");
+    }
     if (/logic::next_overdue_boundary/.test(queries)) {
       errors.push("app/queries.rs 仍在调用 logic::next_overdue_boundary 全表扫描");
     }
@@ -188,6 +191,17 @@ function checkSourceGuards() {
           `${path.relative(ROOT, file)} 存在全表线性任务扫描（按 id 查找应走 Snapshot::task O(1)）`,
         );
       }
+      // R82：项目按 id 查找必须走 Snapshot::project（project_by_id O(1)），标签走 label_map_shared。
+      if (/projects\s*\.iter\(\)\s*\.(find|position|any)\(\s*\|[^|]*\|\s*[A-Za-z_]\w*\.id\s*==/.test(code)) {
+        errors.push(
+          `${path.relative(ROOT, file)} 存在线性项目 id 扫描（按 id 查找应走 Snapshot::project O(1)）`,
+        );
+      }
+      if (/labels\s*\.iter\(\)\s*\.find\(\s*\|[^|]*\|\s*[A-Za-z_]\w*\.id\s*==/.test(code)) {
+        errors.push(
+          `${path.relative(ROOT, file)} 存在线性标签 id 扫描（按 id 查找应走 label_map_shared O(1)）`,
+        );
+      }
     }
   } catch (error) {
     errors.push(`源码守卫读不到 app/queries.rs: ${error.message}`);
@@ -222,6 +236,9 @@ function checkSourceGuards() {
       "pub fn next_overdue_boundary_after",
       "due_counts",
       ".range((Bound::Excluded(now_ms), Bound::Unbounded))",
+      "project_by_id: ProjectIdMap",
+      "pub fn project(&self, id: i64)",
+      "project_by_id.insert",
     ]) {
       if (!service.includes(required)) {
         errors.push(`service.rs 缺少索引接线 ${required}`);

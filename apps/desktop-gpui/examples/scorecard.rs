@@ -543,6 +543,58 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         }
         median(&mut runs)
     };
+    // 项目按 id 查找（R82）：全表 projects.iter().find 最坏情形（表尾命中）vs 快照 project_by_id 下标表 O(1)。
+    let project_base_id = 800_000_000_i64;
+    let project_now_ms = Local::now().timestamp_millis();
+    for offset in 0..tasks {
+        local_snapshot
+            .insert_project_local(synthetic_project(project_base_id + offset, project_now_ms));
+    }
+    let project_lookup_id = local_snapshot
+        .projects
+        .last()
+        .expect("snapshot projects")
+        .id;
+    assert_eq!(
+        local_snapshot
+            .projects
+            .iter()
+            .find(|project| project.id == project_lookup_id)
+            .map(|project| project.id),
+        local_snapshot
+            .project(project_lookup_id)
+            .map(|project| project.id),
+        "project 查找必须与线性扫描逐项一致"
+    );
+    let project_lookup_scan_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let found = local_snapshot
+                .projects
+                .iter()
+                .find(|project| project.id == project_lookup_id)
+                .map_or(0, |project| project.id);
+            black_box(found);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        median(&mut runs)
+    };
+    let project_lookup_indexed_ms = {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let mut acc = 0i64;
+            for _ in 0..1000 {
+                acc += local_snapshot
+                    .project(project_lookup_id)
+                    .map_or(0, |project| project.id);
+            }
+            black_box(acc);
+            runs.push(started.elapsed().as_secs_f64() * 1000.0 / 1000.0);
+        }
+        median(&mut runs)
+    };
     let now_ms = Local::now().timestamp_millis();
     let base_id = 900_000_000_i64 + tasks;
     let mut local_create_ms = Vec::new();
@@ -1087,6 +1139,14 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         json!(round_precise(overdue_boundary_indexed_ms, 7)),
     );
     out.insert(
+        "projectLookupScanMs".into(),
+        json!(round_precise(project_lookup_scan_ms, 4)),
+    );
+    out.insert(
+        "projectLookupIndexedMs".into(),
+        json!(round_precise(project_lookup_indexed_ms, 7)),
+    );
+    out.insert(
         "taskCreateMs".into(),
         json!(round_ms(median(&mut create_ms))),
     );
@@ -1228,6 +1288,27 @@ fn synthetic_task(
         is_deleted: 0,
         created_at: now_ms,
         updated_at: now_ms,
+    }
+}
+
+fn synthetic_project(id: i64, now_ms: i64) -> orbit_core::models::business::TodoProject {
+    orbit_core::models::business::TodoProject {
+        id,
+        uuid: format!("proj-{id}"),
+        title: format!("项目 {id}"),
+        description: None,
+        hex_color: "#3B82F6".to_string(),
+        sort_order: id as f64,
+        parent_uuid: None,
+        review_interval_days: None,
+        review_last_at: None,
+        review_snooze_until: None,
+        is_archived: 0,
+        is_deleted: 0,
+        created_at: now_ms,
+        updated_at: now_ms,
+        deleted_at: None,
+        version: 1,
     }
 }
 

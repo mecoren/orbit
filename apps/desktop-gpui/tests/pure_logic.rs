@@ -6965,3 +6965,86 @@ fn snapshot_overdue_boundary_matches_linear_scan_across_local_writes() {
     assert_eq!(snapshot.next_overdue_boundary_after(100), None);
     assert_matches(&snapshot);
 }
+
+/// R82：本地项目夹具（活跃/归档、排序位由参数指定）。
+fn local_project(
+    id: i64,
+    archived: i32,
+    sort_order: f64,
+) -> orbit_core::models::business::TodoProject {
+    orbit_core::models::business::TodoProject {
+        id,
+        uuid: format!("proj-{id}"),
+        title: format!("项目-{id}"),
+        description: None,
+        hex_color: "#3B82F6".into(),
+        sort_order,
+        parent_uuid: None,
+        review_interval_days: None,
+        review_last_at: None,
+        review_snooze_until: None,
+        is_archived: archived,
+        is_deleted: 0,
+        created_at: id,
+        updated_at: id,
+        deleted_at: None,
+        version: 1,
+    }
+}
+
+/// R82：快照项目索引（project_by_id 下标表）与线性扫描逐项一致：
+/// 本地新建（归档不入活跃表）/替换（改名/重排/归档切换）后查找结果与排序逐项一致。
+#[test]
+fn snapshot_project_lookup_matches_linear_scan_across_local_writes() {
+    let mut snapshot = orbit_gpui::service::Snapshot::default();
+    let assert_matches = |snapshot: &orbit_gpui::service::Snapshot| {
+        for id in [3_i64, 5, 8, 13, 404] {
+            let expected = snapshot
+                .projects
+                .iter()
+                .find(|project| project.id == id)
+                .map(|project| project.id);
+            assert_eq!(
+                snapshot.project(id).map(|project| project.id),
+                expected,
+                "Snapshot::project 必须与线性扫描逐项一致（id={id}）"
+            );
+        }
+    };
+    snapshot.insert_project_local(local_project(5, 0, 5.0));
+    snapshot.insert_project_local(local_project(3, 0, 3.0));
+    snapshot.insert_project_local(local_project(8, 1, 8.0));
+    assert_matches(&snapshot);
+    assert!(snapshot.project(8).is_none(), "归档项目不进活跃项目索引");
+    assert!(snapshot.project(404).is_none());
+
+    // 替换：同序改名后索引仍指向同一项目。
+    let mut edited = snapshot.project(5).cloned().expect("project 5");
+    edited.title = "改名后的项目".into();
+    snapshot.update_project_local(edited);
+    assert_eq!(
+        snapshot.project(5).map(|project| project.title.as_str()),
+        Some("改名后的项目")
+    );
+    assert_matches(&snapshot);
+
+    // 替换：sort_order 前移触发重排（下标整体位移）后索引仍逐项一致。
+    let mut moved = snapshot.project(3).cloned().expect("project 3");
+    moved.sort_order = 99.0;
+    snapshot.update_project_local(moved);
+    assert_eq!(snapshot.projects.last().map(|p| p.id), Some(3));
+    assert_matches(&snapshot);
+
+    // 替换：归档切换后活跃表移除、归档表插入，索引不再命中。
+    let mut archived = snapshot.project(5).cloned().expect("project 5");
+    archived.is_archived = 1;
+    snapshot.update_project_local(archived);
+    assert!(snapshot.project(5).is_none());
+    assert!(snapshot.archived_projects.iter().any(|p| p.id == 5));
+    assert_matches(&snapshot);
+
+    // 新建尾插：索引随插入顺序可取。
+    snapshot.insert_project_local(local_project(13, 0, 13.0));
+    assert_eq!(snapshot.project(13).map(|project| project.id), Some(13));
+    assert_matches(&snapshot);
+}

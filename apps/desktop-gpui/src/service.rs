@@ -202,6 +202,9 @@ pub struct Snapshot {
     /// 任务 id → 快照下标（后台装载时建好，UI 线程不再扫全量）。
     /// R80：i64 键走轻量 `GramHasher`（受控内部 id，非对抗输入），按 id 查找不承受 SipHash。
     pub task_by_id: std::sync::Arc<TaskIdMap>,
+    /// 活跃项目 id → `projects` 下标（R82：按 id 取项目 O(1)，替代热路径线性扫描）。
+    /// 装载时一次建好；本地新建项目尾插追加、替换/归档重排后重建。
+    pub project_by_id: ProjectIdMap,
     /// 关键词倒排索引（title + description 二元组；派生结构，不持久化/不进同步）。
     /// 懒构建：首次 ≥2 字符关键词查询时才构建，未使用搜索的会话零额外内存/启动成本；
     /// 已构建后本地增删改按 id 增量维护。
@@ -265,6 +268,9 @@ pub type TaskIdMap = std::collections::HashMap<
     std::hash::BuildHasherDefault<crate::search_index::GramHasher>,
 >;
 
+/// 活跃项目 id → `projects` 下标映射（R82：与任务同款轻量哈希）。
+pub type ProjectIdMap = TaskIdMap;
+
 impl Snapshot {
     /// 「我的一天」「计划内」两档计数（侧栏八宫格热路径）：
     /// 同日直接读装载/写路径增量维护的字段（O(1)、零分配）；跨日或未初始化时
@@ -284,6 +290,24 @@ impl Snapshot {
     pub fn task(&self, id: i64) -> Option<&TodoTaskListItem> {
         let index = *self.task_by_id.get(&id)?;
         self.tasks.get(index)
+    }
+
+    /// 按 id 取活跃项目（R82：走快照 `project_by_id` 下标表 O(1)）。
+    ///
+    /// 与 `projects.iter().find(|project| project.id == id)` 逐项等价：下标表在装载与
+    /// 本地新建/替换项目路径同步维护（`project_by_id.get` 后回 `projects.get` 并校验 id）。
+    pub fn project(&self, id: i64) -> Option<&TodoProject> {
+        let index = self.project_index(id)?;
+        self.projects.get(index)
+    }
+
+    /// 按 id 取活跃项目在 `projects` 中的下标（R82：写路径移除/替换前定位，O(1)）。
+    pub fn project_index(&self, id: i64) -> Option<usize> {
+        let index = *self.project_by_id.get(&id)?;
+        self.projects
+            .get(index)
+            .filter(|project| project.id == id)
+            .map(|_| index)
     }
 
     fn push_local_change(&mut self, old: Option<TodoTaskListItem>, new: Option<TodoTaskListItem>) {
@@ -708,7 +732,10 @@ impl Snapshot {
         if project.is_archived != 0 {
             self.archived_projects.insert(0, project);
         } else {
+            let index = self.projects.len();
+            let id = project.id;
             self.projects.push(project);
+            self.project_by_id.insert(id, index);
         }
     }
 
@@ -794,6 +821,12 @@ impl Snapshot {
                 })
                 .unwrap_or(self.projects.len());
             self.projects.insert(pos, project);
+        }
+        // 重排/归档切换后下标整体位移，按当前活跃项目重建索引（项目数量级小，O(P)）。
+        self.project_by_id.clear();
+        self.project_by_id.reserve(self.projects.len());
+        for (index, item) in self.projects.iter().enumerate() {
+            self.project_by_id.insert(item.id, index);
         }
     }
 }
@@ -1163,6 +1196,11 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         .next()
         .map(|(due, _)| *due);
     let task_by_id = std::sync::Arc::new(task_by_id);
+    let mut project_by_id =
+        ProjectIdMap::with_capacity_and_hasher(projects.len(), Default::default());
+    for (index, project) in projects.iter().enumerate() {
+        project_by_id.insert(project.id, index);
+    }
     crate::startup_trace("snapshot_post_done");
     Ok(Snapshot {
         // 「全部任务」= 未完成 + 已完成。只算未完成会让完成率算出
@@ -1183,6 +1221,7 @@ pub async fn load_snapshot(pool: &SqlitePool) -> Result<Snapshot, String> {
         ungrouped_undone,
         tasks,
         task_by_id,
+        project_by_id,
         search_index: std::cell::RefCell::new(None),
         next_overdue_ms,
         due_counts,

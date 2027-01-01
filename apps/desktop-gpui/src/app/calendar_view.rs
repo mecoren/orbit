@@ -1827,9 +1827,7 @@ impl OrbitApp {
             .project_id
             .and_then(|id| {
                 snapshot
-                    .projects
-                    .iter()
-                    .find(|project| project.id == id)
+                    .project(id)
                     .map(|project| project_color(&project.hex_color))
             })
             .unwrap_or_else(|| Palette::current(cx).accent);

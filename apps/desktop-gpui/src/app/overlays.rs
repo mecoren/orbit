@@ -738,9 +738,10 @@ impl OrbitApp {
         let parent_entity = cx.entity().downgrade();
         let self_id = state.id;
         let current_parent = state.parent_uuid.clone();
-        let self_uuid = snapshot_projects
-            .iter()
-            .find(|project| project.id == self_id)
+        let self_uuid = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.project(self_id))
             .map(|project| project.uuid.as_str());
         let mut excluded: std::collections::HashSet<&str> = std::collections::HashSet::new();
         if let Some(root) = self_uuid {

@@ -1465,13 +1465,8 @@ impl OrbitApp {
             logic::LogbookProject::Project(id) => self
                 .snapshot
                 .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .projects
-                        .iter()
-                        .find(|project| project.id == id)
-                        .map(|project| project.title.clone())
-                })
+                .and_then(|snapshot| snapshot.project(id))
+                .map(|project| project.title.clone())
                 .unwrap_or_else(|| "项目".to_string()),
         };
         // 触发钮文字限长，避免超长项目名撑破筛选条；完整名称在下拉项与 tooltip 中可见。

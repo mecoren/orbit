@@ -416,15 +416,9 @@ impl OrbitApp {
         }
         if let Some(label_id) = self.label_filter {
             let name = self
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| {
-                    snapshot
-                        .labels
-                        .iter()
-                        .find(|label| label.id == label_id)
-                        .map(|label| label.title.clone())
-                })
+                .label_map_shared()
+                .get(&label_id)
+                .map(|(title, _)| title.to_string())
                 .unwrap_or_else(|| "标签".to_string());
             filter_parts.push(format!("标签 {name}"));
         }
