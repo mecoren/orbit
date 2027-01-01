@@ -743,6 +743,16 @@ impl OrbitApp {
         );
         cx.notify();
     }
+    /// 命令面板「完成历史」：切到待办页的已完成快捷视图（Logbook 表格账本）。
+    pub(super) fn open_logbook(&mut self, cx: &mut Context<Self>) {
+        self.selection = Selection::QuickView(QuickView::Done);
+        self.remember_selection();
+        self.active_filter = None;
+        self.page = Page::Todo;
+        self.dismiss_details(cx);
+        self.sync_views(cx);
+        cx.notify();
+    }
     /// 命令面板「清除列表筛选」：重置已应用筛选器、状态/优先级/标签工具栏筛选与 Logbook 过滤。
     ///
     /// 只清筛选不改视图/排序/关键词；无筛选可清时仍保持幂等并提示。

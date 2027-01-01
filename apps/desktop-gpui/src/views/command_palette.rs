@@ -48,6 +48,7 @@ pub enum Command {
     ViewKanban,
     ViewCalendar,
     ViewMatrix,
+    ViewLogbook,
     PageTodo,
     PageStats,
     PageTrash,
@@ -77,7 +78,7 @@ pub enum Command {
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 36] = [
+    pub const ALL: [Command; 37] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
@@ -91,6 +92,7 @@ impl Command {
         Command::ViewKanban,
         Command::ViewCalendar,
         Command::ViewMatrix,
+        Command::ViewLogbook,
         Command::PageTodo,
         Command::PageStats,
         Command::PageTrash,
@@ -130,6 +132,7 @@ impl Command {
             Self::ViewKanban => "view_kanban",
             Self::ViewCalendar => "view_calendar",
             Self::ViewMatrix => "view_matrix",
+            Self::ViewLogbook => "view_logbook",
             Self::PageTodo => "page_todo",
             Self::PageStats => "page_stats",
             Self::PageTrash => "page_trash",
@@ -178,7 +181,8 @@ impl Command {
             | Self::ViewTable
             | Self::ViewKanban
             | Self::ViewCalendar
-            | Self::ViewMatrix => "视图",
+            | Self::ViewMatrix
+            | Self::ViewLogbook => "视图",
             Self::PageTodo
             | Self::PageStats
             | Self::PageTrash
@@ -219,6 +223,7 @@ impl Command {
             Self::ViewKanban => "切换到看板视图",
             Self::ViewCalendar => "切换到日历视图",
             Self::ViewMatrix => "切换到四象限",
+            Self::ViewLogbook => "完成历史",
             Self::PageTodo => "打开待办",
             Self::PageStats => "打开统计",
             Self::PageTrash => "打开回收站",
@@ -261,6 +266,7 @@ impl Command {
             Self::ViewKanban => "view kanban board",
             Self::ViewCalendar => "view calendar",
             Self::ViewMatrix => "view matrix quadrant",
+            Self::ViewLogbook => "logbook done history 完成历史 已完成 回顾",
             Self::PageTodo => "todo page",
             Self::PageStats => "stats statistics",
             Self::PageTrash => "trash page",

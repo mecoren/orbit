@@ -420,8 +420,8 @@ ok(
   );
 }
 ok(
-  "命令面板 2.0（模糊匹配/跨会话记忆/36 命令/设置分区直达）",
-  /pub const ALL: \[Command; 36\]/.test(read("views/command_palette.rs")) &&
+  "命令面板 2.0（模糊匹配/跨会话记忆/37 命令/设置分区直达）",
+  /pub const ALL: \[Command; 37\]/.test(read("views/command_palette.rs")) &&
     /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
     /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
     /set_recent_commands/.test(read("views/command_palette.rs")) &&
@@ -834,6 +834,17 @@ ok(
     /snapshot\.next_overdue_boundary_after\(now_ms\)/.test(read("app/queries.rs")) &&
     !/logic::next_overdue_boundary/.test(read("app/queries.rs")) &&
     /snapshot_overdue_boundary_matches_linear_scan_across_local_writes/.test(pureLogic),
+);
+
+// ── R81：完成历史命令 + 侧栏选中行底色淡入 ───────────────────────────────
+ok(
+  "R81 完成历史命令 + 侧栏选中行底色淡入过渡",
+  /Self::ViewLogbook => "view_logbook"/.test(read("views/command_palette.rs")) &&
+    /Command::ViewLogbook => self\.open_logbook\(cx\)/.test(app) &&
+    /fn open_logbook\(/.test(read("app/navigation.rs")) &&
+    /nav-row-hl-/.test(read("ui/shell.rs")) &&
+    /Animation::new\(fade_ms\)/.test(read("ui/shell.rs")) &&
+    /filter_commands\("logbook"/.test(pureLogic),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

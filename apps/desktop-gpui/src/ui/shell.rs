@@ -350,7 +350,29 @@ pub fn nav_row(
         .cursor_pointer()
         .role(Role::Button)
         .aria_label(label.clone())
-        .hover(move |style| style.bg(hover_bg).text_color(fg))
+        .hover(move |style| style.bg(hover_bg).text_color(fg));
+    if active {
+        // R81：选中态底色 120ms 淡入（与命令面板 R79 / 搜索 R80 同源；减弱动效 duration=0 直接落位）。
+        // 用侧栏底色覆盖层从实心淡出，终帧 opacity=0 → 静态像素与旧版一致。
+        let fade_ms = super::motion::duration(std::time::Duration::from_millis(120));
+        let cover = palette.background;
+        row = row.child(
+            div()
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .right(px(0.))
+                .bottom(px(0.))
+                .rounded(px(crate::theme::radius_control()))
+                .bg(cover)
+                .with_animation(
+                    ElementId::Name(format!("nav-row-hl-{bounds_key}").into()),
+                    Animation::new(fade_ms),
+                    |el, delta| el.opacity(1. - delta),
+                ),
+        );
+    }
+    row = row
         .child(widgets::icon(icon_path, ICON_MD, icon_color))
         .child(
             div()
