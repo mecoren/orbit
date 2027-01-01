@@ -912,6 +912,14 @@ ok(
     /edit\.busy = true/.test(read("app/writes.rs")) &&
     /"edit-project-save"[\s\S]{0,120}state\.busy/.test(read("app/overlays.rs")),
 );
+ok(
+  "R85 评论弹层空内容内联提示 + 保存在途守卫",
+  /comment_saving: bool/.test(app) &&
+    /if self\.comment_saving/.test(read("app/writes.rs")) &&
+    /请输入评论内容/.test(read("app/writes.rs")) &&
+    /comment_error\.take\(\)\.is_some\(\)/.test(app) &&
+    /"comment-save"[\s\S]{0,140}self\.comment_saving/.test(read("app/overlays.rs")),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

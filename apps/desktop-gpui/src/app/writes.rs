@@ -1659,13 +1659,21 @@ impl OrbitApp {
         let Some(task_id) = self.comment_target else {
             return;
         };
+        if self.comment_saving {
+            return;
+        }
         let content = self.comment_input.read(cx).value().trim().to_string();
         if content.is_empty() {
+            self.comment_error = Some("请输入评论内容".into());
+            cx.notify();
             return;
         }
         let Some(pool) = self.db.clone() else {
             return;
         };
+        self.comment_saving = true;
+        self.comment_error = None;
+        cx.notify();
         let handle = self.service.handle();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -1674,15 +1682,16 @@ impl OrbitApp {
             match result.unwrap_or_else(|error| Err(error.to_string())) {
                 Ok(()) => {
                     this.update(cx, |this, cx| {
+                        this.comment_saving = false;
                         this.close_comment(cx);
-                        this.notice = Some("评论已添加".into());
                         this.reload(cx);
                     })
                     .ok();
                 }
                 Err(error) => {
                     this.update(cx, |this, cx| {
-                        this.notice = Some(format!("评论保存失败：{error}").into());
+                        this.comment_saving = false;
+                        this.comment_error = Some(format!("评论保存失败：{error}").into());
                         cx.notify();
                     })
                     .ok();
