@@ -20,6 +20,7 @@ use orbit_gpui::ui::splitter::{self, ResizeGuide, SplitPointer, SplitPreview, Sp
 use orbit_gpui::ui::widgets::{self, ButtonKind};
 use orbit_gpui::views::command_palette::{Command, CommandEvent, CommandPalette};
 use orbit_gpui::views::date_picker::{DatePicker, DatePickerEvent};
+use orbit_gpui::views::search::{SearchEvent, SearchOverlay};
 
 struct CounterView {
     clicks: Rc<Cell<usize>>,
@@ -2410,4 +2411,87 @@ fn command_palette_ime_composition_guards_enter_arrows_and_escape(cx: &mut TestA
         !cx.update(|_, cx| view.read(cx).palette.read(cx).is_open()),
         "执行命令后面板应关闭"
     );
+}
+
+/// 全局搜索浮层宿主：捕获 SearchEvent 供断言。
+struct SearchImeDemo {
+    overlay: Entity<SearchOverlay>,
+    closed_events: Rc<Cell<usize>>,
+    _sub: Subscription,
+}
+
+impl SearchImeDemo {
+    fn new(service: tokio::runtime::Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let overlay = cx.new(|cx| SearchOverlay::new(service, false, window, cx));
+        let closed_events = Rc::new(Cell::new(0));
+        let sink = closed_events.clone();
+        let sub = cx.subscribe(&overlay, move |_, _, event: &SearchEvent, _| {
+            if matches!(event, SearchEvent::Closed) {
+                sink.set(sink.get() + 1);
+            }
+        });
+        Self {
+            overlay,
+            closed_events,
+            _sub: sub,
+        }
+    }
+}
+
+impl Render for SearchImeDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().relative().size_full().child(self.overlay.clone())
+    }
+}
+
+/// R84：全局搜索浮层 IME 组合态 Esc 只取消组合（unmark），不关闭浮层；
+/// 非组合态 Esc 照常关闭并发出 Closed。
+#[gpui::test]
+fn search_overlay_ime_composition_escape_cancels_without_closing(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let _guard = runtime.enter();
+    let handle = runtime.handle().clone();
+    let (view, cx) = cx.add_window_view(move |window, cx| SearchImeDemo::new(handle, window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool");
+        let overlay = view.read(cx).overlay.clone();
+        overlay.update(cx, |overlay, cx| overlay.open(pool, window, cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.update(|_, cx| view.read(cx).overlay.read(cx).is_open()));
+    let input = cx.update(|_, cx| view.read(cx).overlay.read(cx).input_entity());
+
+    cx.update(|window, cx| {
+        use gpui::EntityInputHandler as _;
+        input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "view", Some(0..4), window, cx);
+        });
+    });
+    assert!(cx.update(|_, cx| input.read(cx).is_composing()));
+
+    // 组合态 Esc：只取消候选，不关闭搜索浮层。
+    cx.simulate_keystrokes("escape");
+    assert!(
+        cx.update(|_, cx| view.read(cx).overlay.read(cx).is_open()),
+        "组合态 Esc 不得关闭全局搜索浮层"
+    );
+    assert!(
+        !cx.update(|_, cx| input.read(cx).is_composing()),
+        "Esc 应取消 IME 组合态"
+    );
+    assert_eq!(cx.update(|_, cx| view.read(cx).closed_events.get()), 0);
+
+    // 非组合态 Esc：正常关闭并发出 Closed。
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(
+        !cx.update(|_, cx| view.read(cx).overlay.read(cx).is_open()),
+        "未组合时 Esc 应关闭搜索浮层"
+    );
+    assert_eq!(cx.update(|_, cx| view.read(cx).closed_events.get()), 1);
 }
