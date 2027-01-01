@@ -966,6 +966,10 @@ ok(
     /busy: bool,/.test(read("views/review.rs")) &&
     (read("views/review.rs").match(/self\.motion\.is_leaving\(\) \|\| self\.busy/g) || []).length === 3,
 );
+ok(
+  "R86 全局搜索改词/点历史复位结果滚动",
+  (read("views/search.rs").match(/self\.scroll\.scroll_to_item\(0\);/g) || []).length >= 3,
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
