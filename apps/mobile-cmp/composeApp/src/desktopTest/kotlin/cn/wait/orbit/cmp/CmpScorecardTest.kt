@@ -13,6 +13,7 @@ import cn.wait.orbit.cmp.data.StatsCalc
 import cn.wait.orbit.cmp.data.TaskFilterIndex
 import cn.wait.orbit.cmp.data.TaskQuery
 import cn.wait.orbit.cmp.data.filterLogbook
+import cn.wait.orbit.cmp.data.groupEisenhower
 import cn.wait.orbit.cmp.data.groupTasksByDay
 import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.Project
@@ -1103,6 +1104,36 @@ class CmpScorecardTest {
         metrics["settingsDigestO1Ms"] = round6(digestIndexedMedian)
         metrics["settingsDigestSpeedup"] =
             if (digestIndexedMedian > 0.0) round3(digestScanMedian / digestIndexedMedian) else 0.0
+
+        // 第五十二轮：四象限分桶 O(1) 缓存（矩阵页复用单槽 memo）vs 全表分组 + 全量排序。
+        val matrixScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                groupEisenhower(homeRepo.activeTasks, fixedTodayDay)
+            }
+        val matrixScanMedian = median(matrixScanTimes)
+        metrics["matrixScanMs"] = round3(matrixScanMedian)
+        val matrixExpected = groupEisenhower(homeRepo.activeTasks, fixedTodayDay)
+        val matrixProbe = homeRepo.eisenhowerBuckets(fixedTodayDay)
+        assertTrue(
+            matrixProbe == matrixExpected,
+            "eisenhowerBuckets(count=$count) 应与全表 groupEisenhower 逐桶逐项一致",
+        )
+        val matrixBatch = 500
+        var matrixSink = 0
+        val matrixSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(matrixBatch) {
+                    val buckets = homeRepo.eisenhowerBuckets(fixedTodayDay)
+                    matrixSink += buckets.values.sumOf { it.size }
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / matrixBatch
+            }
+        assertTrue(matrixSink > 0)
+        val matrixCachedMedian = median(matrixSamples)
+        metrics["matrixCachedMs"] = round6(matrixCachedMedian)
+        metrics["matrixSpeedup"] =
+            if (matrixCachedMedian > 0.0) round3(matrixScanMedian / matrixCachedMedian) else 0.0
 
         return metrics
     }

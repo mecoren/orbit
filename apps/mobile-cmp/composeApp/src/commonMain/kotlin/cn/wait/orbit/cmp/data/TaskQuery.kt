@@ -316,8 +316,10 @@ enum class EisenhowerQuadrant(val label: String, val accentHex: String) {
     NEITHER("不重要不紧急", "#22C55E"),
 }
 
-fun groupEisenhower(tasks: List<Task>): Map<EisenhowerQuadrant, List<Task>> {
-    val today = todayLocal().epochDay()
+fun groupEisenhower(
+    tasks: List<Task>,
+    today: Int = todayLocal().epochDay(),
+): Map<EisenhowerQuadrant, List<Task>> {
     val buckets = EisenhowerQuadrant.entries.associateWith { mutableListOf<Task>() }
     tasks.filter { !it.done && !it.inTrash }.forEach { task ->
         val urgent = task.dueDate != null && task.dueDate <= today

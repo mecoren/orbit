@@ -45,7 +45,6 @@ import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.EisenhowerQuadrant
 import cn.wait.orbit.cmp.data.OrbitHapticAction
-import cn.wait.orbit.cmp.data.groupEisenhower
 import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.data.model.Reminder
 import cn.wait.orbit.cmp.data.model.Task
@@ -87,6 +86,7 @@ private const val MATRIX_QUADRANT_LIMIT = 60
 @Composable
 fun MatrixScreen(state: OrbitAppState) {
     val overlay = LocalOverlay.current
+    val todayDay = todayLocal().epochDay()
     OrbitGlassHeaderPage(
         header = {
             OrbitPageHeader(title = "四象限")
@@ -95,7 +95,7 @@ fun MatrixScreen(state: OrbitAppState) {
         Column(modifier = Modifier.fillMaxSize().padding(top = 56.dp)) {
         EisenhowerMatrixBoard(
             state = state,
-            tasks = state.repo.activeTasks,
+            buckets = state.repo.eisenhowerBuckets(todayDay),
             onOpen = { state.openTask(it) },
             onLongPress = { showTaskActions(state, overlay, it) },
             modifier = Modifier
@@ -113,7 +113,7 @@ fun MatrixScreen(state: OrbitAppState) {
 @Composable
 fun EisenhowerMatrixBoard(
     state: OrbitAppState,
-    tasks: List<Task>,
+    buckets: Map<EisenhowerQuadrant, List<Task>>,
     modifier: Modifier = Modifier,
     onOpen: (Long) -> Unit = { state.openTask(it) },
     onLongPress: (Long) -> Unit = {},
@@ -123,7 +123,6 @@ fun EisenhowerMatrixBoard(
 ) {
     val today = todayLocal()
     val todayDay = today.epochDay()
-    val buckets = remember(tasks, todayDay) { groupEisenhower(tasks) }
     val totals = buckets.mapValues { it.value.size }
     val limits = remember { mutableStateMapOf<EisenhowerQuadrant, Int>() }
     val now = Clock.System.now().toEpochMilliseconds()
