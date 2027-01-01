@@ -18,6 +18,8 @@ import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.navigation.AppShortcut
 import cn.wait.orbit.cmp.navigation.ListKeyboardGuard
 import cn.wait.orbit.cmp.navigation.PendingShortcuts
+import cn.wait.orbit.cmp.navigation.TextInputFocusGuard
+import cn.wait.orbit.cmp.navigation.yieldsToTextEditing
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -60,7 +62,10 @@ fun main() = application {
                 // 列表多选态 Esc 先清选择并消费，不触发全局返回。
                 true
             } else {
-                val shortcut = shortcutFor(event)
+                val shortcut =
+                    shortcutFor(event)?.takeUnless {
+                        it.yieldsToTextEditing(TextInputFocusGuard.isEditingText())
+                    }
                 if (shortcut != null) PendingShortcuts.emit(shortcut)
                 // Esc 不消费：根装配负责返回，库内弹层/输入法仍可自行响应。
                 shortcut != null && shortcut != AppShortcut.BACK

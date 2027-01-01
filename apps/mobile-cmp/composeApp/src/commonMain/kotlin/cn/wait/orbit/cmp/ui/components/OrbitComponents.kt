@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
@@ -88,6 +89,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.CompletionFeedback
 import cn.wait.orbit.cmp.data.performOrbitHaptic
+import cn.wait.orbit.cmp.navigation.TextInputFocusGuard
 import cn.wait.orbit.cmp.data.OrbitRepository
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.core.time.dueDateText
@@ -682,13 +684,17 @@ fun OrbitTextField(
     password: Boolean = false,
 ) {
     val colors = OrbitTheme.colors
+    val focusToken = remember { Any() }
+    DisposableEffect(focusToken) {
+        onDispose { TextInputFocusGuard.release(focusToken) }
+    }
     // 内部换 Miuix TextField：焦点边框/标签动画/IME 内边距/清除钮全部走库内实现。
     TextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth().then(
-            if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
-        ),
+        modifier = modifier.fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { TextInputFocusGuard.setFocused(focusToken, it.isFocused) },
         insideMargin = DpSize(14.dp, 12.dp),
         colors = TextFieldDefaults.textFieldColors(
             backgroundColor = colors.surfaceSecondary,
