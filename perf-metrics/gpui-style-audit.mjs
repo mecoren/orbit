@@ -511,7 +511,7 @@ ok(
 );
 ok(
   "功能覆盖 2.0（列表关键词拼音全拼/首字母 + 勾选框 Shift 区间多选）",
-  /pinyin_bigrams_into/.test(read("search_index.rs")) &&
+  /pinyin_grams_into/.test(read("search_index.rs")) &&
     /keyword_matches\(/.test(read("search_index.rs")) &&
     /pub fn title_pinyin_matches/.test(read("logic.rs")) &&
     /pub fn keyword_matches/.test(read("logic.rs")) &&
@@ -977,6 +977,21 @@ ok(
     /if self\.busy \{\s*return;/.test(read("views/saved_filter.rs")) &&
     /this\.renaming = None;/.test(read("views/saved_filter.rs")) &&
     /button_busy\(/.test(read("views/saved_filter.rs")),
+);
+
+// ── R87：单字符关键词走倒排索引一元组通道（不再全表 + 逐任务拼音转换） ──────────
+ok(
+  "R87 单字符关键词一元组倒排（TaskSearchIndex unigrams + queries 非空即走索引）",
+  /const UNIGRAM_TAG: u64 = 1 << 63;/.test(read("search_index.rs")) &&
+    /unigrams: GramMap<Vec<u32>>/.test(read("search_index.rs")) &&
+    /UNIGRAM_TAG \| u64::from\(chars\[0\]\)/.test(read("search_index.rs")) &&
+    /fn lower_grams_into\(/.test(read("search_index.rs")) &&
+    /fn unigram_count\(&self\)/.test(read("search_index.rs")) &&
+    /\(!self\.keyword\.trim\(\)\.is_empty\(\)\)\.then\(\|\| snapshot\.search_index\(\)\)/.test(
+      read("app/queries.rs"),
+    ) &&
+    !/chars\(\)\.count\(\) >= 2/.test(read("app/queries.rs")) &&
+    /search_unigram_matches_full_scan|unigram_count\(\) > 0/.test(pureLogic),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

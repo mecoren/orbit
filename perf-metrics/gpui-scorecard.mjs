@@ -151,6 +151,13 @@ function checkSourceGuards() {
     if (/logic::next_overdue_boundary/.test(queries)) {
       errors.push("app/queries.rs 仍在调用 logic::next_overdue_boundary 全表扫描");
     }
+    // R87：单字符关键词必须走倒排索引一元组通道（不得回落全表 + 逐任务拼音转换）。
+    if (/chars\(\)\.count\(\)\s*>=\s*2/.test(queries)) {
+      errors.push("app/queries.rs 单字符关键词仍回落全表扫描（必须走一元组倒排索引）");
+    }
+    if (!queries.includes("(!self.keyword.trim().is_empty()).then(|| snapshot.search_index())")) {
+      errors.push("app/queries.rs 关键词非空时必须走 snapshot.search_index()（含单字符一元组）");
+    }
     const labelSummaryBody = extractFunctionBody(queries, "task_labels_shared");
     if (!labelSummaryBody) {
       errors.push("app/queries.rs 找不到 task_labels_shared");
@@ -257,14 +264,18 @@ function checkSourceGuards() {
       "index_for_slot",
       "free_slots",
       "task_grams_into",
-      "pinyin_bigrams_into",
+      "pinyin_grams_into",
       "keyword_matches",
       "GramHasher",
       "pub struct GramHasher",
       "fn write_i64",
+      "UNIGRAM_TAG",
+      "unigrams: GramMap<Vec<u32>>",
+      "lower_grams_into",
+      "unigram_count",
     ]) {
       if (!searchIndex.includes(required)) {
-        errors.push(`search_index.rs 缺少槽位化压缩实现 ${required}（posting 必须存 u32 槽位并复用 grams 缓冲、构建/查询用轻量 u64 哈希）`);
+        errors.push(`search_index.rs 缺少槽位化压缩/一元组实现 ${required}（posting 必须存 u32 槽位并复用 grams 缓冲、构建/查询用轻量 u64 哈希，R87 单字符走一元组 posting）`);
       }
     }
     if (/\bVec<i64>/.test(searchIndex)) {

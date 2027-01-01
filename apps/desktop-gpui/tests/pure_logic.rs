@@ -5209,8 +5209,8 @@ fn assert_search_index_matches_scan(
                 assert_eq!(got, expected, "索引结果必须与全量扫描一致: {query}");
             }
             None => assert!(
-                query.chars().count() < 2,
-                "≥2 字符查询必须走索引而不是回落全量扫描: {query}"
+                query.trim().is_empty(),
+                "非空查询必须走索引而不是回落全量扫描: {query}"
             ),
         }
     }
@@ -5275,8 +5275,16 @@ fn search_index_matches_full_scan_and_incremental_updates() {
     tasks[0] = same_text;
     assert_search_index_matches_scan(&index, &tasks, &queries);
 
-    let single = index.matching_indices(&tasks, "整");
-    assert!(single.is_none(), "单字符查询回落全量扫描");
+    // R87：单字符查询也走一元组索引（旧实现回落全量扫描导致 ASCII 单字逐任务重算拼音）。
+    let single = index
+        .matching_indices(&tasks, "整")
+        .expect("单字符查询走一元组索引");
+    assert_eq!(
+        single,
+        search_full_scan(&tasks, "整"),
+        "单字符索引结果必须与全量扫描一致"
+    );
+    assert!(index.unigram_count() > 0, "一元组索引必须建立");
     assert!(index.approx_bytes() > 0);
 }
 
@@ -5378,7 +5386,7 @@ fn search_index_pinyin_full_and_initials_match_list_scan() {
         assert_eq!(scanned, ids, "全量扫描命中 {query}");
         let indexed: Vec<i64> = index
             .matching_indices(&tasks, query)
-            .expect("≥2 字符查询走索引")
+            .expect("非空查询走索引")
             .into_iter()
             .map(|index| tasks[index].id)
             .collect();
@@ -5393,13 +5401,22 @@ fn search_index_pinyin_full_and_initials_match_list_scan() {
     expect_hit("report", &[3]);
     expect_hit("计划", &[2]); // 既有中文子串语义保持
     expect_hit("xyzq", &[]);
+    // R87：单字符查询走一元组索引（CJK 原文单字 / ASCII 拼音单字）。
+    expect_hit("整", &[1]);
+    expect_hit("z", &[1]); // 拼音全拼/首字母单字
+    expect_hit("w", &[3]); // 非汉字标题小写原文单字
+    expect_hit("q", &[3]); // 描述单字（QP000123）
+    expect_hit("龘", &[]);
     // 拼音校验只对纯 ASCII 字母查询生效；带数字/中文仍走原文子串。
     assert!(logic::title_pinyin_matches("整理季度报告", "zljdbg"));
     assert!(logic::title_pinyin_matches("整理季度报告", "zhengli"));
     assert!(!logic::title_pinyin_matches("整理季度报告", "zljdbg1"));
     assert!(!logic::title_pinyin_matches("整理季度报告", "qqq"));
-    // 单字符查询不走索引（调用方全量扫描），但 keyword_matches 仍可命中拼音首字母。
-    assert!(index.matching_indices(&tasks, "z").is_none());
+    // 单字符查询走索引且与 keyword_matches 同口径。
+    assert_eq!(
+        index.matching_indices(&tasks, "z").map(|rows| rows.len()),
+        Some(1)
+    );
     assert!(logic::is_visible(
         &tasks[0],
         orbit_gpui::state::Selection::QuickView(orbit_gpui::state::QuickView::All),
@@ -5407,6 +5424,38 @@ fn search_index_pinyin_full_and_initials_match_list_scan() {
         "z",
         0
     ));
+}
+
+#[test]
+fn search_index_single_char_unigrams_match_scan_across_local_writes() {
+    use orbit_gpui::search_index::TaskSearchIndex;
+    let queries = ["整", "z", "w", "q", "季", "龘", " "];
+    let mut tasks = vec![
+        search_item(1, "整理季度报告", None),
+        search_item(2, "Weekly Report", Some("包含 QP000123 标记")),
+        search_item(3, "春季大扫除", None),
+    ];
+    let mut index = TaskSearchIndex::build(&tasks);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+    assert!(index.unigram_count() > 0);
+
+    // 尾插 / swap_remove 搬移 / 替换标题后，一元组 posting 与全量扫描逐次一致。
+    let inserted = search_item(4, "整理发布计划", Some("季度复盘"));
+    tasks.push(inserted.clone());
+    index.insert_task(&inserted);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let removed = tasks.swap_remove(0);
+    index.remove_task(&removed, 0);
+    assert_search_index_matches_scan(&index, &tasks, &queries);
+
+    let old = tasks[0].clone();
+    let mut updated = old.clone();
+    updated.title = "季度复盘".to_string();
+    updated.description = None;
+    index.replace_task(&old, &updated, 0);
+    tasks[0] = updated;
+    assert_search_index_matches_scan(&index, &tasks, &queries);
 }
 
 #[test]

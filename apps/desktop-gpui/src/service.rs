@@ -206,7 +206,7 @@ pub struct Snapshot {
     /// 装载时一次建好；本地新建项目尾插追加、替换/归档重排后重建。
     pub project_by_id: ProjectIdMap,
     /// 关键词倒排索引（title + description 二元组；派生结构，不持久化/不进同步）。
-    /// 懒构建：首次 ≥2 字符关键词查询时才构建，未使用搜索的会话零额外内存/启动成本；
+    /// 懒构建：首次非空关键词查询（含 R87 单字符一元组通道）时才构建，未使用搜索的会话零额外内存/启动成本；
     /// 已构建后本地增删改按 id 增量维护。
     search_index: std::cell::RefCell<Option<std::sync::Arc<crate::search_index::TaskSearchIndex>>>,
     /// 下一条未完成任务的截止时刻（逾期强制重算边界，后台一并算出）。

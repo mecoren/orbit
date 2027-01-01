@@ -287,6 +287,44 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     let search_index_query_alloc = total_alloc() / query_iterations as u64;
     black_box(search_index_build_alloc);
 
+    // 3c) 单字符关键词检索（R87）：全表 keyword_matches 扫描（ASCII 单字逐任务拼音转换）
+    //     vs 倒排索引一元组通道。夹具字符 `v` 在种子标题/描述/拼音中均不命中。
+    let unigram_query = "v";
+    let unigram_indexed_hits = search_index
+        .matching_indices(&snapshot.tasks, unigram_query)
+        .expect("单字符查询走一元组索引");
+    assert!(
+        unigram_indexed_hits.is_empty(),
+        "夹具应选择不命中的单字符查询（用于单字符检索指标）"
+    );
+    let mut unigram_scan_ms = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let mut hits = 0usize;
+        for task in &snapshot.tasks {
+            if logic::keyword_matches(task, unigram_query) {
+                hits += 1;
+            }
+        }
+        assert_eq!(
+            hits,
+            unigram_indexed_hits.len(),
+            "单字符全表扫描命中必须与索引一致"
+        );
+        unigram_scan_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let unigram_iterations = 2000usize;
+    let unigram_started = Instant::now();
+    for _ in 0..unigram_iterations {
+        let hits = search_index
+            .matching_indices(&snapshot.tasks, unigram_query)
+            .map_or(usize::MAX, |rows| rows.len());
+        black_box(hits);
+    }
+    let search_unigram_query_ms =
+        unigram_started.elapsed().as_secs_f64() * 1000.0 / unigram_iterations as f64;
+    let search_unigram_scan_ms = median(&mut unigram_scan_ms);
+
     // 3b) 关键词高亮：冻结旧实现（逐字符 Vec<char> 小写展开）vs 快路径 highlight_ranges。
     let highlight_rows: Vec<String> = (0..100)
         .map(|index| format!("Sprint planning report item {index:03} review"))
@@ -1060,6 +1098,14 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "highlightFastAllocBytes".into(),
         json!(highlight_fast_alloc),
+    );
+    out.insert(
+        "searchUnigramScanMs".into(),
+        json!(round_precise(search_unigram_scan_ms, 4)),
+    );
+    out.insert(
+        "searchUnigramQueryMs".into(),
+        json!(round_precise(search_unigram_query_ms, 7)),
     );
     out.insert(
         "searchIndexBuildMs".into(),

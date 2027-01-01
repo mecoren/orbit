@@ -1,4 +1,4 @@
-//! 内存关键词倒排索引（R67 运行时 B；R68 槽位化压缩；R72 拼音通道）。
+//! 内存关键词倒排索引（R67 运行时 B；R68 槽位化压缩；R72 拼音通道；R87 单字符一元组）。
 //!
 //! 口径：
 //! - 对每条任务的 title + description 做小写化后建**字符二元组**倒排
@@ -6,14 +6,16 @@
 //! - 标题额外建**拼音二元组**（全拼 + 首字母，ASCII 小写，与 core
 //!   `pinyin_index_text` 同源）；中文二元组键 ≥0x80、拼音/ASCII 键 <0x80，
 //!   两者共用同一 posting 表且键空间天然不重叠；
+//! - 同一批文本另建**单字符一元组**倒排（键 = [`UNIGRAM_TAG`] | char，与二元组
+//!   键空间互不重叠），1 字符查询不再回落全表扫描——旧实现走 `keyword_matches`
+//!   对 ASCII 单字查询会逐任务重算 `pinyin_index_text`，10 万条时是一次可见卡顿；
 //! - 槽位是索引内部的稳定稠密编号：`slot_for_index`（快照下标 → 槽位）与
 //!   `index_for_slot`（槽位 → 快照下标）双向映射；删除释放的槽位进入
 //!   `free_slots` 复用。快照 `swap_remove` 搬移末行时只改映射，不重写 posting；
-//! - 查询长度 ≥2 字符时取所有查询二元组里 posting 最短的一路作为候选集，
-//!   再逐个用 [`crate::logic::keyword_matches`] 精确校验（标题/描述子串 +
-//!   纯 ASCII 字母查询的标题拼音全拼/首字母），结果按快照下标升序返回，
-//!   与全量扫描逐字等价；
-//! - 查询只有 1 个字符时返回 `None`，由调用方回落全量扫描；
+//! - 查询取所有查询 gram 里 posting 最短的一路作为候选集（≥2 字符取二元组、
+//!   1 字符取一元组），再逐个用 [`crate::logic::keyword_matches`] 精确校验
+//!   （标题/描述子串 + 纯 ASCII 字母查询的标题拼音全拼/首字母），结果按快照
+//!   下标升序返回，与全量扫描逐字等价；空查询返回 `None`；
 //! - 本地写路径按快照下标增量维护（标题/描述未变时 `replace_task` 直接跳过）；
 //!   索引是派生结构，不持久化、不进同步。
 
@@ -61,10 +63,16 @@ impl Hasher for GramHasher {
 
 type GramMap<V> = HashMap<u64, V, BuildHasherDefault<GramHasher>>;
 
+/// 单字符一元组键标签位（R87）：二元组键 `(c1 << 32) | c2` 的两个 char 都 < 0x110000，
+/// 最高位恒为 0；一元组键打上该位即可与二元组共用同一 `grams` 缓冲而键空间不重叠。
+const UNIGRAM_TAG: u64 = 1 << 63;
+
 #[derive(Debug, Default, Clone)]
 pub struct TaskSearchIndex {
     /// 二元组键 → 槽位列表（槽位宽度 4B，较 task id 的 8B 减半）。
     postings: GramMap<Vec<u32>>,
+    /// 单字符键（`UNIGRAM_TAG | char`）→ 槽位列表（R87：1 字符查询不再回落全表扫描）。
+    unigrams: GramMap<Vec<u32>>,
     /// 快照下标 → 槽位（长度与快照任务数一致）。
     slot_for_index: Vec<u32>,
     /// 槽位 → 快照下标（已释放槽位为 [`NO_INDEX`]）。
@@ -73,36 +81,36 @@ pub struct TaskSearchIndex {
     free_slots: Vec<u32>,
 }
 
-fn char_bigrams_into(text: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
+/// 小写化后把字符一元组（`UNIGRAM_TAG | char`）与相邻二元组一并压入 `out`。
+fn lower_grams_into(text: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
     lower.clear();
     lower.extend(text.chars().flat_map(char::to_lowercase));
+    for &ch in lower.iter() {
+        out.push(UNIGRAM_TAG | u64::from(ch));
+    }
     for pair in lower.windows(2) {
         out.push((u64::from(pair[0]) << 32) | u64::from(pair[1]));
     }
 }
 
-/// 标题拼音二元组（全拼 + 首字母，ASCII 小写；非汉字原样保留）。
-/// 与字符二元组共用 posting 表：中文二元组键 ≥0x80、拼音键 <0x80 互不重叠。
-fn pinyin_bigrams_into(title: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
+/// 标题拼音 gram（全拼 + 首字母，ASCII 小写；非汉字原样保留）。
+/// 与字符 gram 共用 posting 表：中文二元组键 ≥0x80、拼音键 <0x80 互不重叠。
+fn pinyin_grams_into(title: &str, lower: &mut Vec<char>, out: &mut Vec<u64>) {
     let (full, initials) = orbit_core::db::search_pinyin::pinyin_index_text(title);
     for text in [full, initials] {
-        lower.clear();
-        lower.extend(text.chars());
-        for pair in lower.windows(2) {
-            out.push((u64::from(pair[0]) << 32) | u64::from(pair[1]));
-        }
+        lower_grams_into(&text, lower, out);
     }
 }
 
-/// 单条任务的全部去重二元组（标题/描述分别成对 + 标题拼音通道）。
+/// 单条任务的全部去重 gram（标题/描述分别成元组 + 标题拼音通道；含单字符一元组）。
 /// 临时缓冲由调用方复用，构建 10 万条任务时不再逐条分配。
 fn task_grams_into(task: &TodoTaskListItem, lower: &mut Vec<char>, grams: &mut Vec<u64>) {
     grams.clear();
-    char_bigrams_into(&task.title, lower, grams);
+    lower_grams_into(&task.title, lower, grams);
     if let Some(description) = task.description.as_deref() {
-        char_bigrams_into(description, lower, grams);
+        lower_grams_into(description, lower, grams);
     }
-    pinyin_bigrams_into(&task.title, lower, grams);
+    pinyin_grams_into(&task.title, lower, grams);
     grams.sort_unstable();
     grams.dedup();
 }
@@ -111,7 +119,9 @@ impl TaskSearchIndex {
     /// 由任务切片全量构建索引（装载快照时在后台预热阶段调用）。
     pub fn build(tasks: &[TodoTaskListItem]) -> Self {
         let mut postings: GramMap<Vec<u32>> = GramMap::default();
+        let mut unigrams: GramMap<Vec<u32>> = GramMap::default();
         postings.reserve(tasks.len().min(1024));
+        unigrams.reserve(tasks.len().min(256));
         let mut slot_for_index = Vec::with_capacity(tasks.len());
         let mut index_for_slot = Vec::with_capacity(tasks.len());
         let mut lower = Vec::new();
@@ -122,15 +132,23 @@ impl TaskSearchIndex {
             index_for_slot.push(slot);
             task_grams_into(task, &mut lower, &mut grams);
             for &gram in &grams {
-                postings.entry(gram).or_default().push(slot);
+                if gram & UNIGRAM_TAG != 0 {
+                    unigrams.entry(gram).or_default().push(slot);
+                } else {
+                    postings.entry(gram).or_default().push(slot);
+                }
             }
         }
         // 精确容量口径（与 approx_bytes 同口径），去掉倍增预留的尾空。
         for posting in postings.values_mut() {
             posting.shrink_to_fit();
         }
+        for posting in unigrams.values_mut() {
+            posting.shrink_to_fit();
+        }
         Self {
             postings,
+            unigrams,
             slot_for_index,
             index_for_slot,
             free_slots: Vec::new(),
@@ -142,7 +160,12 @@ impl TaskSearchIndex {
         let mut grams = Vec::new();
         task_grams_into(task, &mut lower, &mut grams);
         for gram in grams {
-            self.postings.entry(gram).or_default().push(slot);
+            let map = if gram & UNIGRAM_TAG != 0 {
+                &mut self.unigrams
+            } else {
+                &mut self.postings
+            };
+            map.entry(gram).or_default().push(slot);
         }
     }
 
@@ -151,10 +174,15 @@ impl TaskSearchIndex {
         let mut grams = Vec::new();
         task_grams_into(task, &mut lower, &mut grams);
         for gram in grams {
-            if let Some(posting) = self.postings.get_mut(&gram) {
+            let map = if gram & UNIGRAM_TAG != 0 {
+                &mut self.unigrams
+            } else {
+                &mut self.postings
+            };
+            if let Some(posting) = map.get_mut(&gram) {
                 posting.retain(|candidate| *candidate != slot);
                 if posting.is_empty() {
-                    self.postings.remove(&gram);
+                    map.remove(&gram);
                 }
             }
         }
@@ -212,12 +240,18 @@ impl TaskSearchIndex {
         self.add(new, slot);
     }
 
-    /// 候选槽位切片：查询 ≥2 字符时返回最稀有二元组的 posting；
-    /// 任一查询二元组不存在时返回空切片；1 字符查询返回 `None`（回落全量扫描）。
+    /// 候选槽位切片：查询 ≥2 字符时返回最稀有二元组的 posting、1 字符时返回
+    /// 该字符的一元组 posting；任一路不存在时返回空切片；空查询返回 `None`。
     pub fn candidates(&self, query: &str) -> Option<&[u32]> {
         let chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-        if chars.len() < 2 {
+        if chars.is_empty() {
             return None;
+        }
+        if chars.len() == 1 {
+            // R87：单字符走一元组 posting，不再回落全表扫描（旧路径对 ASCII 单字
+            // 查询会逐任务 `pinyin_index_text`，10 万条规模是一次可见卡顿）。
+            let key = UNIGRAM_TAG | u64::from(chars[0]);
+            return Some(self.unigrams.get(&key).map_or(&[][..], Vec::as_slice));
         }
         let mut rarest: Option<&Vec<u32>> = None;
         for pair in chars.windows(2) {
@@ -265,12 +299,20 @@ impl TaskSearchIndex {
         let map_entry = std::mem::size_of::<u64>()
             + std::mem::size_of::<Vec<u32>>()
             + std::mem::size_of::<usize>();
-        self.postings.len() * map_entry
+        let postings_bytes = self.postings.len() * map_entry
             + self
                 .postings
                 .values()
                 .map(|posting| posting.capacity() * std::mem::size_of::<u32>())
-                .sum::<usize>()
+                .sum::<usize>();
+        let unigram_bytes = self.unigrams.len() * map_entry
+            + self
+                .unigrams
+                .values()
+                .map(|posting| posting.capacity() * std::mem::size_of::<u32>())
+                .sum::<usize>();
+        postings_bytes
+            + unigram_bytes
             + self.slot_for_index.capacity() * std::mem::size_of::<u32>()
             + self.index_for_slot.capacity() * std::mem::size_of::<u32>()
             + self.free_slots.capacity() * std::mem::size_of::<u32>()
@@ -278,5 +320,10 @@ impl TaskSearchIndex {
 
     pub fn gram_count(&self) -> usize {
         self.postings.len()
+    }
+
+    /// 单字符一元组键数（R87 索引覆盖观测用）。
+    pub fn unigram_count(&self) -> usize {
+        self.unigrams.len()
     }
 }
