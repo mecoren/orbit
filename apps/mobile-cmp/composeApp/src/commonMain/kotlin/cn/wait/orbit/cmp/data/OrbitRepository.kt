@@ -844,6 +844,7 @@ class OrbitRepository(
         statsMemo = null
         insightsMemo = null
         eisenhowerMemo = null
+        weeklyReviewMemo = null
         data = snapshot
         bumpRevisions(previous)
         bumpBusinessWrite(previous, snapshot)
@@ -1096,6 +1097,14 @@ class OrbitRepository(
         val todayDay: Int,
     )
 
+    /** 周回顾单槽 memo 键（第五十八轮）：项目范围（可空）与本地日参与键控。 */
+    private data class WeeklyReviewKey(
+        val tasksRevision: Long,
+        val projectsRevision: Long,
+        val today: Int,
+        val projectId: Long?,
+    )
+
     // 单槽快路径（第四十四轮）：同 revision + 同查询的高频刷新直接命中 @Volatile 引用，
     // 不做 LRU 列表线性查找与键装箱；未命中再落有界缓存。
     private class TaskListMemo(
@@ -1123,6 +1132,11 @@ class OrbitRepository(
         val value: Map<EisenhowerQuadrant, List<Task>>,
     )
 
+    private class WeeklyReviewMemo(
+        val key: WeeklyReviewKey,
+        val value: WeeklyReviewBuckets,
+    )
+
     @Volatile
     private var taskListMemo: TaskListMemo? = null
 
@@ -1137,6 +1151,9 @@ class OrbitRepository(
 
     @Volatile
     private var eisenhowerMemo: EisenhowerMemo? = null
+
+    @Volatile
+    private var weeklyReviewMemo: WeeklyReviewMemo? = null
 
     private fun reconcileSearchIndex(
         previous: DerivedIndexes?,
@@ -2080,8 +2097,25 @@ class OrbitRepository(
     /**
      * 周回顾三组候选（逾期/无日期/停滞）：前三类走过滤倒排候选 + 精确校验，组内保持
      * active 顺序（与 [collectWeeklyReview] 逐项一致）；projectId 非空保留项目范围路径。
+     *
+     * 第五十八轮：同 (tasksRevision, projectsRevision, today, projectId) 命中单槽 memo，
+     * 重复读取（弹层重组 / 回顾中心 / 设置页入口）不再重算候选与排序；数据变更由 revision
+     * 键失效，`restore` 同步清槽。
      */
     fun weeklyReview(
+        today: Int = todayLocal().epochDay(),
+        projectId: Long? = null,
+    ): WeeklyReviewBuckets {
+        val key = WeeklyReviewKey(tasksRevision, projectsRevision, today, projectId)
+        val memo = weeklyReviewMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value = weeklyReviewComputed(today, projectId)
+        weeklyReviewMemo = WeeklyReviewMemo(key, value)
+        return value
+    }
+
+    /** 周回顾归集实现（未命中 memo 时调用；记分板以它为未缓存归集基线）。 */
+    internal fun weeklyReviewComputed(
         today: Int = todayLocal().epochDay(),
         projectId: Long? = null,
     ): WeeklyReviewBuckets {

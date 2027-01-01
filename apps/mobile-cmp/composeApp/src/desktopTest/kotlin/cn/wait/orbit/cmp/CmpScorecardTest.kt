@@ -668,8 +668,34 @@ class CmpScorecardTest {
         metrics["relationLookupSpeedup"] =
             if (relationLookupMedian > 0.0) round3(relationScanMedian / relationLookupMedian) else 0.0
 
-        // 周回顾延迟（命中档上限观测）。
+        // 周回顾延迟（命中档上限观测）与第五十八轮单槽 memo。
         assertTrue(searchRepo.weeklyReview(fixedTodayDay).overdue.isNotEmpty())
+        val reviewScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                searchRepo.weeklyReviewComputed(fixedTodayDay)
+            }
+        val reviewScanMedian = median(reviewScanTimes)
+        metrics["weeklyReviewScanMs"] = round3(reviewScanMedian)
+        assertTrue(
+            searchRepo.weeklyReviewComputed(fixedTodayDay) == searchRepo.weeklyReview(fixedTodayDay),
+            "weeklyReview 单槽 memo 结果应与未缓存归集逐项一致",
+        )
+        val reviewBatch = 500
+        var reviewSink = 0
+        val reviewCachedSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(reviewBatch) {
+                    val buckets = searchRepo.weeklyReview(fixedTodayDay)
+                    reviewSink += buckets.overdue.size + buckets.undated.size + buckets.stalled.size
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / reviewBatch
+            }
+        assertTrue(reviewSink > 0)
+        val reviewCachedMedian = median(reviewCachedSamples)
+        metrics["weeklyReviewCachedMs"] = round6(reviewCachedMedian)
+        metrics["weeklyReviewSpeedup"] =
+            if (reviewCachedMedian > 0.0) round3(reviewScanMedian / reviewCachedMedian) else 0.0
         val reviewTimes =
             sampleMs(warmups = 1, runs = 3) {
                 searchRepo.weeklyReview(fixedTodayDay)
