@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R86 / CMP 第五十六轮：交互缺陷审计与状态机收口（2027-01-01）
+
+- **CMP 第五十六轮**：桌面窗口 Esc 改为冒泡阶段兜底，修复预览阶段全局 BACK 与命令面板本地消费重叠导致一次 Esc 连关帮助 + 命令面板（`Round56OverlayEscapeUiTest`）；保存筛选器绝对日期按 `LocalDate(year, month, day).epochDay()` 落库、只对截止字段清相对窗口（`Round56SavedFilterDateUiTest`）；快速添加「更多操作 → 设置」连关两层避免快加面板残留（`Round56QuickAddSettingsUiTest`）；输入/评论、密码、模板、重复规则、筛选器弹层统一 `submitted` 提交闸，退场窗内重复 Ctrl+Enter/连点不再重复写入或误关下层（`Round56SheetSubmitUiTest`）；自定义时刻仅无时刻时落默认 09:00，已有预设值不被覆盖（`Round56TimePresetUiTest`）；主密码弹层校验错误随输入清除（`Round56PasswordErrorUiTest`）。
+- **GPUI R86**：标签管理弹层回车提交、输入即清错误、`busy` 在途守卫且失败保留草稿，新建/行内色板进入键盘焦点链；日期选择器切月/切年/选面板后 `reanchor_day_in_month` 重锚选中日（月末夹紧），确认不再回写旧日期；确认弹层、评论/项目编辑、规划今天、周回顾、回顾中心在退场窗内拒绝业务动作（回顾中心加行级 `busy`，规划今天成功收口 `motion.settle`）；全局搜索改词/点历史复位结果滚动；保存筛选器弹层回车提交、在途守卫与失败保留草稿；`gpui-style-audit` 163→**169/169**。
+- **交互验证**：GPUI `ui_behavior` **40 passed / 0 failed ×2**、`pure_logic` 246 ×2、`workflow` 4 ×2、`cargo fmt --check` 0、`clippy --lib -D warnings` 0、`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 / `audit-unbounded` 0 命中；CMP 全量 UI/交互 **41 套 82 passed / 0 failed / 0 skipped**（7m28s）+ 定向二遍 **10 套 11 passed**，`style-check` / `parity-check` / `ktlint-check` / `token-parity` 85/85 / `parity-report` 14/14 / `release-readiness` 通过；详见 `docs/90_gpui-r86-cmp-r56-interaction-audit-2027-01-01.md`。
+
 ### GPUI R85 / CMP 第五十五轮：交互复测与表单 / 键盘 / 可访问性收口（2027-01-01）
 
 - **CMP 第五十五轮**：云同步「请求超时」改为本地草稿 + 合法范围（5–600）才回写，修复逐字输入 `120` 被钳成 `5→52→520`（`Round55FormInputUiTest`）；新增 `TextInputFocusGuard`，桌面端文本编辑期间 Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y 让位给输入框自身撤销栈（`Round55TextUndoGuardUiTest` 2 例）；快速添加提交闸防退场窗内重复 `Ctrl+Enter`/连点重复建任务（`Round55QuickAddSubmitUiTest`）；`OrbitOverlayState.activeDepth` 忽略退场旧层，修复命令面板接力打开的快速添加在选择器关闭后失焦（`Round55QuickAddFocusUiTest`）；月历日格改走 `orbitCombinedClickable` + `orbitHoverFocusRing`，键盘/读屏可点击并保留长按新建（`Round55MonthGridA11yUiTest`）；日期选择器年视图步进同步 `decadeStart`、进入年代视图按当前年份重锚（`Round55DatePickerDecadeUiTest`）。
