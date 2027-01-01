@@ -1120,6 +1120,10 @@ pub struct OrbitApp {
     /// 右键「添加评论」的弹层：目标任务 + 多行输入。
     comment_target: Option<i64>,
     comment_input: Entity<TextareaState>,
+    /// 评论保存在途守卫（退场窗内防重复提交；按钮同步显示在途态）。
+    comment_saving: bool,
+    /// 评论表单内联校验/保存错误（输入变化即清除）。
+    comment_error: Option<SharedString>,
     /// 周回顾弹层。
     review_view: Option<Entity<ReviewCenter>>,
     /// 分诊弹层。
@@ -1758,6 +1762,8 @@ impl OrbitApp {
             picker_target: None,
             comment_target: None,
             comment_input,
+            comment_saving: false,
+            comment_error: None,
             review_view: None,
             triage_view: None,
             weekly_review_view: None,
@@ -1833,6 +1839,16 @@ impl OrbitApp {
             }
         });
         this._subs.push(ime_escape);
+
+        this._subs.push(cx.subscribe_in(
+            &this.comment_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && this.comment_error.take().is_some() {
+                    cx.notify();
+                }
+            },
+        ));
 
         // 每日容量预算：回车或失焦解析（空 = 清除预算）并落盘。
         this._subs.push(cx.subscribe_in(
@@ -4462,6 +4478,8 @@ impl OrbitApp {
     fn open_comment(&mut self, task_id: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_target = Some(task_id);
         self.comment_leaving = false;
+        self.comment_saving = false;
+        self.comment_error = None;
         self.comment_presence.open();
         self.comment_input
             .update(cx, |input, cx| input.set_value("", window, cx));

@@ -423,6 +423,14 @@ impl OrbitApp {
                             .h(px(96.)),
                     ),
             )
+            .when_some(self.comment_error.clone(), |card, error| {
+                card.child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.danger)
+                        .child(error),
+                )
+            })
             .child(
                 div()
                     .mt(px(4.))
@@ -436,7 +444,15 @@ impl OrbitApp {
                             })),
                     )
                     .child(
-                        widgets::button(p, "comment-save", "保存", ButtonKind::Primary).on_click(
+                        widgets::button_busy(
+                            p,
+                            "comment-save",
+                            "保存",
+                            "保存中…",
+                            self.comment_saving,
+                            ButtonKind::Primary,
+                        )
+                        .on_click(
                             cx.listener(|this, _: &ClickEvent, _window, cx| this.save_comment(cx)),
                         ),
                     ),
