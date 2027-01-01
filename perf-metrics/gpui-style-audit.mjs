@@ -970,6 +970,14 @@ ok(
   "R86 全局搜索改词/点历史复位结果滚动",
   (read("views/search.rs").match(/self\.scroll\.scroll_to_item\(0\);/g) || []).length >= 3,
 );
+ok(
+  "R86 保存筛选器弹层回车提交 + 保存在途 + 失败保留草稿",
+  /_name_sub: Option<Subscription>/.test(read("views/saved_filter.rs")) &&
+    /InputEvent::PressEnter \{ \.\. \} if !input\.read\(cx\)\.is_composing\(\)/.test(read("views/saved_filter.rs")) &&
+    /if self\.busy \{\s*return;/.test(read("views/saved_filter.rs")) &&
+    /this\.renaming = None;/.test(read("views/saved_filter.rs")) &&
+    /button_busy\(/.test(read("views/saved_filter.rs")),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
