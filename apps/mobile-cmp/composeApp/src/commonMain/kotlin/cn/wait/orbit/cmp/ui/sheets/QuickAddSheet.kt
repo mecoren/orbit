@@ -201,6 +201,7 @@ fun QuickAddSheet(
     val colors = OrbitTheme.colors
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (draft.focusPending) {
             draft.focusPending = false
@@ -413,11 +414,14 @@ fun QuickAddSheet(
     }
 
     fun submit() {
+        if (submitted) return
         val title = parsed.title.trim()
         if (title.isEmpty()) {
             state.showToast("请输入任务标题")
             return
         }
+        // 退场动画期间面板仍在树上：先落提交闸，挡住自动重复的快捷键与连点。
+        submitted = true
         // 生效值已在组合期统一解析：解析补空、工具栏手动选择优先、视图默认时刻最后兜底。
         state.undoable("已创建任务") {
             val id =
@@ -549,19 +553,20 @@ fun QuickAddSheet(
                 OrbitIcon(OrbitIconName.ellipsis, colors.iconText, size = 20.dp)
             }
             Spacer(Modifier.width(8.dp))
+            val canSubmit = draft.title.isNotBlank() && !submitted
             Box(
                 modifier =
                     Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (draft.title.isNotBlank()) colors.accent else colors.surfaceSecondary)
+                        .background(if (canSubmit) colors.accent else colors.surfaceSecondary)
                         .semantics { contentDescription = "创建任务" }
-                        .clickable(enabled = draft.title.isNotBlank()) { submit() },
+                        .clickable(enabled = canSubmit) { submit() },
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(
                     OrbitIconName.send,
-                    if (draft.title.isNotBlank()) colors.onAccent else colors.deactivatedText,
+                    if (canSubmit) colors.onAccent else colors.deactivatedText,
                     size = 16.dp,
                 )
             }
