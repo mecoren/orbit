@@ -993,6 +993,9 @@ check('第五十六轮：保存筛选器绝对日期按所选年月日与相对�
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt')
     .includes('kotlinx.datetime.LocalDate(pickerYear, pickerMonth, day).epochDay()') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56SavedFilterDateUiTest.kt')));
+check('第五十六轮：快速添加更多菜单进设置连关两层',
+  /onSettings = \{[\s\S]{0,160}overlay\.dismiss\(\)\s+overlay\.dismiss\(\)[\s\S]{0,120}Screen\.QuickActions/.test(r55QuickAdd) &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56QuickAddSettingsUiTest.kt')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'

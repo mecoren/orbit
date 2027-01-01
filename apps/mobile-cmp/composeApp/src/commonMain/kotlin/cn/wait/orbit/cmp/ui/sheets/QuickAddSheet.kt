@@ -544,6 +544,8 @@ fun QuickAddSheet(
                         .clip(CircleShape)
                         .clickable {
                             showHiddenActions(overlay, hidden, onSettings = {
+                                // 层栈 = [快速添加, 更多操作]：连续关两层，避免快加面板在设置页上重新浮出。
+                                overlay.dismiss()
                                 overlay.dismiss()
                                 state.navigate(cn.wait.orbit.cmp.navigation.Screen.QuickActions)
                             }) { picked -> handleAction(picked) }
