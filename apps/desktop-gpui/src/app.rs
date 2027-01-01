@@ -3103,6 +3103,7 @@ impl OrbitApp {
             Command::ClearFilters => self.clear_list_filters(cx),
             Command::CycleDensity => self.cycle_density(cx),
             Command::ToggleReduceMotion => self.toggle_reduce_motion(cx),
+            Command::ToggleHelp => self.toggle_help(window, cx),
             Command::FocusSearch => {
                 let handle = self.search.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
@@ -3128,6 +3129,15 @@ impl OrbitApp {
             }
             Command::SettingsShortcuts => {
                 self.open_settings_section(crate::views::settings::SettingsSection::Shortcuts, cx);
+            }
+            Command::SettingsTemplates => {
+                self.open_settings_section(crate::views::settings::SettingsSection::Templates, cx);
+            }
+            Command::SettingsSyncConflicts => {
+                self.open_settings_section(
+                    crate::views::settings::SettingsSection::SyncConflicts,
+                    cx,
+                );
             }
             Command::SettingsDiagnostics => {
                 self.open_settings_section(
@@ -4512,6 +4522,17 @@ impl OrbitApp {
         .detach();
     }
 
+    /// 打开快捷键帮助面板（`?` 与命令面板共用）：复位滚动、播放入场并接管焦点。
+    pub(super) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.help_open = true;
+        self.help_scroll = ScrollHandle::new();
+        self.help_presence.open();
+        // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
+        // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。
+        window.focus(&self.overlay_focus, cx);
+        cx.notify();
+    }
+
     /// 关闭快捷键帮助：先播退场再卸载（与确认弹层同口径）。
     fn close_help(&mut self, cx: &mut Context<Self>) {
         if !self.help_open || self.help_leaving {
@@ -5680,13 +5701,7 @@ impl Render for OrbitApp {
                     if this.help_open {
                         this.close_help(cx);
                     } else {
-                        this.help_open = true;
-                        this.help_scroll = ScrollHandle::new();
-                        this.help_presence.open();
-                        // 与 Argus Dialog surface 同口径：打开即把焦点移入卡面，
-                        // 配合卡上的 focus_trap 圈定 Tab；Esc 根层兜底关闭。
-                        window.focus(&this.overlay_focus, cx);
-                        cx.notify();
+                        this.open_help(window, cx);
                     }
                     cx.stop_propagation();
                 } else if key == "escape" {

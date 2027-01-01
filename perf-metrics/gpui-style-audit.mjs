@@ -420,8 +420,8 @@ ok(
   );
 }
 ok(
-  "命令面板 2.0（模糊匹配/跨会话记忆/38 命令/设置分区直达）",
-  /pub const ALL: \[Command; 38\]/.test(read("views/command_palette.rs")) &&
+  "命令面板 2.0（模糊匹配/跨会话记忆/41 命令/设置分区直达）",
+  /pub const ALL: \[Command; 41\]/.test(read("views/command_palette.rs")) &&
     /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
     /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
     /set_recent_commands/.test(read("views/command_palette.rs")) &&
@@ -992,6 +992,22 @@ ok(
     ) &&
     !/chars\(\)\.count\(\) >= 2/.test(read("app/queries.rs")) &&
     /search_unigram_matches_full_scan|unigram_count\(\) > 0/.test(pureLogic),
+);
+
+// ── R87：快捷键面板/任务模板/同步冲突命令 + 侧栏项目行选中底色淡入 ──────────────
+ok(
+  "R87 快捷键面板/任务模板/同步冲突命令 + 侧栏项目行选中淡入",
+  /Self::ToggleHelp => "toggle_help"/.test(read("views/command_palette.rs")) &&
+    /Command::ToggleHelp => self\.toggle_help\(window, cx\)/.test(app) &&
+    /pub\(super\) fn toggle_help\(/.test(read("app/navigation.rs")) &&
+    /pub\(super\) fn open_help\(/.test(app) &&
+    /Self::SettingsTemplates => "settings_templates"/.test(read("views/command_palette.rs")) &&
+    /Self::SettingsSyncConflicts => "settings_sync_conflicts"/.test(read("views/command_palette.rs")) &&
+    /SettingsSection::Templates/.test(app) &&
+    /SettingsSection::SyncConflicts/.test(app) &&
+    /project-row-hl-/.test(read("app/sidebar.rs")) &&
+    /Animation::new\(fade_ms\)/.test(read("app/sidebar.rs")) &&
+    /filter_commands\("help panel"/.test(pureLogic),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

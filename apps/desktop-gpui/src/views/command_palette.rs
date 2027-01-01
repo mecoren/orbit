@@ -62,6 +62,7 @@ pub enum Command {
     ClearFilters,
     CycleDensity,
     ToggleReduceMotion,
+    ToggleHelp,
     FocusSearch,
     Reload,
     NewProject,
@@ -74,12 +75,14 @@ pub enum Command {
     SettingsSync,
     SettingsBackup,
     SettingsShortcuts,
+    SettingsTemplates,
+    SettingsSyncConflicts,
     SettingsDiagnostics,
 }
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 38] = [
+    pub const ALL: [Command; 41] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
@@ -108,6 +111,7 @@ impl Command {
         Command::ClearFilters,
         Command::CycleDensity,
         Command::ToggleReduceMotion,
+        Command::ToggleHelp,
         Command::FocusSearch,
         Command::Reload,
         Command::SettingsAppearance,
@@ -117,6 +121,8 @@ impl Command {
         Command::SettingsSync,
         Command::SettingsBackup,
         Command::SettingsShortcuts,
+        Command::SettingsTemplates,
+        Command::SettingsSyncConflicts,
         Command::SettingsDiagnostics,
     ];
 
@@ -148,6 +154,7 @@ impl Command {
             Self::ClearFilters => "clear_filters",
             Self::CycleDensity => "cycle_density",
             Self::ToggleReduceMotion => "toggle_reduce_motion",
+            Self::ToggleHelp => "toggle_help",
             Self::FocusSearch => "focus_search",
             Self::Reload => "reload",
             Self::NewProject => "new_project",
@@ -160,6 +167,8 @@ impl Command {
             Self::SettingsSync => "settings_sync",
             Self::SettingsBackup => "settings_backup",
             Self::SettingsShortcuts => "settings_shortcuts",
+            Self::SettingsTemplates => "settings_templates",
+            Self::SettingsSyncConflicts => "settings_sync_conflicts",
             Self::SettingsDiagnostics => "settings_diagnostics",
         }
     }
@@ -200,6 +209,7 @@ impl Command {
             | Self::ClearFilters
             | Self::CycleDensity
             | Self::ToggleReduceMotion
+            | Self::ToggleHelp
             | Self::FocusSearch
             | Self::Reload => "设置与导航",
             Self::SettingsAppearance
@@ -209,6 +219,8 @@ impl Command {
             | Self::SettingsSync
             | Self::SettingsBackup
             | Self::SettingsShortcuts
+            | Self::SettingsTemplates
+            | Self::SettingsSyncConflicts
             | Self::SettingsDiagnostics => "设置分区",
         }
     }
@@ -241,6 +253,7 @@ impl Command {
             Self::ClearFilters => "清除列表筛选",
             Self::CycleDensity => "切换界面密度",
             Self::ToggleReduceMotion => "切换减弱动态效果",
+            Self::ToggleHelp => "快捷键面板",
             Self::FocusSearch => "聚焦搜索框",
             Self::Reload => "重新载入数据",
             Self::NewProject => "新建项目",
@@ -253,6 +266,8 @@ impl Command {
             Self::SettingsSync => "云同步设置",
             Self::SettingsBackup => "备份与恢复",
             Self::SettingsShortcuts => "快捷键帮助",
+            Self::SettingsTemplates => "任务模板设置",
+            Self::SettingsSyncConflicts => "同步冲突记录",
             Self::SettingsDiagnostics => "诊断工具",
         }
     }
@@ -285,6 +300,7 @@ impl Command {
             Self::ClearFilters => "clear filters reset 清除 筛选 重置",
             Self::CycleDensity => "density compact standard spacious 密度 紧凑 标准 宽松",
             Self::ToggleReduceMotion => "reduce motion animation 减弱动态 动效 动画",
+            Self::ToggleHelp => "shortcuts help panel keys 快捷键 帮助 面板",
             Self::FocusSearch => "search focus",
             Self::Reload => "reload refresh",
             Self::NewProject => "new project create project 项目",
@@ -297,6 +313,8 @@ impl Command {
             Self::SettingsSync => "settings sync webdav s3 oss 同步 云端",
             Self::SettingsBackup => "settings backup restore 备份 恢复",
             Self::SettingsShortcuts => "settings shortcuts keys 快捷键",
+            Self::SettingsTemplates => "settings templates template 模板 任务模板",
+            Self::SettingsSyncConflicts => "settings sync conflicts conflict 冲突 同步冲突",
             Self::SettingsDiagnostics => "settings diagnostics logs 诊断 日志",
         }
     }
