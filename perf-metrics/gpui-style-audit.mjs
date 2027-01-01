@@ -890,7 +890,8 @@ ok(
     /cancel_input_composition/.test(read("views/label_manager.rs")) &&
     /cancel_input_composition/.test(read("views/saved_filter.rs")) &&
     /cancel_input_composition/.test(read("views/plan_day.rs")) &&
-    /command_palette_ime_composition_guards_enter_arrows_and_escape/.test(uiBehavior),
+    /command_palette_ime_composition_guards_enter_arrows_and_escape/.test(uiBehavior) &&
+    /search_overlay_ime_composition_escape_cancels_without_closing/.test(uiBehavior),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
