@@ -41,8 +41,8 @@
 
 ### CMP 第五十二轮：四象限分桶 O(1) 缓存、规划今天命令与矩阵行颜色过渡（2027-01-01）
 
-- **运行时性能 6.2**：`OrbitRepository.eisenhowerBuckets(today)` 单槽 memo（键 `tasksRevision/projectsRevision/today`，`restore` 同步清理）复用 `groupEisenhower(derived().activeTasks, today)`；`groupEisenhower` 支持注入 `today`；`MatrixScreen` 与任务列表「矩阵」视图接入缓存，不再在组合期全表分组排序。
-- **记分板门禁**：新增 `matrixScanMs` / `matrixCachedMs` / `matrixSpeedup`，20k **19,767×** / 100k **61,563×**（≥1000× 硬门禁），`matrixCachedMs ≤ 0.05ms`；`cmp-scorecard` 自检 33→35 项、源码守卫锁定缓存接线；基线 `requiredMetrics` 120→123、`gates` 180→184。
+- **运行时性能 6.2**：`OrbitRepository.eisenhowerBuckets(today)` 单槽 memo（键 `tasksRevision/projectsRevision/today`，`restore` 同步清理）复用 `groupEisenhower(derived().activeTasks, today)`；`groupEisenhower` 支持注入 `today`；`MatrixScreen` 接入仓库 O(1) 缓存，任务列表矩阵视图沿用筛选后本地 `remember` 分组传入同一板面，不再在组合期全表分组排序。
+- **记分板门禁**：新增 `matrixScanMs` / `matrixCachedMs` / `matrixSpeedup`，20k **19,767×** / 100k **61,563×**（≥1000× 硬门禁），`matrixCachedMs ≤ 0.05ms`；`cmp-scorecard` 自检 31→33 项、源码守卫锁定缓存接线；基线 `requiredMetrics` 120→123、`gates` 180→184。
 - **功能与 UI**：命令面板新增 `PLAN_DAY`「规划今天」（打开 `PlanDaySheet` 排程预览）；矩阵行截止日期色/星标色改 `animateColorAsState` + `orbitTransition`（减弱动效直落终态）。
 - **验证**：新增 `Round52RuntimeTest`、`Round52FeatureTest` 2 例；定向 desktopTest 通过；`parity-check` / `style-check` / `token-parity` 85/85 / `parity-report` 14/14 / `cmp-scorecard --gate` / `--self-test` 通过；详见 `apps/mobile-cmp/docs/PLAN-2027-01-01-round52.md`。
 
