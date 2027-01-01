@@ -201,6 +201,17 @@ fn shift_month(ms: i64, delta: i32) -> i64 {
         .unwrap_or(ms)
 }
 
+/// 显示月/年切换后把选中日重锚到目标月份的同号日；超出月长夹到月末
+/// （如 1 月 31 日切到 2 月 → 2 月 28/29 日），避免确认仍写回旧日期。
+fn reanchor_day_in_month(day_ms: i64, year: i32, month: u32) -> i64 {
+    let desired = local_date(day_ms).day();
+    (1..=desired)
+        .rev()
+        .find_map(|day| NaiveDate::from_ymd_opt(year, month, day))
+        .map(at_midnight)
+        .unwrap_or(day_ms)
+}
+
 impl DatePicker {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hour_input = cx.new(|cx| InputState::new(window, cx).placeholder("HH"));
@@ -415,12 +426,19 @@ impl DatePicker {
         self.begin_leave(DatePickerEvent::Picked(value), cx);
     }
 
+    /// 把选中日同步到当前显示月（保留日号，月长不足夹到月末）。
+    fn reanchor_day_to_view(&mut self) {
+        let view = local_date(self.month);
+        self.day = reanchor_day_in_month(self.day, view.year(), view.month());
+    }
+
     /// 按滚轮/按键步数平移显示月，并同步年份分页起点。
     fn shift_view_month(&mut self, steps: i32, cx: &mut Context<Self>) {
         if steps == 0 {
             return;
         }
         self.month = shift_month(self.month, steps);
+        self.reanchor_day_to_view();
         self.year_page_start = date_utils::picker_year_page_start(local_date(self.month).year());
         cx.notify();
     }
@@ -442,6 +460,7 @@ impl DatePicker {
             return;
         };
         self.month = next;
+        self.reanchor_day_to_view();
         self.year_page_start = date_utils::picker_year_page_start(year);
         cx.notify();
     }
@@ -815,6 +834,7 @@ impl DatePicker {
                             this.month = NaiveDate::from_ymd_opt(year, m, 1)
                                 .map(at_midnight)
                                 .unwrap_or(this.month);
+                            this.reanchor_day_to_view();
                             this.year_page_start = date_utils::picker_year_page_start(year);
                             this.panel = PickerPanel::Calendar;
                             cx.notify();
@@ -916,6 +936,7 @@ impl DatePicker {
                             this.month = NaiveDate::from_ymd_opt(year, current_month, 1)
                                 .map(at_midnight)
                                 .unwrap_or(this.month);
+                            this.reanchor_day_to_view();
                             this.year_page_start = date_utils::picker_year_page_start(year);
                             this.panel = PickerPanel::Calendar;
                             cx.notify();
