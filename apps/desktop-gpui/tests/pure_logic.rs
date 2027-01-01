@@ -5568,8 +5568,8 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     };
     assert_eq!(
         Command::ALL.len(),
-        38,
-        "命令面板 38 条（R82 新增打开回顾中心；R81 新增完成历史；R80 新增清除列表筛选；R79 新增切换减弱动态效果）"
+        41,
+        "命令面板 41 条（R87 新增快捷键面板/任务模板设置/同步冲突记录；R82 新增打开回顾中心；R81 新增完成历史；R80 新增清除列表筛选；R79 新增切换减弱动态效果）"
     );
     let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
     ids.sort_unstable();
@@ -5636,6 +5636,34 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
             .map(|item| item.command),
         Some(Command::ReviewCenter),
         "英文关键词应命中打开回顾中心命令"
+    );
+    assert_eq!(
+        filter_commands("快捷键面板", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::ToggleHelp),
+        "搜索「快捷键面板」应命中快捷键面板命令"
+    );
+    assert_eq!(
+        filter_commands("help panel", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::ToggleHelp),
+        "英文关键词应命中快捷键面板命令"
+    );
+    assert_eq!(
+        filter_commands("任务模板", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::SettingsTemplates),
+        "搜索「任务模板」应命中任务模板设置命令"
+    );
+    assert_eq!(
+        filter_commands("同步冲突", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::SettingsSyncConflicts),
+        "搜索「同步冲突」应命中同步冲突记录命令"
     );
     let label_hit = fuzzy_match("切视", "切换到列表视图", "").expect("标签子序列命中");
     assert_eq!(label_hit.label_ranges.len(), 2);

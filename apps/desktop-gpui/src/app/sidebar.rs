@@ -649,6 +649,29 @@ impl OrbitApp {
                 }
             }));
 
+        if selected {
+            // R87：项目行选中底色 120ms 淡入（与 nav_row R81 / 日历选中日 R82 同源；
+            // 减弱动效 duration=0 直接落位）。覆盖层以侧栏底色从实心淡出，终帧 opacity=0
+            // → 静态像素与旧版一致。
+            let fade_ms = motion::duration(std::time::Duration::from_millis(120));
+            let cover = p.background;
+            row = row.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .rounded(px(crate::theme::radius_control()))
+                    .bg(cover)
+                    .with_animation(
+                        ElementId::Name(format!("project-row-hl-{id}").into()),
+                        Animation::new(fade_ms),
+                        |el, delta| el.opacity(1. - delta),
+                    ),
+            );
+        }
+
         if has_children {
             row = row.child(
                 div()

@@ -745,6 +745,14 @@ impl OrbitApp {
         );
         cx.notify();
     }
+    /// 命令面板「快捷键面板」：与 `?` 同源切换快捷键帮助浮层（开/关都播过渡）。
+    pub(super) fn toggle_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.help_open {
+            self.close_help(cx);
+        } else {
+            self.open_help(window, cx);
+        }
+    }
     /// 命令面板「完成历史」：切到待办页的已完成快捷视图（Logbook 表格账本）。
     pub(super) fn open_logbook(&mut self, cx: &mut Context<Self>) {
         self.selection = Selection::QuickView(QuickView::Done);
