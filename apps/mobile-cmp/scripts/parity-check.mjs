@@ -1028,6 +1028,7 @@ check('第五十七轮：云同步一致性对齐（冲突清空总数/间隔回
   r57App.includes('config.effectiveIntervalMinutes') &&
   r57SyncInfo.includes('config.effectiveIntervalMinutes') &&
   r57SyncSettings.includes('val effectiveInterval = config.effectiveIntervalMinutes') &&
+  r57SyncSettings.includes('if (intervalIndex == intervalOptions.size)') &&
   r57Repo.includes('private var syncPasswordCache: String? by mutableStateOf(null)') &&
   r57Repo.includes('fun verifySyncPassword(') &&
   r57CloudSync.includes('private val runGate = Mutex()') &&
