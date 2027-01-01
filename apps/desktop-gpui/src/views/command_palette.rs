@@ -849,6 +849,10 @@ impl CommandPalette {
                 true
             }
             "enter" => {
+                // R83：输入法组合期间的回车属于候选提交（is_composing），不得执行当前高亮命令。
+                if self.input.read(cx).is_composing() {
+                    return false;
+                }
                 if let Some(item) = results.get(self.cursor) {
                     match item {
                         PaletteRow::Command(item) => self.execute(item.command, cx),
