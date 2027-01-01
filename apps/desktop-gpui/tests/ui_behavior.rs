@@ -2548,3 +2548,105 @@ fn settings_search_text_focus_is_detected_and_released(cx: &mut TestAppContext) 
         "焦点离开设置输入后应释放文本焦点识别"
     );
 }
+
+/// R86：标签管理弹层——空回车只提示不写库；输入后回车提交，连按两次只建一条标签。
+#[gpui::test]
+fn label_manager_enter_submits_once_without_duplicates(cx: &mut TestAppContext) {
+    use orbit_core::models::business::ListFilter;
+    use orbit_gpui::views::label_manager::LabelManager;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let _guard = runtime.enter();
+    let handle = runtime.handle().clone();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "orbit-gpui-label-r86-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create test dir");
+    let db = dir.join("orbit.db");
+    let pool = runtime
+        .block_on(async { orbit_core::db::pool::init_pool_unencrypted(&db).await })
+        .expect("init temp pool");
+
+    let (view, cx) = cx.add_window_view(|window, cx| LabelManager::new(handle, window, cx));
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        view.update(cx, |mgr, cx| mgr.open(pool.clone(), window, cx));
+        window.draw(cx).clear(cx);
+    });
+
+    let bounds = cx
+        .debug_bounds("label-title-input")
+        .expect("标签名输入框应渲染并带 debug_selector");
+    let x = f32::from(bounds.center().x);
+    let y = f32::from(bounds.center().y);
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, x, y, false, cx);
+        dispatch_pointer_down(window, x, y, 1, cx);
+        dispatch_pointer_up(window, x, y, cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let count_labels = |runtime: &tokio::runtime::Runtime, pool: &sqlx::SqlitePool| -> usize {
+        runtime.block_on(async {
+            orbit_core::api::business_api::list_todo_labels(
+                pool,
+                &ListFilter {
+                    page: 1,
+                    page_size: 200,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map(|labels| labels.len())
+            .unwrap_or(0)
+        })
+    };
+    // 同一测试线程上交替推进 tokio 任务与 GPUI 前台任务，避免跨线程调度被测试调度器判为不确定。
+    let pump = |cx: &mut gpui::VisualTestContext,
+                runtime: &tokio::runtime::Runtime,
+                rounds: usize| {
+        for _ in 0..rounds {
+            runtime.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            });
+            cx.run_until_parked();
+        }
+    };
+    pump(cx, &runtime, 5);
+
+    // 空输入回车：不写库。
+    cx.simulate_keystrokes("enter");
+    pump(cx, &runtime, 5);
+    assert_eq!(count_labels(&runtime, &pool), 0, "空标签名不得落库");
+
+    // 输入名称后连按两次回车：在途守卫只允许创建一条。
+    for key in ["w", "o", "r", "k"] {
+        cx.simulate_keystrokes(key);
+    }
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..40 {
+        pump(cx, &runtime, 1);
+        if count_labels(&runtime, &pool) == 1 {
+            break;
+        }
+    }
+    pump(cx, &runtime, 5);
+    assert_eq!(
+        count_labels(&runtime, &pool),
+        1,
+        "回车应提交标签且重复回车不得创建多条"
+    );
+
+    let _ = runtime.block_on(pool.close());
+    let _ = std::fs::remove_dir_all(&dir);
+}

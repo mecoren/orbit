@@ -9,7 +9,7 @@
 
 use gpui_kit::ScrollHandle;
 use gpui_kit::base::FocusTrapElement as _;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla,
@@ -78,6 +78,10 @@ pub struct LabelManager {
     scroll: ScrollHandle,
     /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
     motion: ModalMotion,
+    /// 写入在途锁：提交期间忽略重复点击 / 回车，防止连建同名标签或重复更新。
+    busy: bool,
+    /// 新建 / 编辑输入的订阅（输入即清过期校验红条、回车提交）。
+    _input_sub: Option<Subscription>,
     /// R84：IME 组合态 Esc 守卫订阅（标签名输入用）。
     _ime_sub: Option<Subscription>,
 }
@@ -85,6 +89,22 @@ pub struct LabelManager {
 impl LabelManager {
     pub fn new(service: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("标签名称"));
+        let input_sub = cx.subscribe_in(
+            &title,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    // 开始修正输入即收起上一次校验/提交错误，避免过期红条滞留。
+                    if this.message.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                    this.submit(window, cx);
+                }
+                _ => {}
+            },
+        );
         let weak = cx.weak_entity();
         let ime_sub = cx.intercept_keystrokes(move |event, window, cx| {
             if event.keystroke.key != "escape" {
@@ -114,6 +134,8 @@ impl LabelManager {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             motion: ModalMotion::default(),
+            busy: false,
+            _input_sub: Some(input_sub),
             _ime_sub: Some(ime_sub),
         }
     }
@@ -180,8 +202,11 @@ impl LabelManager {
         .detach();
     }
 
-    /// 提交新建或编辑。
+    /// 提交新建或编辑：在途防重入，失败保留草稿与编辑态以便原样重试。
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -193,12 +218,11 @@ impl LabelManager {
         }
         let color = format!("#{:06X}", self.selected_color);
         let editing = self.editing;
-        // 先清空输入（编辑态回填下一次由 begin_edit 决定），避免异步闭包持有 window。
-        self.title_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.editing = None;
+        self.busy = true;
+        self.message = None;
+        cx.notify();
         let handle = self.service.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = handle
                 .spawn(async move {
                     match editing {
@@ -226,10 +250,15 @@ impl LabelManager {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         this.message = None;
+                        this.editing = None;
+                        this.selected_color = SWATCHES[0].1;
+                        this.title_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
                         cx.emit(LabelManagerEvent::Changed);
                         this.refresh(cx);
                     }
@@ -244,6 +273,9 @@ impl LabelManager {
 
     /// 取消编辑：回到新建模式并清空标题输入（避免陷入只能保存的死路）。
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         self.editing = None;
         self.message = None;
         self.selected_color = SWATCHES[0].1;
@@ -380,28 +412,27 @@ impl Render for LabelManager {
             }
         }
 
-        // 色板
+        // 色板：进入键盘焦点链（Tab 可达 + Enter/Space 激活 + 焦点环）。
         let mut swatches = div().flex().flex_wrap().gap(px(SPACE_SM));
         for (name, hex) in SWATCHES {
             let color = Hsla::from(gpui_kit::rgb(hex));
             let selected = self.selected_color == hex;
-            swatches = swatches.child(
-                div()
-                    .id(("swatch", hex as usize))
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(format!("新建标签颜色：{name}")))
-                    .size(px(22.))
-                    .rounded(px(11.))
-                    .bg(color)
-                    .border_2()
-                    .border_color(if selected { p.ink } else { p.stroke })
-                    .hover(move |style| style.border_color(p.ink))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.selected_color = hex;
-                        cx.notify();
-                    })),
-            );
+            let swatch = div()
+                .id(("swatch", hex as usize))
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!("新建标签颜色：{name}")))
+                .size(px(22.))
+                .rounded(px(11.))
+                .bg(color)
+                .border_2()
+                .border_color(if selected { p.ink } else { p.stroke })
+                .hover(move |style| style.border_color(p.ink))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.selected_color = hex;
+                    cx.notify();
+                }));
+            swatches = swatches.child(widgets::keyboard_focus(swatch, p.accent));
         }
 
         let mut body = div().flex().flex_col().gap(px(SPACE_LG)).w_full();
@@ -419,6 +450,8 @@ impl Render for LabelManager {
             .gap(px(SPACE_MD))
             .child(
                 div()
+                    .id("label-title-input")
+                    .debug_selector(|| "label-title-input".into())
                     .flex_1()
                     .h(px(32.))
                     .rounded(px(crate::theme::radius_control()))
@@ -435,7 +468,7 @@ impl Render for LabelManager {
                     ),
             )
             .child(
-                widgets::button(
+                widgets::button_busy(
                     &p,
                     "label-submit",
                     if self.editing.is_some() {
@@ -443,6 +476,12 @@ impl Render for LabelManager {
                     } else {
                         "添加"
                     },
+                    if self.editing.is_some() {
+                        "保存中…"
+                    } else {
+                        "添加中…"
+                    },
+                    self.busy,
                     ButtonKind::Primary,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
@@ -620,33 +659,32 @@ impl LabelManager {
                     }),
                 ),
             );
-        // 单标签色板：点色即改色（Tauri label-manager 同行色板同口径）。
+        // 单标签色板：点色即改色（Tauri label-manager 同行色板同口径），并进入键盘焦点链。
         let current_hex = parse_hex(&label.hex_color).unwrap_or(0);
         let mut swatch_row = div().flex().items_center().gap(px(SPACE_XS)).pl(px(18.));
         for (name, hex) in SWATCHES {
             let selected = current_hex == hex;
-            swatch_row = swatch_row.child(
-                div()
-                    .id((
-                        "label-swatch",
-                        (id as usize).wrapping_mul(1009) ^ hex as usize,
-                    ))
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(format!(
-                        "将「{}」设为{}",
-                        label.title, name
-                    )))
-                    .size(px(18.))
-                    .rounded(px(9.))
-                    .bg(Hsla::from(gpui_kit::rgb(hex)))
-                    .border_2()
-                    .border_color(if selected { p.ink } else { p.stroke })
-                    .hover(move |style| style.border_color(p.ink))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.change_color(id, hex, cx);
-                    })),
-            );
+            let swatch = div()
+                .id((
+                    "label-swatch",
+                    (id as usize).wrapping_mul(1009) ^ hex as usize,
+                ))
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!(
+                    "将「{}」设为{}",
+                    label.title, name
+                )))
+                .size(px(18.))
+                .rounded(px(9.))
+                .bg(Hsla::from(gpui_kit::rgb(hex)))
+                .border_2()
+                .border_color(if selected { p.ink } else { p.stroke })
+                .hover(move |style| style.border_color(p.ink))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.change_color(id, hex, cx);
+                }));
+            swatch_row = swatch_row.child(widgets::keyboard_focus(swatch, p.accent));
         }
         div()
             .flex()
