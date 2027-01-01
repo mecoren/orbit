@@ -315,7 +315,8 @@ fun TimePresetRow(
                 selected = customOpen || isCustom,
                 onClick = {
                     if (!customOpen) {
-                        if (selectedMinutes == null || selectedMinutes in presetValues) onSelect(9 * 60)
+                        // 仅无时刻时落默认 09:00；已有预设时刻展开滚轮时保持原值，避免未调整就被改写。
+                        if (selectedMinutes == null) onSelect(9 * 60)
                         customOpen = true
                     } else {
                         customOpen = false

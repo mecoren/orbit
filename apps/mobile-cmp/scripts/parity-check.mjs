@@ -1002,6 +1002,10 @@ check('第五十六轮：通用表单弹层提交闸与退场窗防重复',
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/RepeatEditorSheet.kt').includes('if (submitted) return@OrbitPrimaryButton') &&
   read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt').includes('if (submitted) return@OrbitPrimaryButton') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56SheetSubmitUiTest.kt')));
+check('第五十六轮：自定义时刻不覆盖已有预设时间',
+  read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitMonthGrid.kt')
+    .includes('if (selectedMinutes == null) onSelect(9 * 60)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56TimePresetUiTest.kt')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
