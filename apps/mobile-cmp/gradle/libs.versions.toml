@@ -2,11 +2,11 @@
 kotlin = "2.5.0"
 composeMultiplatform = "1.13.0"
 agp = "9.5.3"
-# 2026-12-30 复核 Maven Central / Google Maven / Gradle current：Miuix **0.9.5-rc07**（2026-12-29 发布，7 模块同版本）、
+# 2027-01-02 复核 Maven Central / Google Maven / Gradle current：Miuix **0.9.5-rc08**（7 模块同版本）、
 # CMP 1.13.0（1.14.0-alpha01 为 alpha）、Kotlin 2.5.0（2.5.20-Beta1 为 beta）、Ktor 3.6.3、AGP 9.5.3（9.6.0 仅 rc）、
 # Gradle 9.9.4、coroutines 1.11.0、serialization 1.13.0、datetime 0.9.1、cryptography 0.6.0、AndroidX 三件均为最新稳定线；
 # 依赖新鲜度由 scripts/deps-check.mjs 常态化巡检（夜间工作流 --check，parity-report 跑 --self-test）。
-miuix = "0.9.5-rc07"
+miuix = "0.9.5-rc08"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 datetime = "0.9.1"

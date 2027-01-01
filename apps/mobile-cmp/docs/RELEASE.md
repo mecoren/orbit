@@ -220,7 +220,7 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 
 ## 6. 当前版本矩阵与模块结构（AGP 9 迁移已完成）
 
-**CMP 1.13.0 + Miuix 0.9.5-rc07 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**（构建目标 JVM 21，供 `miuix-nav` 公开内联 API）。
+**CMP 1.13.0 + Miuix 0.9.5-rc08 全家桶（`miuix-ui` / `miuix-blur` / `miuix-glass` / `miuix-nav` / `miuix-preference` / `miuix-material` / `miuix-icons-symbol`）+ Kotlin 2.5.0 + AGP 9.5.3 + Gradle 9.9.4 + compileSdk 37.1**（构建目标 JVM 21，供 `miuix-nav` 公开内联 API）。
 
 > **纯 Compose + Miuix OS4 技术栈（ADR 0020）**：唯一 UI 组件库为 Miuix，第二十六轮曾恢复的
 > SaltUI 已在第三十二轮彻底移除（依赖/主题桥/Switcher/盐系 ripple 清零）；禁止 SaltUI、Material3、
@@ -240,6 +240,8 @@ SHA-256 指纹，分别用 `apksigner verify --print-certs`（APK）与 `keytool
 > `GlassNavigationBar` / `FloatingNavigationBar` / `NavigationBar`）；任务列表/侧栏/设置主页/搜索页接入
 > Miuix `VerticalScrollBar` 滚动条（`OrbitVerticalScrollBar` 原语）；任务列表常驻激活筛选摘要条
 > （`ListFilterSummary` 纯函数 + 可逐个清除 chip）。
+> **依赖复核（2027-01-02，第五十七轮续）**：Maven Central 已发布 Miuix **0.9.5-rc08**（7 模块同版本），
+> 已由 rc07 升级并通过编译/回归；上一版 rc07（2026-12-29）复核记录保留如下。
 > **依赖复核（2026-12-30，第四十八轮）**：Maven Central 已发布 Miuix **0.9.5-rc07**（2026-12-29，7 模块同版本），
 > 已从 rc06 升级并通过编译/定向回归；CMP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、Ktor 3.6.3、
 > kotlinx-datetime 0.9.1、coroutines 1.11.0、serialization 1.13.0、cryptography 0.6.0 与 AndroidX 三件
