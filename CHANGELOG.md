@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R85 / CMP 第五十五轮：交互复测与表单 / 键盘 / 可访问性收口（2027-01-01）
+
+- **CMP 第五十五轮**：云同步「请求超时」改为本地草稿 + 合法范围（5–600）才回写，修复逐字输入 `120` 被钳成 `5→52→520`（`Round55FormInputUiTest`）；新增 `TextInputFocusGuard`，桌面端文本编辑期间 Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y 让位给输入框自身撤销栈（`Round55TextUndoGuardUiTest` 2 例）；快速添加提交闸防退场窗内重复 `Ctrl+Enter`/连点重复建任务（`Round55QuickAddSubmitUiTest`）；`OrbitOverlayState.activeDepth` 忽略退场旧层，修复命令面板接力打开的快速添加在选择器关闭后失焦（`Round55QuickAddFocusUiTest`）；月历日格改走 `orbitCombinedClickable` + `orbitHoverFocusRing`，键盘/读屏可点击并保留长按新建（`Round55MonthGridA11yUiTest`）；日期选择器年视图步进同步 `decadeStart`、进入年代视图按当前年份重锚（`Round55DatePickerDecadeUiTest`）。
+- **GPUI R85**：侧栏新建项目增加 `new_project_inflight`，Enter+Blur 同帧只建一次；项目编辑名称输入即清校验红条、`EditProjectState.busy` + `button_busy` 保存在途态与重入守卫；评论弹层空内容内联提示「请输入评论内容」、输入即清除、`comment_saving` 防重复提交并显示保存中；`SettingsPage::has_text_focus` + 根层纳入设置页与关于页开源组件筛选框，文本编辑时 Ctrl+Z / `?` 不再误触全局撤销或帮助（`ui_behavior` 新增设置文本焦点识别 / 释放用例，37 passed）；`gpui-style-audit` 159→**163/163**。
+- **交互验证**：GPUI `ui_behavior` **37 passed**、`pure_logic` 246、`workflow` 4、`cargo fmt --check` 0、`clippy --lib -D warnings` 0、`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 / `audit-unbounded` 0 命中；CMP 36 套 UI/交互测试 **78 passed / 0 failed / 0 skipped**（含 6 套 7 例新增回归），`desktopApp:compileKotlin` 0、`style-check` / `parity-check` / `ktlint-check` / `token-parity` 85/85 / `parity-report` 14/14 / `release-readiness` 通过；详见 `docs/89_gpui-r85-cmp-r55-interaction-audit-2027-01-01.md`。
+
 ### GPUI R84 / CMP 第五十四轮：交互全量复测与 IME / 悬停 / 过渡收口（2027-01-01）
 
 - **GPUI R84（IME 组合态全输入面守卫）**：新增 `ui::field::cancel_input_composition` / `cancel_textarea_composition` 原语；命令面板 / 全局搜索组合期间 Esc 只取消候选（unmark）不关闭浮层、↑↓ 不移动高亮；新建抽屉 / 设置搜索 / 设置恢复模态 / 详情抽屉 / 标签管理 / 保存筛选器 / 规划今天 / 根级输入（快速添加、列表关键词、评论、编辑项目、新建项目、内联标题与描述等）全部接入同一守卫；`ui_behavior` 新增命令面板与全局搜索 2 例真实 marked text 组合回归（36 passed）；新建抽屉校验错误红条随输入清除；`gpui-style-audit` 157→**159/159**。
