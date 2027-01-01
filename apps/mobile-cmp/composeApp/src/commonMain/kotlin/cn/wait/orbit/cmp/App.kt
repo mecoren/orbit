@@ -65,7 +65,6 @@ import cn.wait.orbit.cmp.ui.shell.HomeShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import kotlin.time.Clock
@@ -499,7 +498,6 @@ private fun OrbitRoot(repo: OrbitRepository) {
     // SyncLifecycleEvents。推送期间的新业务写入通过「只消费推送前序号」在下一轮补推。
     LaunchedEffect(state) {
         val service = cn.wait.orbit.cmp.data.CloudSyncService(repo)
-        val syncMutex = kotlinx.coroutines.sync.Mutex()
         var lastWrite = repo.businessWriteSeq
 
         suspend fun syncOnce(mode: String): String? {
@@ -507,10 +505,9 @@ private fun OrbitRoot(repo: OrbitRepository) {
             if (config.serverUrl.isBlank() || !repo.syncCryptoConfigured || !repo.syncCryptoUnlocked) return null
             val before = repo.businessWriteSeq
             return try {
+                // CloudSyncService 自带进程级串行闸，自动调度与手动同步不会并发读写云端。
                 withContext(Dispatchers.Default) {
-                    syncMutex.withLock {
-                        if (mode == "push") service.pushOnly(config) else service.sync(config)
-                    }
+                    if (mode == "push") service.pushOnly(config) else service.sync(config)
                 }
             } finally {
                 // 同步自身写配置/历史不自增 businessWriteSeq；若推送期间用户又写入，
@@ -535,8 +532,8 @@ private fun OrbitRoot(repo: OrbitRepository) {
             }
             val wrote = repo.businessWriteSeq != lastWrite
             val now = Clock.System.now().toEpochMilliseconds()
-            val intervalDue = config.autoSyncEnabled && config.intervalMinutes > 0 &&
-                (config.lastSyncAt <= 0L || now - config.lastSyncAt >= config.intervalMinutes * 60_000L)
+            val intervalDue = config.autoSyncEnabled &&
+                (config.lastSyncAt <= 0L || now - config.lastSyncAt >= config.effectiveIntervalMinutes * 60_000L)
             val pushOnChange = config.autoSyncEnabled && config.syncOnChange && wrote
             if (!pushOnChange && !intervalDue) continue
             try {
