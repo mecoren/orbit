@@ -76,6 +76,7 @@ import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.navigation.PaletteCommand
 import cn.wait.orbit.cmp.navigation.Screen
 import cn.wait.orbit.cmp.navigation.fuzzyMatch
+import cn.wait.orbit.cmp.ui.sheets.PlanDaySheet
 import cn.wait.orbit.cmp.ui.sheets.showQuickAdd
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -172,6 +173,9 @@ private fun executeCommand(
         CommandId.NEW_PROJECT -> {
             state.selectModule(NavModule.SIDEBAR)
             state.navigate(Screen.ProjectEdit(projectId = null))
+        }
+        CommandId.PLAN_DAY -> {
+            overlay.show { PlanDaySheet(state, overlay) }
         }
         CommandId.UNDO -> {
             state.undo()

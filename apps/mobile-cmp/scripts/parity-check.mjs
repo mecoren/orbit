@@ -922,6 +922,20 @@ check('第五十一轮：设置页 O(1) + 每日摘要命令 + 月历选中过�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round51RuntimeTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round51FeatureTest.kt')));
 
+// 第五十二轮：四象限分桶 O(1) 缓存 + 规划今天命令 + 矩阵行颜色过渡
+const r52Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r52Matrix = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt');
+const r52Palette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r52PaletteUi = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+check('第五十二轮：四象限分桶 O(1) + 规划今天命令 + 矩阵行颜色过渡',
+  r52Repo.includes('fun eisenhowerBuckets(') && r52Matrix.includes('repo.eisenhowerBuckets(') &&
+  r52Palette.includes('PLAN_DAY') && r52PaletteUi.includes('CommandId.PLAN_DAY') &&
+  r52Matrix.includes('animateColorAsState') && r52Matrix.includes('orbitTransition<Color>') &&
+  r50ScorecardScript.includes('matrix 20k speedup below 1000x fails') &&
+  r50ScorecardScript.includes('matrix 100k speedup below 1000x fails') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round52RuntimeTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round52FeatureTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);

@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,12 +21,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,10 +37,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
 import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitStarYellow
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTransition
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
 import cn.wait.orbit.cmp.core.ui.OrbitIcon
@@ -317,6 +322,19 @@ private fun QuadrantRow(
     val pct = task.percentDone
     val showMeta = dueLabel != null || reminder != null || pct in 1..99
     val muted = colors.deactivatedText
+    // 第五十二轮：截止色/星标色随改期、完成或收藏切换平滑过渡（减弱动效由 orbitTransition 直落终态）。
+    val colorSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard)
+    val dueColor by animateColorAsState(
+        targetValue = if (overdue) OrbitOverdueRed else colors.accent,
+        animationSpec = colorSpec,
+        label = "matrix-due-color",
+    )
+    val favorite = task.favorite
+    val starColor by animateColorAsState(
+        targetValue = if (favorite) (if (task.done) muted else OrbitStarYellow) else muted,
+        animationSpec = colorSpec,
+        label = "matrix-star-color",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -372,7 +390,7 @@ private fun QuadrantRow(
                     if (dueLabel != null) {
                         Text(
                             dueLabel,
-                            color = if (overdue) OrbitOverdueRed else colors.accent,
+                            color = dueColor,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -396,7 +414,6 @@ private fun QuadrantRow(
             }
         }
         // 星标行内开关（32dp 热区；对齐 Flutter `_QuadrantRow` onToggleFavorite）
-        val favorite = task.favorite
         Box(
             modifier = Modifier
                 .size(32.dp)
@@ -412,7 +429,7 @@ private fun QuadrantRow(
         ) {
             OrbitIcon(
                 OrbitIconName.star,
-                if (favorite) (if (task.done) muted else OrbitStarYellow) else muted,
+                starColor,
                 size = 12.dp,
             )
         }
