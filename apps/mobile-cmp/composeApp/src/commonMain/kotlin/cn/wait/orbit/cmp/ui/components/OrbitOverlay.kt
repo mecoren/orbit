@@ -106,6 +106,10 @@ class OrbitOverlayState {
     val depth: Int
         get() = layers.size
 
+    /** 未在退场中的活跃层数：旧层退场仍留在栈内，但不应计入上层焦点基线。 */
+    val activeDepth: Int
+        get() = layers.count { it.id !in closingLayers }
+
     fun show(content: @Composable () -> Unit) {
         layers = layers + Layer(nextId++, content)
     }
