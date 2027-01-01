@@ -893,6 +893,10 @@ ok(
     /command_palette_ime_composition_guards_enter_arrows_and_escape/.test(uiBehavior) &&
     /search_overlay_ime_composition_escape_cancels_without_closing/.test(uiBehavior),
 );
+ok(
+  "R84 新建抽屉校验错误输入即清除（过期红条不滞留）",
+  /this\.error\.take\(\)\.is_some\(\)/.test(read("views/create.rs")),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

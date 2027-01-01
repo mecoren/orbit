@@ -286,6 +286,10 @@ impl CreateDrawer {
                         let clamped = logic::clamp_chars(&value, logic::TASK_TITLE_MAX_CHARS);
                         input.update(cx, |state, cx| state.set_value(clamped, window, cx));
                     }
+                    // R84：开始修正输入即收起上一次校验/提交错误，避免过期红条滞留。
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
                 }
                 InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
                     this.submit(window, cx);
