@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R84 / CMP 第五十四轮：交互全量复测与 IME / 悬停 / 过渡收口（2027-01-01）
+
+- **GPUI R84（IME 组合态全输入面守卫）**：新增 `ui::field::cancel_input_composition` / `cancel_textarea_composition` 原语；命令面板 / 全局搜索组合期间 Esc 只取消候选（unmark）不关闭浮层、↑↓ 不移动高亮；新建抽屉 / 设置搜索 / 设置恢复模态 / 详情抽屉 / 标签管理 / 保存筛选器 / 规划今天 / 根级输入（快速添加、列表关键词、评论、编辑项目、新建项目、内联标题与描述等）全部接入同一守卫；`ui_behavior` 新增命令面板与全局搜索 2 例真实 marked text 组合回归（36 passed）；新建抽屉校验错误红条随输入清除；`gpui-style-audit` 157→**159/159**。
+- **CMP 第五十四轮**：共享控件（主/次/文字按钮、操作行、信息行、筛选标签、设置行、色板）统一接入 `orbitHoverFocusRing`（桌面悬停弱强调描边 + 键盘焦点 2dp 主题色描边，与任务行/图标钮同源），新增 `Round54HoverFocusUiTest` 像素捕获回归；新增 `Round54PaletteKeyboardUiTest` 2 例覆盖命令面板 ↑↓ 高亮 / 滚动跟随 / 筛选复位 / Enter 执行；新增 `Modifier.orbitSwitchReveal`（160ms 淡入 + 4dp 上浮，减弱动态直落）接入宽屏 /「更多」模块切换；`parity-check` 增第五十四轮 3 项锚点。
+- **交互验证**：GPUI `ui_behavior` **36 passed**、`pure_logic` 246、`workflow` 4、`clippy --lib -D warnings` 0、`cargo fmt --check` 0、`gpui-gate` 14 项 / `gpui-parity` / `ui-entry-parity` / `parity-report` 14/14 / `audit-unbounded` 0 命中；CMP 20 套 Compose UI 交互测试 **48 passed / 0 failed / 0 skipped**，`style-check` / `parity-check` / `ktlint-check` / `token-parity` 85/85 / `parity-report` 14/14 / `release-readiness` 通过；详见 `docs/88_gpui-r84-cmp-r54-interaction-polish-2027-01-01.md`。
+
 ### GPUI R83 / CMP 第五十三轮：交互全量验证与两类表单/输入法交互修复（2027-01-01）
 
 - **GPUI R83**：命令面板与全局搜索的按键拦截在 `input.is_composing()` 为真时忽略 Enter（含搜索 `Ctrl/Cmd+Enter`「查看全部」），输入法候选确认回车不再误执行高亮命令或打开选中结果；新增 `ui_behavior` 用例 `command_palette_keyboard_filters_navigates_executes_and_escape_closes`（真实键入过滤 → Enter 执行并关闭 → ↓ 选中第二条执行 → Esc 关闭不执行）；`gpui-style-audit` 157/157。
