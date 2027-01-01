@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent, ScrollHandle,
-    ScrollSource, Subscription, TestAppContext, TouchPhase, Window, div, point, px,
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent,
+    ScrollHandle, ScrollSource, Subscription, TestAppContext, TouchPhase, Window, div, point, px,
 };
 use orbit_gpui::theme::Palette;
 use orbit_gpui::ui::menu::{MenuAnchor, MenuHost, MenuHostGlobal, MenuItem};
@@ -2537,18 +2537,14 @@ fn settings_search_text_focus_is_detected_and_released(cx: &mut TestAppContext) 
     let focus = cx.update(|_, cx| input.read(cx).focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     assert!(
-        cx.update(|window, cx| {
-            page.read(cx).has_text_focus(window, cx)
-        }),
+        cx.update(|window, cx| { page.read(cx).has_text_focus(window, cx) }),
         "设置搜索框聚焦后应识别为文本输入焦点"
     );
 
     let other = cx.update(|_, cx| cx.focus_handle());
     cx.update(|window, cx| window.focus(&other, cx));
     assert!(
-        !cx.update(|window, cx| {
-            page.read(cx).has_text_focus(window, cx)
-        }),
+        !cx.update(|window, cx| { page.read(cx).has_text_focus(window, cx) }),
         "焦点离开设置输入后应释放文本焦点识别"
     );
 }

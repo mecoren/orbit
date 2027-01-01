@@ -1062,9 +1062,9 @@ impl OrbitApp {
                         state.busy,
                         ButtonKind::Primary,
                     )
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.save_project_edit(window, cx)
-                    })),
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| this.save_project_edit(window, cx),
+                    )),
                 ),
         );
 
