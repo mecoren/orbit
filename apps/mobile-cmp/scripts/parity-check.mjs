@@ -982,6 +982,14 @@ check('第五十五轮：月历日格可访问与日期选择器年代同步',
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55MonthGridA11yUiTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round55DatePickerDecadeUiTest.kt')));
 
+// 第五十六轮：Esc 单一归属（弹层先消费，窗口冒泡阶段兜底全局返回）
+const r56DesktopMain = read('desktopApp/src/main/kotlin/cn/wait/orbit/cmp/DesktopMain.kt');
+check('第五十六轮：Esc 单一归属与弹层层栈',
+  r56DesktopMain.includes('onKeyEvent = { event ->') &&
+  r56DesktopMain.includes('PendingShortcuts.emit(AppShortcut.BACK)') &&
+  !r56DesktopMain.includes('event.key == Key.Escape -> AppShortcut.BACK') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round56OverlayEscapeUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
