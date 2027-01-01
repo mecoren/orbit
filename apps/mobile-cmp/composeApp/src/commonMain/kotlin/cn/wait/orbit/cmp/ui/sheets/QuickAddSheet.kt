@@ -27,6 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +58,7 @@ import cn.wait.orbit.cmp.data.ParsedQuickInput
 import cn.wait.orbit.cmp.data.QuickActionId
 import cn.wait.orbit.cmp.data.QuickParse
 import cn.wait.orbit.cmp.data.ReminderPresets
+import cn.wait.orbit.cmp.data.TextInputPolicy
 import cn.wait.orbit.cmp.data.currentParseMinutes
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.data.model.TaskTemplate
@@ -455,7 +463,22 @@ fun QuickAddSheet(
             value = draft.title,
             onValueChange = { draft.title = it },
             placeholder = "准备做什么？",
-            modifier = Modifier.onFocusChanged { focused = it.isFocused },
+            // R53：桌面键盘 Ctrl/Cmd+Enter 提交（与 showTextInputSheet 同一 TextInputPolicy 口径；
+            // 普通 Enter 仍保留多行换行，避免与输入法候选提交冲突）。
+            modifier =
+                Modifier
+                    .onFocusChanged { focused = it.isFocused }
+                    .onPreviewKeyEvent { event ->
+                        val submitKey =
+                            event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
+                            submit()
+                            true
+                        } else {
+                            false
+                        }
+                    },
             focusRequester = focus,
             singleLine = false,
             minLines = 1,
