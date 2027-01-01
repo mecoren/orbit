@@ -2999,6 +2999,7 @@ impl OrbitApp {
             Command::LabelManager => self.open_label_manager(window, cx),
             Command::SavedFilter => self.open_saved_filter(window, cx),
             Command::WeeklyReview => self.open_weekly_review(window, cx),
+            Command::ReviewCenter => self.open_review(window, cx),
             Command::Triage => self.open_triage(window, cx),
             Command::SyncNow => self.sync_now(cx),
             Command::ViewList => self.set_view_mode(ViewMode::List, cx),

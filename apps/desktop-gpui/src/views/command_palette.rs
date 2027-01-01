@@ -42,6 +42,7 @@ pub enum Command {
     LabelManager,
     SavedFilter,
     WeeklyReview,
+    ReviewCenter,
     Triage,
     ViewList,
     ViewTable,
@@ -78,13 +79,14 @@ pub enum Command {
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 37] = [
+    pub const ALL: [Command; 38] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
         Command::LabelManager,
         Command::SavedFilter,
         Command::WeeklyReview,
+        Command::ReviewCenter,
         Command::Triage,
         Command::SyncNow,
         Command::ViewList,
@@ -126,6 +128,7 @@ impl Command {
             Self::LabelManager => "label_manager",
             Self::SavedFilter => "saved_filter",
             Self::WeeklyReview => "weekly_review",
+            Self::ReviewCenter => "review_center",
             Self::Triage => "triage",
             Self::ViewList => "view_list",
             Self::ViewTable => "view_table",
@@ -175,6 +178,7 @@ impl Command {
             | Self::LabelManager
             | Self::SavedFilter
             | Self::WeeklyReview
+            | Self::ReviewCenter
             | Self::Triage
             | Self::SyncNow => "动作",
             Self::ViewList
@@ -217,6 +221,7 @@ impl Command {
             Self::LabelManager => "标签管理",
             Self::SavedFilter => "保存为筛选器",
             Self::WeeklyReview => "周回顾",
+            Self::ReviewCenter => "打开回顾中心",
             Self::Triage => "分诊收件箱",
             Self::ViewList => "切换到列表视图",
             Self::ViewTable => "切换到表格视图",
@@ -260,6 +265,7 @@ impl Command {
             Self::LabelManager => "label labels",
             Self::SavedFilter => "saved filter filters",
             Self::WeeklyReview => "weekly review",
+            Self::ReviewCenter => "review center project 回顾中心 项目回顾 回顾",
             Self::Triage => "triage inbox",
             Self::ViewList => "view list",
             Self::ViewTable => "view table",

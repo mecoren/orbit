@@ -12,6 +12,26 @@ const CALENDAR_DAY_HEADER_HEIGHT: f32 = 36.;
 /// 年视图右栏月份小节头高度（Tauri `MonthSection`：py-1.5 + 行底 4 → 32）。
 const CALENDAR_MONTH_HEADER_HEIGHT: f32 = 32.;
 
+/// R82：日历选中日（非今天）柔光底色——绝对定位铺满单元格、不参与布局；
+/// 120ms 淡入（与命令面板 R79 / 搜索 R80 / 侧栏 R81 选中过渡同源，减弱动效 duration=0 直接落位）。
+fn calendar_selected_tint(day: i64, p: &Palette) -> AnyElement {
+    let fade_ms = motion::duration(std::time::Duration::from_millis(120));
+    div()
+        .absolute()
+        .left(px(0.))
+        .top(px(0.))
+        .right(px(0.))
+        .bottom(px(0.))
+        .rounded(px(crate::theme::radius_control()))
+        .bg(p.accent_soft())
+        .with_animation(
+            ElementId::Name(format!("cal-day-sel-{day}").into()),
+            Animation::new(fade_ms),
+            |el, delta| el.opacity(delta),
+        )
+        .into_any_element()
+}
+
 impl OrbitApp {
     /// 日历滚轮输入：24px 累积 + 150ms 前后沿节流（Tauri `wheel-nav.ts` 同口径）。
     ///
@@ -703,7 +723,11 @@ impl OrbitApp {
                     inner = inner.hover(move |style| style.bg(p.accent_soft()));
                 }
                 if selected {
-                    inner = inner.border_2().border_color(p.accent);
+                    // R82：选中日柔光底 120ms 淡入（描边保持即时；底色层绝对定位不参与布局）。
+                    inner = inner
+                        .border_2()
+                        .border_color(p.accent)
+                        .child(calendar_selected_tint(day, &p));
                 }
             }
             if let Some((is_holiday, _)) = &holiday {
@@ -1064,7 +1088,11 @@ impl OrbitApp {
                     inner = inner.hover(move |style| style.bg(p.accent_soft()));
                 }
                 if selected {
-                    inner = inner.border_2().border_color(p.accent);
+                    // R82：选中日柔光底 120ms 淡入（描边保持即时；底色层绝对定位不参与布局）。
+                    inner = inner
+                        .border_2()
+                        .border_color(p.accent)
+                        .child(calendar_selected_tint(day, &p));
                 }
             }
             if let Some((is_holiday, _)) = &holiday {
