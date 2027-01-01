@@ -60,6 +60,8 @@ pub struct ReviewCenter {
     message: Option<SharedString>,
     /// 正在展开周期选择的项目 id。
     editing_interval: Option<i64>,
+    /// 行级写库在途锁：防连点「已回顾/暂缓/周期」重复提交。
+    busy: bool,
     /// 列表滚动句柄（自绘滚动条 + 滑行）。
     scroll: ScrollHandle,
     /// 弹层焦点句柄（打开即聚焦 + Tab 圈定 + Esc 关闭）。
@@ -78,6 +80,7 @@ impl ReviewCenter {
             rows: Vec::new(),
             message: None,
             editing_interval: None,
+            busy: false,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             motion: ModalMotion::default(),
@@ -138,9 +141,13 @@ impl ReviewCenter {
 
     /// 标记已回顾（写 last_at = now，到期日顺延一个周期）。
     fn mark_reviewed(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() || self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        self.busy = true;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let result = handle
@@ -153,6 +160,7 @@ impl ReviewCenter {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         // 已回顾的项目退出本次清单（下次到期才回来）。
@@ -170,9 +178,13 @@ impl ReviewCenter {
 
     /// 暂缓到 7 天后。
     fn snooze(&mut self, project_id: i64, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() || self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        self.busy = true;
         let now = crate::date_utils::now_ms();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -186,6 +198,7 @@ impl ReviewCenter {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         this.rows.retain(|row| row.project.id != project_id);
@@ -202,9 +215,13 @@ impl ReviewCenter {
 
     /// 改回顾周期（0 = 关闭）。
     fn set_interval(&mut self, project_id: i64, days: i64, cx: &mut Context<Self>) {
+        if self.motion.is_leaving() || self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
+        self.busy = true;
         self.editing_interval = None;
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
@@ -222,6 +239,7 @@ impl ReviewCenter {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         this.rows.retain(|row| row.project.id != project_id);
