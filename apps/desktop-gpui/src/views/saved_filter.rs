@@ -14,7 +14,7 @@ use serde_json::json;
 use gpui_kit::ScrollHandle;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::FocusTrapElement as _;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
@@ -256,6 +256,10 @@ pub struct SavedFilterDialog {
     form_scroll: ScrollHandle,
     /// R76：进出场姿态时钟（与根级对话框同源，退场窗结束后才释放数据）。
     motion: ModalMotion,
+    /// 保存在途锁：提交期间忽略重复点击/回车，防止重复创建或重复更新。
+    busy: bool,
+    /// 名称输入订阅（输入即清过期错误、回车提交）。
+    _name_sub: Option<Subscription>,
     /// R84：IME 组合态 Esc 守卫订阅（筛选器名称输入用）。
     _ime_sub: Option<Subscription>,
 }
@@ -285,8 +289,26 @@ impl SavedFilterDialog {
             focus: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             form_scroll: ScrollHandle::new(),
+            busy: false,
+            _name_sub: None,
             _ime_sub: None,
         };
+        let name_input = this.name_input.clone();
+        this._name_sub = Some(cx.subscribe_in(
+            &name_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if this.message.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                    this.submit(window, cx);
+                }
+                _ => {}
+            },
+        ));
         let ime_weak = cx.weak_entity();
         this._ime_sub = Some(cx.intercept_keystrokes(move |event, window, cx| {
             if event.keystroke.key != "escape" {
@@ -435,8 +457,11 @@ impl SavedFilterDialog {
         .detach();
     }
 
-    /// 保存：新建或改名。
+    /// 保存：新建或改名。在途防重入，失败保留名称与编辑态便于重试。
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -466,12 +491,12 @@ impl SavedFilterDialog {
         }
         let conditions = self.conditions.to_json();
         let renaming = self.renaming;
-        self.name_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.renaming = None;
+        self.busy = true;
+        self.message = None;
+        cx.notify();
 
         let handle = self.service.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = handle
                 .spawn(async move {
                     match renaming {
@@ -501,10 +526,14 @@ impl SavedFilterDialog {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         this.message = None;
+                        this.renaming = None;
+                        this.name_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
                         cx.emit(SavedFilterEvent::Changed);
                         this.refresh(cx);
                     }
@@ -1367,7 +1396,7 @@ impl Render for SavedFilterDialog {
                         ),
                 )
                 .child(
-                    widgets::button(
+                    widgets::button_busy(
                         &p,
                         "filter-submit",
                         if self.renaming.is_some() {
@@ -1375,6 +1404,8 @@ impl Render for SavedFilterDialog {
                         } else {
                             "保存筛选器"
                         },
+                        "保存中…",
+                        self.busy,
                         ButtonKind::Primary,
                     )
                     .on_click(
