@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R87：单字符关键词一元组倒排 1000×、命令面板补全与侧栏项目行选中淡入（2027-01-02）
+
+- **GPUI R87 运行时**：`TaskSearchIndex` 新增单字符一元组 posting（`UNIGRAM_TAG | char`，标题/描述/拼音全拼与首字母统一建元组），`app/queries.rs` 关键词非空即走倒排索引——旧实现单字符回落全表扫描、ASCII 单字还会逐任务重算 `pinyin_index_text`（10 万条实测 242ms 卡顿）；记分板新增 `searchUnigramScanMs` / `searchUnigramQueryMs` 与 `searchUnigramSpeedup` 门禁（20k **95,966×** / 100k **416,701×**，≥1000×），`searchIndexBytes` 100k 35.84MB（+64%，低于 64MB 阈值）；`pure_logic` 新增单字符索引与全量扫描对拍 + 本地写增量维护用例（247）。
+- **GPUI R87 功能与 UI**：命令面板新增「快捷键面板」（`ToggleHelp`，与 `?` 同源开关）、「任务模板设置」（`SettingsTemplates`）、「同步冲突记录」（`SettingsSyncConflicts`），ALL 38 → **41**；`app.rs` 抽出共享 `open_help`；侧栏项目行选中底色 120ms 淡入（与 nav_row / 日历选中日同源，终帧像素不变，减弱动效直接落位）；`gpui-style-audit` 169 → **171/171**。
+- **验证**：GPUI `pure_logic` **247 passed**、`workflow` **4 passed**、`cargo fmt --check` 0、`cargo check --lib --bins --examples` 0、`clippy --lib -D warnings` 0、`gpui-scorecard --gate` → `GPUI_SCORECARD_OK`（`--self-test` 绿）；详见 `docs/91_gpui-r87-three-line-upgrade-2027-01-02.md`。
+
 ### GPUI R86 / CMP 第五十六轮：交互缺陷审计与状态机收口（2027-01-01）
 
 - **CMP 第五十六轮**：桌面窗口 Esc 改为冒泡阶段兜底，修复预览阶段全局 BACK 与命令面板本地消费重叠导致一次 Esc 连关帮助 + 命令面板（`Round56OverlayEscapeUiTest`）；保存筛选器绝对日期按 `LocalDate(year, month, day).epochDay()` 落库、只对截止字段清相对窗口（`Round56SavedFilterDateUiTest`）；快速添加「更多操作 → 设置」连关两层避免快加面板残留（`Round56QuickAddSettingsUiTest`）；输入/评论、密码、模板、重复规则、筛选器弹层统一 `submitted` 提交闸，退场窗内重复 Ctrl+Enter/连点不再重复写入或误关下层（`Round56SheetSubmitUiTest`）；自定义时刻仅无时刻时落默认 09:00，已有预设值不被覆盖（`Round56TimePresetUiTest`）；主密码弹层校验错误随输入清除（`Round56PasswordErrorUiTest`）。
