@@ -420,8 +420,8 @@ ok(
   );
 }
 ok(
-  "命令面板 2.0（模糊匹配/跨会话记忆/37 命令/设置分区直达）",
-  /pub const ALL: \[Command; 37\]/.test(read("views/command_palette.rs")) &&
+  "命令面板 2.0（模糊匹配/跨会话记忆/38 命令/设置分区直达）",
+  /pub const ALL: \[Command; 38\]/.test(read("views/command_palette.rs")) &&
     /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
     /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
     /set_recent_commands/.test(read("views/command_palette.rs")) &&
@@ -857,6 +857,15 @@ ok(
     !/projects\s*\.iter\(\)\s*\.find\(/.test(app) &&
     !/projects\s*\.iter\(\)\s*\.find\(/.test(read("app/queries.rs")) &&
     /snapshot_project_lookup_matches_linear_scan_across_local_writes/.test(pureLogic),
+);
+ok(
+  "R82 打开回顾中心命令 + 日历选中日柔光淡入过渡",
+  /Self::ReviewCenter => "review_center"/.test(read("views/command_palette.rs")) &&
+    /Command::ReviewCenter => self\.open_review\(window, cx\)/.test(app) &&
+    /cal-day-sel-/.test(read("app/calendar_view.rs")) &&
+    /fn calendar_selected_tint\(/.test(read("app/calendar_view.rs")) &&
+    /Animation::new\(fade_ms\)/.test(read("app/calendar_view.rs")) &&
+    /filter_commands\("review center"/.test(pureLogic),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
