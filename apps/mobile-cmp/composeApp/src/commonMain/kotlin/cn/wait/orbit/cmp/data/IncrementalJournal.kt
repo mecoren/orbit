@@ -166,6 +166,19 @@ internal object IncrementalJournal {
             encodeDefaults = false
         }
 
+    /**
+     * 字段级差分专用编码：带默认值/显式 null 输出。
+     *
+     * 批量字段补丁把变更字段合并进旧实体 JSON；若沿用 `encodeDefaults=false`，
+     * 重置为默认值的字段（清空截止/项目/我的一天、取消收藏、恢复待办等）在
+     * 新对象里整键缺失，会被误判为无变化而丢更新（日志回放/重做后复活旧值）。
+     */
+    private val fieldJson =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
     fun encodeSnapshot(
         data: OrbitData,
         seq: Long,
@@ -451,8 +464,8 @@ internal object IncrementalJournal {
         for (new in updates) {
             val old = oldById[new.id] ?: return null
             if (old === new) continue
-            val oldObj = storageJson.encodeToJsonElement(Task.serializer(), old) as JsonObject
-            val newObj = storageJson.encodeToJsonElement(Task.serializer(), new) as JsonObject
+            val oldObj = fieldJson.encodeToJsonElement(Task.serializer(), old) as JsonObject
+            val newObj = fieldJson.encodeToJsonElement(Task.serializer(), new) as JsonObject
             val diff = LinkedHashMap<String, JsonElement>()
             val keys = LinkedHashSet<String>()
             keys += oldObj.keys

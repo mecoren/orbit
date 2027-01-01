@@ -239,7 +239,7 @@ fun conditionSummary(c: TaskFilterConditions): String {
     c.dueUntilMs?.let { parts += "截止早于 ${filterDateText(it)}" }
     c.createdFromMs?.let { parts += "创建晚于 ${filterDateText(it)}" }
     c.doneFromMs?.let { parts += "完成晚于 ${filterDateText(it)}" }
-    c.dueWithinDays?.let { parts += "截止 $it 天内" }
+    c.dueWithinDays?.let { days -> parts += if (days == 1) "截止今天" else "截止 $days 天内" }
     return parts.ifEmpty { listOf("所有任务") }.joinToString(" · ")
 }
 
@@ -287,7 +287,7 @@ private fun showFilterEditor(
         var customDays by remember {
             val initial = existing?.conditions ?: initialConditions ?: conditions
             mutableStateOf(
-                initial.dueWithinDays?.takeIf { it > 0 && it !in listOf(7, 30) }?.toString() ?: "",
+                initial.dueWithinDays?.takeIf { it > 0 && it !in listOf(1, 7, 30) }?.toString() ?: "",
             )
         }
         OrbitSheet(title = if (existing == null) "新建筛选器" else "编辑筛选器", onDismiss = overlay::dismiss) {
@@ -362,9 +362,10 @@ private fun showFilterEditor(
             Spacer(Modifier.height(10.dp))
             Text("截止", color = OrbitTheme.colors.secondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "不限", 0 to "今天", 7 to "7 天内", 30 to "30 天内").forEach { (days, label) ->
+                // 今天 = 半开区间 [today, today+1)，与 7/30 天窗口同口径（0 天恒无命中）。
+                listOf(null to "不限", 1 to "今天", 7 to "7 天内", 30 to "30 天内").forEach { (days, label) ->
                     OrbitChip(label, conditions.dueWithinDays == days, onClick = {
-                        customDays = if (days == null || days == 0 || days == 7 || days == 30) "" else days.toString()
+                        customDays = if (days == null || days in listOf(1, 7, 30)) "" else days.toString()
                         conditions = conditions.copy(
                             dueWithinDays = days,
                             dueFromMs = null,
