@@ -530,6 +530,7 @@ impl SearchOverlay {
         self.debounce = None;
         self.results.clear();
         self.selected = 0;
+        self.scroll.scroll_to_item(0);
         self.error = None;
 
         if keyword.is_empty() {
@@ -734,6 +735,7 @@ impl SearchOverlay {
     fn apply_history_term(&mut self, term: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.filter = SearchFilter::All;
         self.selected = 0;
+        self.scroll.scroll_to_item(0);
         self.input.update(cx, |state, cx| {
             state.set_value(term, window, cx);
         });
