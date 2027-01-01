@@ -32,6 +32,7 @@ enum class CommandId {
     SHORTCUT_HELP,
     GO_TRIAGE,
     GO_REVIEW_CENTER,
+    WEEKLY_REVIEW,
     GO_LABELS,
     GO_NAV_MODULES,
     GO_QUICK_ACTIONS,
@@ -110,6 +111,14 @@ object CommandCatalog {
             ),
             PaletteCommand(CommandId.GO_TRIAGE, "收件箱分诊", "逐条决定未分组任务归属", OrbitIconName.inbox, "triage 分诊 收件箱 未分组", "导航"),
             PaletteCommand(CommandId.GO_REVIEW_CENTER, "回顾中心", "周回顾与项目回顾", OrbitIconName.trophy, "review 回顾 周 项目", "导航"),
+            PaletteCommand(
+                CommandId.WEEKLY_REVIEW,
+                "周回顾",
+                "逾期 / 无日期 / 停滞三步清理",
+                OrbitIconName.flame,
+                "weekly review 周回顾 回顾 逾期 无日期 停滞",
+                "动作",
+            ),
             PaletteCommand(CommandId.GO_LABELS, "标签管理", "创建、编辑与删除标签", OrbitIconName.tag, "labels 标签管理 标签", "设置"),
             PaletteCommand(CommandId.GO_NAV_MODULES, "功能模块", "显示与排序底栏导航模块", OrbitIconName.layoutGrid, "modules 功能模块 导航 模块", "设置"),
             PaletteCommand(

@@ -1,5 +1,6 @@
 package cn.wait.orbit.cmp.ui.sheets
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,11 +21,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitMotion
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
+import cn.wait.orbit.cmp.core.theme.orbitTransition
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
 import cn.wait.orbit.cmp.core.time.startOfWeek
@@ -100,14 +104,22 @@ fun WeeklyReviewSheet(
         subtitle = "第 ${step + 1} / 3 步",
         onDismiss = overlay::dismiss,
     ) {
+        // 第五十八轮：三步进度段颜色过渡（与命令面板 R50 / 月历 R51 / 矩阵行 R52 同源；
+        // 减弱动效由 orbitTransition 直接落终态）。
+        val colorSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ReviewStep.entries.forEachIndexed { index, _ ->
+                val segmentColor by animateColorAsState(
+                    targetValue = if (index <= step) colors.accent else colors.surfaceSecondary,
+                    animationSpec = colorSpec,
+                    label = "review-step-segment-$index",
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(if (index <= step) colors.accent else colors.surfaceSecondary),
+                        .background(segmentColor),
                 )
             }
         }
@@ -195,15 +207,26 @@ fun WeeklyReviewSheet(
 @Composable
 private fun ActionChip(label: String, muted: Boolean = false, onClick: () -> Unit) {
     val colors = OrbitTheme.colors
+    val colorSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard)
+    val textColor by animateColorAsState(
+        targetValue = if (muted) colors.secondaryText else colors.accent,
+        animationSpec = colorSpec,
+        label = "review-chip-text-$label",
+    )
+    val background by animateColorAsState(
+        targetValue = if (muted) colors.surfaceSecondary else colors.accent.copy(alpha = 0.10f),
+        animationSpec = colorSpec,
+        label = "review-chip-bg-$label",
+    )
     Text(
         label,
-        color = if (muted) colors.secondaryText else colors.accent,
+        color = textColor,
         fontSize = 12.sp,
         fontWeight = if (muted) FontWeight.Normal else FontWeight.Medium,
         modifier = Modifier
             .padding(start = 6.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (muted) colors.surfaceSecondary else colors.accent.copy(alpha = 0.10f))
+            .background(background)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp),
     )

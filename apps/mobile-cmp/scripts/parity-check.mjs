@@ -1055,6 +1055,28 @@ check('第五十七轮：数据层与交互审计修复',
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57DataFixUiTest.kt')) &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round57InteractionFixUiTest.kt')));
 
+// 第五十八轮：周回顾归集单槽 memo（运行时 1000×）+ 周回顾命令 + 进度条/操作片颜色过渡
+const r58Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r58Commands = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r58Palette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+const r58WeeklySheet = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/WeeklyReviewSheet.kt');
+check('第五十八轮：周回顾单槽 memo + 周回顾命令 + 周回顾进度条颜色过渡',
+  r58Repo.includes('private class WeeklyReviewMemo(') &&
+  r58Repo.includes('private data class WeeklyReviewKey(') &&
+  r58Repo.includes('fun weeklyReviewComputed(') &&
+  r58Repo.includes('if (memo != null && memo.key == key) return memo.value') &&
+  r58Repo.includes('weeklyReviewMemo = null') &&
+  r58Commands.includes('WEEKLY_REVIEW,') &&
+  r58Commands.includes('CommandId.WEEKLY_REVIEW,') &&
+  r58Palette.includes('CommandId.WEEKLY_REVIEW ->') &&
+  r58Palette.includes('WeeklyReviewSheet(state, overlay)') &&
+  r58WeeklySheet.includes('animateColorAsState(') &&
+  r58WeeklySheet.includes('review-step-segment-') &&
+  r58WeeklySheet.includes('review-chip-bg-') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round58RuntimeTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round58FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round58.md')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
