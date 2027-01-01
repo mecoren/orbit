@@ -423,10 +423,10 @@ Compose 1.13 的 AAR 声明 `minCompileSdk=37.1`，而 AGP 9 的 KMP 库 DSL 尚
   `ktlint-check` `KTLINT_OK`、`release-log-check` 0.1.5、`release-readiness` + 自检 12 项（检出 13 项）、
   `release-rollback --self-test` 18 项、`beta-version --self-test` 14 项、`cmp-mobile --self-test` 14 项、
   `cmp-scorecard --self-test`、`deps-check --self-test` 18 项与 `--check` 13/13 全绿。
-- **回归**：全量 `:composeApp:desktopTest --rerun-tasks` **{TEST_SUMMARY}**；`cmp-scorecard --run --gate`
-  `SCORECARD_OK`（20k `pinyinHitSpeedup` 265.6× / 100k 1,281.7×）。
-- **产物**：Debug APK **{DEBUG_APK}** / Release unsigned **{RELEASE_APK}** / AAB **{AAB}** /
-  desktop app **{DESKTOP_APP}** / MSI **{MSI}**（`Orbit CMP-0.1.5.msi`）；`aapt2` 复核 Release APK：
+- **回归**：全量 `:composeApp:desktopTest --rerun-tasks` **569/569（173 suites，0 fail / 0 skip，13m41s）**；`cmp-scorecard --run --gate`
+  `SCORECARD_OK`（20k `pinyinHitSpeedup` 272.1× / 824.8×）。
+- **产物**：Debug APK **20,968,092 B** / Release unsigned **4,246,460 B** / AAB **9,230,448 B** /
+  desktop app **137,530,585 B（246 文件）** / MSI **73,613,740 B**（`Orbit CMP-0.1.5.msi`）；`aapt2` 复核 Release APK：
   `cn.wait.orbit.cmp` / 0.1.5 / versionCode 11 / minSdk 26 / targetSdk 36；未签名 Release 默认硬失败策略不变。
 - **本机环境注记**：MSI 由 JDK 25 `jpackage` + `WIX_PATH=<gradle>/compose-jb/wix311` 在 UTF-8 控制台
   （`chcp 65001`）下构建成功；Android/iOS 真机、Play Console 分档灰度、真实签名 Secrets、iOS Xcode 工程仍属

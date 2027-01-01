@@ -660,7 +660,7 @@
 ```bash
 cd apps/mobile-cmp
 # 桌面任务与 CI 统一 JDK 25（项目口径）
-./gradlew :composeApp:desktopTest           # 509/509 ×2（143 suites，0 fail / 0 skip；第四十八轮实测）
+./gradlew :composeApp:desktopTest           # 569/569（173 suites，0 fail / 0 skip；第五十七轮合并主线后实测）
 ./gradlew :androidApp:assembleDebug      # Debug APK 24,963,129 B
 ./gradlew :androidApp:assembleRelease -PorbitCmpAllowUnsignedRelease=true  # Release unsigned 4,230,076 B（未传属性时默认硬失败；签名走发版密钥）
 ./gradlew :androidApp:bundleRelease -PorbitCmpAllowUnsignedRelease=true     # Release AAB（发版链构建）
@@ -698,9 +698,9 @@ node scripts/parity-report.mjs           # PARITY_REPORT OK（14 项） → docs
 | 夜间常态化对标 | `.github/workflows/mobile-cmp-nightly.yml`（每日 UTC 18:30 / 北京时间 02:30 + 手动） | 定时 | 全量静态/发版门禁 + 14 项对标报告 + `deps-check --check` 依赖新鲜度巡检 + `cmp-scorecard --run --gate` 记分板夜间复跑；始终上传 `orbit-cmp-nightly-report` artifact 并写 Job Summary |
 | 回滚工具 | `node scripts/release-rollback.mjs --self-test`（CI + release verify-version） | 每次改动 + 发版 | 18 项正/负向断言（版本严格低于当前、预发布与 beta 排序、`tag`/`version_code` 保留、APK 命名一致、SHA-256 合法、非法 JSON/字段拒绝）；回滚时生成 `latest-cmp.json`/`latest-cmp-beta.json` 并经 `gh release upload --clobber` 挂载 |
 | UI token / 动效 | `node scripts/style-check.mjs` | 每次 UI 改动 + CI | 0 裸 hex、0 裸 `Duration`、0 println/TODO/Material、0 裸触感（`haptic=0`）、0 `BasicTextField` 与平台原生对话框/Toast（`basicText=0` / `nativeUi=0`），扫描全部生产源集 + desktopApp |
-| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第四十八轮 **509/509 ×2**，143 suites，0 fail / 0 skip，11m51s / 11m32s） |
-| 运行时记分板 | `node ../../perf-metrics/cmp-scorecard.mjs --run --gate`（`--self-test` 27 项、源码守卫） | 性能改动 + 收尾 | `SCORECARD_OK`（第四十八轮 **166 条 gate**，recordedAt 2026-12-29T22:23:36.339Z）：20k/100k 搜索命中 **2,654× / 21,876×**、结构化未命中 **3,433× / 144,639×**、关键词过滤未命中 **3,468× / 29,261×**、摘要 **7,000× / 23,474×**；拼音命中 **386× / 972×**（多次实测 972–1,058×）、摘要 O(1) **14,125× / 18,275×**、编辑后 0.11/0.35ms；单勾选 0.43 / 1.66ms、写放大 10,652× / 53,761×、heap 26 / 60MB；全部既可复算又在 `cmp-scorecard-baselines.json#measured` 留档 |
-| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第四十八轮实测 Debug **24,963,129 B** / Release unsigned **4,230,076 B** / desktop app **137,413,866 B（246 文件）**（runtime JDK 25；`aapt2`: `cn.wait.orbit.cmp` / 0.1.5 / versionCode 11 / minSdk 26 / targetSdk 36 / compileSdk 37）；MSI 由 CI en-US 构建（本机 zh-CN WiX 本地化输出限制）；未签名 release 默认硬失败（负向 exit 1） |
+| 逻辑与 UI 回归 | `./gradlew :composeApp:desktopTest --rerun-tasks`（JDK 25） | 每次改动 + CI | 全绿（第五十七轮合并 R58 后 **569/569**，173 suites，0 fail / 0 skip，13m41s；此前阶段二 558/558） |
+| 运行时记分板 | `node ../../perf-metrics/cmp-scorecard.mjs --run --gate`（`--self-test` 35 项、源码守卫） | 性能改动 + 收尾 | `SCORECARD_OK`（第五十七轮合并 R58 后复跑）：拼音命中 **272.1× / 824.8×**（20k/100k）、周回顾单槽 **16,130× / 54,395×**、四象限分桶 **27,846× / 57,044×**、摘要 O(1) **14,125× / 18,275×**、写放大 10,652× / 53,761×；既有 ≥1000× 门禁保持，全部既可复算又在 `cmp-scorecard-baselines.json#measured` 留档 |
+| 构建产物 | `:androidApp:assembleDebug` / `assembleRelease` / `bundleRelease` / `:desktopApp:createDistributable` / `packageMsi` | 每次发版 | 构建成功；第五十七轮实测 Debug **20,968,092 B** / Release unsigned **4,246,460 B** / AAB **9,230,448 B** / desktop app **137,530,585 B（246 文件）** / MSI **73,613,740 B**（runtime JDK 25；`aapt2`: `cn.wait.orbit.cmp` / 0.1.5 / versionCode 11 / minSdk 26 / targetSdk 36 / compileSdk 37；本机 MSI 以 `WIX_PATH=<gradle>/compose-jb/wix311` + `chcp 65001` 构建成功）；未签名 release 默认硬失败（负向 exit 1） |
 | 性能 | `node perf-metrics/cmp-mobile.mjs --gate --allow-jank-skip --record` | 发布前（有设备时） | 第四十二轮同机两轮复测（Release 0.1.5/11 / `sdk_gphone16k_x86_64` API 37 / SwiftShader）：首轮冷启 p50 **618ms** / p95 **974ms**、热启 p50 **290ms** / p95 **591ms**、PSS **42.2MB**；补测 `Pixel_9_Pro_XL` 空库冷启 p50 **546ms** / p95 **917ms**、热启 p50 **235ms** / p95 **882ms**、PSS **34.4MB**、jank software-gpu `null`；Flutter 同口径对照冷启 p50 **1369ms** / p95 **1777ms**、热启 p50 **502ms** / p95 **2213ms**、PSS **89.9MB**（`$ab.sameDeviceAB` 记录双方 runs/指纹/校验和）；默认 `--gate` 实测 exit 2 SKIP、`--allow-jank-skip` 才按冷/热/PSS 判定，不伪报通过；阈值 cold 3500/5000ms、warm 2500ms/5000ms、PSS 55MB、jank 3%；软件 GPU 关闭 RuntimeShader 玻璃回退实色面；阈值缺失/指标缺项 exit 1 fail-closed |
 | 对标报告 | `docs/PARITY.md`（本文件） | 每轮收尾 | ✅/🟡/⛔ 逐项更新，边界显式登记 |
 
