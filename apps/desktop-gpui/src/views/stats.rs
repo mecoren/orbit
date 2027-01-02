@@ -394,37 +394,42 @@ impl StatsPage {
             let trigger_bounds = crate::ui::menu::trigger_bounds();
             let slot = trigger_bounds.clone();
             let year_hover = p.hover;
-            year_pick = year_pick
-                .cursor_pointer()
-                .rounded(px(crate::theme::radius_control()))
-                .hover(move |style| style.bg(year_hover))
-                .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 11.))
-                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
-                .on_click(move |_: &ClickEvent, window, cx: &mut App| {
-                    let entity = year_entity.clone();
-                    let years_for_menu = years.clone();
-                    let items: Vec<crate::ui::menu::MenuItem> = years_for_menu
-                        .iter()
-                        .rev()
-                        .map(|target| {
-                            let entity = entity.clone();
-                            let target = *target;
-                            crate::ui::menu::MenuItem::new(format!("{target} 年")).on_click(
-                                move |_window, cx| {
-                                    entity
-                                        .update(cx, |this, cx| this.set_year(Some(target), cx))
-                                        .ok();
-                                },
-                            )
-                        })
-                        .collect();
-                    crate::ui::menu::open_global(
-                        crate::ui::menu::trigger_anchor_center(&trigger_bounds, window),
-                        items,
-                        window,
-                        cx,
-                    );
-                });
+            year_pick = widgets::keyboard_focus(
+                year_pick
+                    .cursor_pointer()
+                    .rounded(px(crate::theme::radius_control()))
+                    .hover(move |style| style.bg(year_hover))
+                    .child(widgets::glyph(widgets::icons::CHEVRON_DOWN, 11.))
+                    .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+                    .on_click(move |_: &ClickEvent, window, cx: &mut App| {
+                        let entity = year_entity.clone();
+                        let years_for_menu = years.clone();
+                        let items: Vec<crate::ui::menu::MenuItem> = years_for_menu
+                            .iter()
+                            .rev()
+                            .map(|target| {
+                                let entity = entity.clone();
+                                let target = *target;
+                                crate::ui::menu::MenuItem::new(format!("{target} 年")).on_click(
+                                    move |_window, cx| {
+                                        entity
+                                            .update(cx, |this, cx| this.set_year(Some(target), cx))
+                                            .ok();
+                                    },
+                                )
+                            })
+                            .collect();
+                        crate::ui::menu::open_global(
+                            crate::ui::menu::trigger_anchor_center(&trigger_bounds, window),
+                            items,
+                            window,
+                            cx,
+                        );
+                    }),
+                p.accent,
+            )
+            .role(Role::Button)
+            .aria_label(format!("切换年份，当前 {} 年", year));
         }
         let header = div()
             .flex()
@@ -438,9 +443,9 @@ impl StatsPage {
                     .child("完成热力图"),
             )
             .child(div().flex_1())
-            .child(year_button(p, "stats-year-prev", "◀", prev, cx))
+            .child(year_button(p, "stats-year-prev", "◀", "上一年", prev, cx))
             .child(year_pick)
-            .child(year_button(p, "stats-year-next", "▶", next, cx));
+            .child(year_button(p, "stats-year-next", "▶", "下一年", next, cx));
 
         // P13：铺格只在 data 换代/切年时重算一次（渲染不再逐帧重建 HashMap）。
         if self.heatmap_layout.borrow().is_none() {
@@ -1578,6 +1583,7 @@ fn year_button(
     p: &Palette,
     id: &'static str,
     glyph: &'static str,
+    aria: &'static str,
     target: Option<i64>,
     cx: &mut Context<StatsPage>,
 ) -> AnyElement {
@@ -1599,7 +1605,14 @@ fn year_button(
             .cursor_pointer()
             .hover(move |style| style.bg(hover).text_color(ink));
     }
+    let element = if enabled {
+        widgets::keyboard_focus(element, p.accent)
+    } else {
+        element
+    };
     element
+        .role(Role::Button)
+        .aria_label(aria)
         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
             if let Some(target) = target {
                 this.set_year(Some(target), cx);

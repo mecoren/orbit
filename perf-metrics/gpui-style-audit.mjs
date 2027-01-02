@@ -1105,6 +1105,19 @@ ok(
     !/this\.keyword = value;[\s\S]{0,160}if this\.prefs\.view_mode == ViewMode::Table/.test(app) &&
     /this\.keyword\.clear\(\);\s*this\s*\.search\s*\.update\(cx, \|state, cx\| state\.set_value\("", window, cx\)\);\s*this\.sync_views\(cx\);/.test(app),
 );
+const calendar90 = read("app/calendar_view.rs");
+ok(
+  "R90 日历工具栏/统计年份/表格列头补齐键盘焦点与语义",
+  (calendar90.match(/widgets::keyboard_focus\(pill, p\.accent\)/g) || []).length === 3 &&
+    /aria_label\(format!\("按\{\}日期显示"/.test(calendar90) &&
+    /aria_label\(format!\("时间轴跨度：\{label\}"\)\)/.test(calendar90) &&
+    /aria_label\(format!\("日历视图：\{\}", mode\.label\(\)\)\)/.test(calendar90) &&
+    /widgets::keyboard_focus\(\s*year_pick/.test(read("views/stats.rs")) &&
+    /widgets::keyboard_focus\(element, p\.accent\)/.test(read("views/stats.rs")) &&
+    /aria_label\(format!\("切换年份，当前 \{\} 年", year\)\)/.test(read("views/stats.rs")) &&
+    (read("views/table.rs").match(/widgets::keyboard_focus\(cell, palette\.accent\)/g) || []).length === 2 &&
+    /aria_label\(format!\("按\{\}排序", column\.label\(\)\)\)/.test(read("views/table.rs")),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
