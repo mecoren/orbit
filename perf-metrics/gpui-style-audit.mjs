@@ -1143,6 +1143,15 @@ ok(
     /card\.child\(widgets::keyboard_focus\(item, p\.accent\)\)/.test(about91) &&
     /block = block\.child\(widgets::keyboard_focus\(item, p\.accent\)\)/.test(about91),
 );
+const savedFilter91 = read("views/saved_filter.rs");
+ok(
+  "R91 保存筛选器改名/编辑统一回填目标条件，避免旧表单覆盖原筛选器",
+  /fn load_filter_into_form\(/.test(savedFilter91) &&
+    (savedFilter91.match(/this\.load_filter_into_form\(/g) || []).length === 2 &&
+    /let rename_conditions = filter\.conditions\.clone\(\);/.test(savedFilter91) &&
+    !/this\.renaming = Some\(id\);/.test(savedFilter91) &&
+    /self\.conditions_broken = true;/.test(savedFilter91),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

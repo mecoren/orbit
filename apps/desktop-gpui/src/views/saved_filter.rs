@@ -360,6 +360,38 @@ impl SavedFilterDialog {
         self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
     }
 
+    /// 把既有筛选器的名称与条件一起回填表单（改名/编辑共用）：避免改名时拿上一次
+    /// 编辑残留的条件整表覆盖目标筛选器。
+    fn load_filter_into_form(
+        &mut self,
+        id: i64,
+        name: String,
+        conditions_raw: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.renaming = Some(id);
+        match Conditions::parse_json(conditions_raw) {
+            Ok(conditions) => {
+                self.conditions = conditions;
+                self.conditions_broken = false;
+                self.message = None;
+            }
+            Err(error) => {
+                self.conditions = Conditions::default();
+                self.conditions_broken = true;
+                self.message = Some(
+                    format!("{error}；为避免用空条件覆盖原设置，已禁止保存，请删除后重新创建")
+                        .into(),
+                );
+            }
+        }
+        self.name_input
+            .update(cx, |state, cx| state.set_value(name, window, cx));
+        self.date_picker.update(cx, |picker, cx| picker.cancel(cx));
+        cx.notify();
+    }
+
     /// 打开弹层；`preset` 是「从当前列表条件另存」的初始条件。
     pub fn open(
         &mut self,
@@ -1231,6 +1263,7 @@ impl Render for SavedFilterDialog {
                 let id = filter.id;
                 let name = filter.name.clone();
                 let rename_name = name.clone();
+                let rename_conditions = filter.conditions.clone();
                 let conditions_raw = filter.conditions.clone();
                 list = list.child(
                     div()
@@ -1259,12 +1292,13 @@ impl Render for SavedFilterDialog {
                             )
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| {
-                                    this.renaming = Some(id);
-                                    this.conditions_broken = false;
-                                    this.name_input.update(cx, |state, cx| {
-                                        state.set_value(rename_name.clone(), window, cx)
-                                    });
-                                    cx.notify();
+                                    this.load_filter_into_form(
+                                        id,
+                                        rename_name.clone(),
+                                        &rename_conditions,
+                                        window,
+                                        cx,
+                                    );
                                 },
                             )),
                         )
@@ -1277,64 +1311,39 @@ impl Render for SavedFilterDialog {
                             )
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, window, cx| {
-                                    this.renaming = Some(id);
-                                    match Conditions::parse_json(&conditions_raw) {
-                                        Ok(conditions) => {
-                                            this.conditions = conditions;
-                                            this.conditions_broken = false;
-                                            this.message = None;
-                                        }
-                                        Err(error) => {
-                                            this.conditions = Conditions::default();
-                                            this.conditions_broken = true;
-                                            this.message = Some(
-                                                format!(
-                                                    "{error}；为避免用空条件覆盖原设置，已禁止保存，请删除后重新创建"
-                                                )
-                                                .into(),
-                                            );
-                                        }
-                                    }
-                                    this.name_input.update(cx, |state, cx| {
-                                        state.set_value(name.clone(), window, cx)
-                                    });
-                                    cx.notify();
+                                    this.load_filter_into_form(
+                                        id,
+                                        name.clone(),
+                                        &conditions_raw,
+                                        window,
+                                        cx,
+                                    );
                                 },
                             )),
                         )
                         .child(if self.confirm_delete == Some(id) {
-                            let cancel: SharedString =
-                                format!("filter-del-cancel-{id}").into();
+                            let cancel: SharedString = format!("filter-del-cancel-{id}").into();
                             let confirm: SharedString = format!("filter-del-ok-{id}").into();
                             let cancel_click = cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.confirm_delete = None;
                                 cx.notify();
                             });
-                            let confirm_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.confirm_delete = None;
-                                this.delete(id, cx);
-                            });
+                            let confirm_click =
+                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.confirm_delete = None;
+                                    this.delete(id, cx);
+                                });
                             div()
                                 .flex()
                                 .items_center()
                                 .gap(px(SPACE_XS))
                                 .child(
-                                    widgets::button_small(
-                                        &p,
-                                        cancel,
-                                        "取消",
-                                        ButtonKind::Ghost,
-                                    )
-                                    .on_click(cancel_click),
+                                    widgets::button_small(&p, cancel, "取消", ButtonKind::Ghost)
+                                        .on_click(cancel_click),
                                 )
                                 .child(
-                                    widgets::button_small(
-                                        &p,
-                                        confirm,
-                                        "删除",
-                                        ButtonKind::Danger,
-                                    )
-                                    .on_click(confirm_click),
+                                    widgets::button_small(&p, confirm, "删除", ButtonKind::Danger)
+                                        .on_click(confirm_click),
                                 )
                                 .into_any_element()
                         } else {
