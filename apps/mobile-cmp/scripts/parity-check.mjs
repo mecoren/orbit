@@ -1195,6 +1195,11 @@ check('第六十二轮：大任务集统计/列表异步投影在途标记与占
   r62TaskList.includes('pending = projectedKey != key') &&
   r62TaskList.includes('filtering -> "正在筛选…"') &&
   r62TaskList.includes('if (filtering) "…" else "$openCount"'));
+check('第六十二轮：节假日缓存清空后仍可从缓存页更新并让过页头',
+  r62Settings.includes('years.isEmpty() -> "暂无"') &&
+  r62Settings.includes('"点击上方「立即更新」或「按年份范围获取」重新拉取"') &&
+  !r62Settings.includes('暂无节假日缓存")\n            return@OrbitGlassHeaderPage') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62HolidayEmptyUiTest.kt')));
 
 // 第六十二轮：共用弹层确认钮退场窗提交闸
 const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
