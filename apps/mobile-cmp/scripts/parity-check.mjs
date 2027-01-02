@@ -1123,7 +1123,8 @@ check('第六十轮：规划今天预览单槽 memo + 快捷视图/隐藏已完�
   r60Row.includes('animateColorAsState(') &&
   r60Card.includes('drawWithCache {') &&
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round60RuntimeTest.kt')) &&
-  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round60FeatureTest.kt')));
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round60FeatureTest.kt')) &&
+  existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round60.md')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
