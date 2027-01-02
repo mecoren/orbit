@@ -134,20 +134,16 @@ fun showTextInputSheet(
                 onValueChange = { text = TextInputPolicy.limit(it, maxLength) },
                 placeholder = placeholder,
                 modifier =
-                    if (multiline) {
-                        Modifier.onPreviewKeyEvent { event ->
-                            val submitKey =
-                                event.type == KeyEventType.KeyDown &&
-                                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
-                            if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
-                                submit()
-                                true
-                            } else {
-                                false
-                            }
+                    Modifier.onPreviewKeyEvent { event ->
+                        val submitKey =
+                            event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
+                            submit()
+                            true
+                        } else {
+                            false
                         }
-                    } else {
-                        Modifier
                     },
                 singleLine = !multiline,
                 minLines = if (multiline) 4 else 1,
@@ -581,6 +577,22 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
     overlay.show {
         val task = state.repo.task(taskId) ?: return@show
         var newLabel by remember { mutableStateOf("") }
+
+        fun submitNewLabel() {
+            val title = newLabel.trim()
+            if (title.isEmpty()) return
+            val existing = state.repo.labels.firstOrNull { it.title.trim().equals(title, ignoreCase = true) }
+            if (existing != null) {
+                if (existing.id !in (state.repo.task(taskId)?.labelIds ?: emptyList())) {
+                    state.repo.toggleLabel(taskId, existing.id)
+                }
+                newLabel = ""
+            } else {
+                val id = state.repo.createLabel(title, "#3B82F6")
+                state.repo.toggleLabel(taskId, id)
+                newLabel = ""
+            }
+        }
         OrbitSheet(title = "标签", onDismiss = overlay::dismiss) {
             val labels = state.repo.labels
             if (labels.isEmpty()) {
@@ -608,16 +620,28 @@ fun showLabelPicker(state: OrbitAppState, overlay: OrbitOverlayState, taskId: Lo
                 )
             }
             Spacer(Modifier.height(10.dp))
-            OrbitTextField(newLabel, { newLabel = it }, "新建标签…")
+            OrbitTextField(
+                newLabel,
+                { newLabel = it },
+                "新建标签…",
+                modifier =
+                    Modifier.onPreviewKeyEvent { event ->
+                        val submitKey =
+                            event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
+                            submitNewLabel()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            )
             Spacer(Modifier.height(6.dp))
             OrbitTonalButton(
                 "新建并选中",
                 enabled = newLabel.isNotBlank(),
-                onClick = {
-                    val id = state.repo.createLabel(newLabel.trim(), "#3B82F6")
-                    state.repo.toggleLabel(taskId, id)
-                    newLabel = ""
-                },
+                onClick = { submitNewLabel() },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
