@@ -161,6 +161,12 @@ import top.yukonga.miuix.kmp.basic.Text
 /** 大数据集（≥2000 任务）筛选投影移到工作线程；小数据集保持同步以保证首帧与测试确定性。 */
 private const val LARGE_TASK_PROJECTION_THRESHOLD = 2_000
 
+/** 列表投影结果 + 是否在途：在途期间页头显示占位，不把旧筛选结果冒充新查询结果。 */
+private data class TaskProjection(
+    val tasks: List<Task>,
+    val pending: Boolean,
+)
+
 @Composable
 private fun rememberFilteredTasks(
     repo: OrbitRepository,
@@ -169,20 +175,27 @@ private fun rememberFilteredTasks(
     projectIds: Set<Long>,
     tasksRevision: Long,
     projectsRevision: Long,
-): List<Task> {
+): TaskProjection {
     if (repo.tasks.size < LARGE_TASK_PROJECTION_THRESHOLD) {
-        return remember(tasksRevision, projectsRevision, spec, options, projectIds) {
+        val tasks = remember(tasksRevision, projectsRevision, spec, options, projectIds) {
             repo.taskList(spec, options, projectIds)
         }
+        return remember(tasks) { TaskProjection(tasks, pending = false) }
     }
+    val key = listOf(tasksRevision, projectsRevision, spec, options, projectIds)
     val initial = remember { repo.taskList(spec, options, projectIds) }
     var projected by remember { mutableStateOf(initial) }
-    LaunchedEffect(tasksRevision, projectsRevision, spec, options, projectIds) {
-        projected = withContext(Dispatchers.Default) {
-            repo.taskList(spec, options, projectIds)
-        }
+    var projectedKey by remember { mutableStateOf(key) }
+    LaunchedEffect(key) {
+        if (projectedKey == key) return@LaunchedEffect
+        val next =
+            withContext(Dispatchers.Default) {
+                repo.taskList(spec, options, projectIds)
+            }
+        projected = next
+        projectedKey = key
     }
-    return projected
+    return TaskProjection(projected, pending = projectedKey != key)
 }
 
 /**
@@ -266,7 +279,7 @@ fun TaskListScreen(
     }
     // 已完成单独拆「已完成」折叠卡，查询时不再用 hideCompleted 过滤掉完成行。
     val listOptions = remember(options) { options.copy(hideCompleted = false) }
-    val filtered = rememberFilteredTasks(
+    val projection = rememberFilteredTasks(
         repo = state.repo,
         spec = spec,
         options = listOptions,
@@ -274,6 +287,8 @@ fun TaskListScreen(
         tasksRevision = state.repo.tasksRevision,
         projectsRevision = state.repo.projectsRevision,
     )
+    val filtered = projection.tasks
+    val filtering = projection.pending
     val undone = remember(filtered) { filtered.filter { !it.done } }
     val today = todayLocal()
     val todayDay = today.epochDay()
@@ -499,7 +514,7 @@ fun TaskListScreen(
                                 Spacer(Modifier.width(4.dp))
                                 OrbitIcon(OrbitIconName.chevronDown, colors.secondaryText, size = 16.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("$openCount", color = colors.secondaryText, fontSize = 13.sp)
+                                Text(if (filtering) "…" else "$openCount", color = colors.secondaryText, fontSize = 13.sp)
                             }
                             if (spec.quickView == QuickView.TODAY) {
                                 Text(
@@ -517,6 +532,7 @@ fun TaskListScreen(
                 OrbitPageHeader(
                     title = spec.title,
                     subtitle = when {
+                        filtering -> "正在筛选…"
                         todayTab || showViewMenu -> null
                         spec.projectId != null -> "$openCount 项未完成"
                         spec.quickView == QuickView.DONE -> "${filtered.size} 项已完成"
@@ -524,7 +540,7 @@ fun TaskListScreen(
                     },
                     titleWidget = titleWidget,
                     onBack = if (state.canGoBack && !todayTab) ({ state.back() }) else null,
-                    progress = progress,
+                    progress = if (filtering) null else progress,
                     actions = {
                         OrbitIconButton(OrbitIconName.ellipsis, "列表选项", onClick = {
                             showListMenu(

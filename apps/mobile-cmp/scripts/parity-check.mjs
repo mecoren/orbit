@@ -1184,6 +1184,17 @@ check('第六十二轮：「更多」导航菜单打开时全局快捷键让位�
   r62App.includes('state.moreMenuExpanded -> state.moreMenuExpanded = false') &&
   r62App.includes('if (overlay.content == null && !state.moreMenuExpanded)') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62MoreMenuShortcutUiTest.kt')));
+const r62Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/StatsScreen.kt');
+const r62TaskList = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+check('第六十二轮：大任务集统计/列表异步投影在途标记与占位，不混用旧数据',
+  r62Stats.includes('private data class StatsProjection(') &&
+  r62Stats.includes('pending = summaryKey != key') &&
+  r62Stats.includes('subtitle = if (pending) "正在统计…"') &&
+  r62Stats.includes('OrbitSkeletonList(rows = 4') &&
+  r62TaskList.includes('private data class TaskProjection(') &&
+  r62TaskList.includes('pending = projectedKey != key') &&
+  r62TaskList.includes('filtering -> "正在筛选…"') &&
+  r62TaskList.includes('if (filtering) "…" else "$openCount"'));
 
 // 第六十二轮：共用弹层确认钮退场窗提交闸
 const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
