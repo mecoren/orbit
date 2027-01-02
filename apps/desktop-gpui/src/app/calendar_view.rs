@@ -406,8 +406,8 @@ impl OrbitApp {
         if self.calendar_sub_mode != CalendarSubMode::Timeline {
             for field in [CalendarDateField::Start, CalendarDateField::Due] {
                 let active = field == self.calendar_date_field;
-                bar = bar.child(
-                    div()
+                bar = bar.child({
+                    let pill = div()
                         .id(SharedString::from(format!("cal-field-{}", field.key())))
                         .flex()
                         .items_center()
@@ -425,8 +425,11 @@ impl OrbitApp {
                         .child(field.short_label())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.set_calendar_date_field(field, cx);
-                        })),
-                );
+                        }));
+                    widgets::keyboard_focus(pill, p.accent)
+                        .role(Role::Button)
+                        .aria_label(format!("按{}日期显示", field.short_label()))
+                });
             }
             bar = divider(bar);
         }
@@ -438,8 +441,8 @@ impl OrbitApp {
                 bar = divider(bar);
                 for (span, label) in [(1i64, "日"), (3, "三日"), (7, "周"), (14, "两周")] {
                     let active = self.calendar_span == span;
-                    bar = bar.child(
-                        div()
+                    bar = bar.child({
+                        let pill = div()
                             .id(SharedString::from(format!("cal-span-{span}")))
                             .flex()
                             .items_center()
@@ -460,8 +463,11 @@ impl OrbitApp {
                                 this.timeline_preview = None;
                                 this.timeline_drag_origin = None;
                                 cx.notify();
-                            })),
-                    );
+                            }));
+                        widgets::keyboard_focus(pill, p.accent)
+                            .role(Role::Button)
+                            .aria_label(format!("时间轴跨度：{label}"))
+                    });
                 }
                 bar = divider(bar);
             }
@@ -473,42 +479,45 @@ impl OrbitApp {
                 CalendarSubMode::Year => "icons/calendar-range.svg",
                 CalendarSubMode::Agenda => "icons/calendar-clock.svg",
             };
+            let pill = div()
+                .id(SharedString::from(format!("cal-mode-{}", mode.label())))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .h(px(28.))
+                .px(px(10.))
+                .rounded(px(pill_radius))
+                .cursor_pointer()
+                .text_size(crate::theme::font(12.))
+                .text_color(if active { p.on_accent } else { p.muted })
+                .when(active, |el| el.bg(p.accent))
+                .when(!active, |el| {
+                    el.hover(move |style| style.bg(p.hover).text_color(p.ink))
+                })
+                .child(widgets::glyph(icon, 14.))
+                .child(mode.label())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if this.calendar_sub_mode != mode {
+                        // R74：切档递增代次，内容区播一次轻落位（见 calendar_card）。
+                        this.calendar_mode_seq = this.calendar_mode_seq.wrapping_add(1);
+                    }
+                    this.calendar_sub_mode = mode;
+                    // 切档即时落位：不继承上一次翻页方向，避免重播横移/淡入。
+                    this.calendar_reveal_dir = 0.;
+                    this.calendar_panel_scrolled_day.set(None);
+                    if mode == CalendarSubMode::Agenda {
+                        this.agenda_scrolled_month.set(None);
+                    }
+                    if mode == CalendarSubMode::Timeline {
+                        this.scroll_timeline_to_initial(cx);
+                    }
+                    cx.notify();
+                }));
             bar = bar.child(
-                div()
-                    .id(SharedString::from(format!("cal-mode-{}", mode.label())))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .rounded(px(pill_radius))
-                    .cursor_pointer()
-                    .text_size(crate::theme::font(12.))
-                    .text_color(if active { p.on_accent } else { p.muted })
-                    .when(active, |el| el.bg(p.accent))
-                    .when(!active, |el| {
-                        el.hover(move |style| style.bg(p.hover).text_color(p.ink))
-                    })
-                    .child(widgets::glyph(icon, 14.))
-                    .child(mode.label())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        if this.calendar_sub_mode != mode {
-                            // R74：切档递增代次，内容区播一次轻落位（见 calendar_card）。
-                            this.calendar_mode_seq = this.calendar_mode_seq.wrapping_add(1);
-                        }
-                        this.calendar_sub_mode = mode;
-                        // 切档即时落位：不继承上一次翻页方向，避免重播横移/淡入。
-                        this.calendar_reveal_dir = 0.;
-                        this.calendar_panel_scrolled_day.set(None);
-                        if mode == CalendarSubMode::Agenda {
-                            this.agenda_scrolled_month.set(None);
-                        }
-                        if mode == CalendarSubMode::Timeline {
-                            this.scroll_timeline_to_initial(cx);
-                        }
-                        cx.notify();
-                    })),
+                widgets::keyboard_focus(pill, p.accent)
+                    .role(Role::Button)
+                    .aria_label(format!("日历视图：{}", mode.label())),
             );
         }
         div().flex().items_center().child(bar).into_any_element()

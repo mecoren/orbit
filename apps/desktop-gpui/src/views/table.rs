@@ -1849,7 +1849,9 @@ impl TableView {
             .px(px(10.))
             .truncate();
         if let Some(key) = sort {
-            cell = cell
+            cell = widgets::keyboard_focus(cell, palette.accent)
+                .role(Role::Button)
+                .aria_label(format!("按{}排序", column.label()))
                 .cursor_pointer()
                 .rounded(px(4.))
                 // Argus 排序列：文字 ink + 500，hover 面色 / 按下 control 面色。
@@ -2102,6 +2104,7 @@ impl TableView {
                     12.,
                 ))
             });
+        let cell = widgets::keyboard_focus(cell, palette.accent);
         match width {
             Some(width) => cell.w(px(width)).flex_shrink_0(),
             // 标题列表头在最小内容宽下仍可截断，不向项目列叠字。
