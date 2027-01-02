@@ -23,6 +23,8 @@ impl OrbitApp {
             let hover_bg = if selected { active_bg } else { p.hover };
             let mut row = div()
                 .id(("about-tab", tab as usize))
+                .role(Role::Button)
+                .aria_label(tab.label())
                 .flex()
                 .items_center()
                 .gap(px(SPACE_MD))
@@ -49,7 +51,7 @@ impl OrbitApp {
             } else {
                 row.text_color(p.muted)
             };
-            nav_items.push(row.into_any_element());
+            nav_items.push(widgets::keyboard_focus(row, p.accent).into_any_element());
         }
         let nav = div()
             .w(px(ABOUT_NAV_WIDTH))
@@ -200,9 +202,11 @@ impl OrbitApp {
                             .text_size(crate::theme::font(FONT_XS))
                             .text_color(p.muted)
                             .child("MIT License · © 2026 Orbit Authors")
-                            .child(
+                            .child(widgets::keyboard_focus(
                                 div()
                                     .id("about-source-link")
+                                    .role(Role::Button)
+                                    .aria_label("源码仓库")
                                     .cursor_pointer()
                                     .text_color(p.accent)
                                     .hover(|style| style.text_color(p.accent_ink))
@@ -210,10 +214,13 @@ impl OrbitApp {
                                     .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
                                         cx.open_url("https://github.com/mecoren/orbit");
                                     })),
-                            )
-                            .child(
+                                p.accent,
+                            ))
+                            .child(widgets::keyboard_focus(
                                 div()
                                     .id("about-licenses-link")
+                                    .role(Role::Button)
+                                    .aria_label("开源许可")
                                     .cursor_pointer()
                                     .text_color(p.accent)
                                     .hover(|style| style.text_color(p.accent_ink))
@@ -222,7 +229,8 @@ impl OrbitApp {
                                         this.about_tab = AboutTab::Licenses;
                                         cx.notify();
                                     })),
-                            ),
+                                p.accent,
+                            )),
                     ),
             );
 
@@ -708,6 +716,13 @@ impl OrbitApp {
             };
             let mut row = div()
                 .id(("about-changelog-row", index))
+                .role(Role::Button)
+                .aria_label(format!(
+                    "v{} 更新日志（{}），点击{}",
+                    version.version,
+                    version.date,
+                    if open { "收起" } else { "展开" }
+                ))
                 .flex()
                 .items_center()
                 .gap(px(SPACE_MD))
@@ -752,7 +767,9 @@ impl OrbitApp {
                         .child(counts),
                 );
             }
-            let mut card = widgets::card(p).w_full().child(row);
+            let mut card = widgets::card(p)
+                .w_full()
+                .child(widgets::keyboard_focus(row, p.accent));
             if open {
                 let mut body = div()
                     .flex()
@@ -820,6 +837,8 @@ impl OrbitApp {
                 .hover(|style| style.bg(p.hover))
                 .cursor_pointer()
                 .id(("license", index))
+                .role(Role::Button)
+                .aria_label(format!("{} 开源许可，打开项目主页", row.name))
                 .on_click(move |_event, _window, cx: &mut App| cx.open_url(row.homepage))
                 .child(
                     div()
@@ -847,7 +866,7 @@ impl OrbitApp {
             if index != last {
                 item = item.border_b_1().border_color(p.stroke);
             }
-            card = card.child(item);
+            card = card.child(widgets::keyboard_focus(item, p.accent));
         }
         div()
             .flex()
@@ -896,6 +915,14 @@ impl OrbitApp {
             let mut block = div().flex().flex_col();
             let item = div()
                 .id(("component-row", index))
+                .role(Role::Button)
+                .aria_label(format!(
+                    "{} {}，许可 {}，点击{}",
+                    row.name,
+                    row.version,
+                    row.license,
+                    if expanded { "收起" } else { "展开详情" }
+                ))
                 .flex()
                 .items_start()
                 .gap(px(SPACE_XL))
@@ -949,7 +976,7 @@ impl OrbitApp {
                     },
                     14.,
                 ));
-            block = block.child(item);
+            block = block.child(widgets::keyboard_focus(item, p.accent));
             if expanded {
                 let mut detail = div()
                     .flex()
