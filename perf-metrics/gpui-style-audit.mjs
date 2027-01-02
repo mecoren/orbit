@@ -1197,6 +1197,12 @@ ok(
     /pub fn reset_scroll\(&mut self, cx: &mut Context<Self>\)/.test(read("views/table.rs")) &&
     /self\.h_scroll\.set_offset\(point\(px\(0\.\), px\(0\.\)\)\);/.test(read("views/table.rs")),
 );
+const chrome91 = read("app/chrome.rs");
+ok(
+  "R91 布局选项与窄窗视图切换补齐键盘焦点/读屏语义",
+  /widgets::keyboard_focus\(\s*div\(\)\s*\.id\("view-options-toggle"\)[\s\S]{0,450}\.role\(Role::Button\)[\s\S]{0,120}\.aria_label\("布局选项"\)/.test(chrome91) &&
+    /widgets::keyboard_focus\(\s*div\(\)\s*\.id\("view-mode-compact"\)[\s\S]{0,450}\.role\(Role::Button\)[\s\S]{0,180}\.aria_label\(format!\("当前视图：/ .test(chrome91),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

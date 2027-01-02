@@ -637,28 +637,32 @@ impl OrbitApp {
                 crate::theme::view_switcher_compact(f32::from(window.viewport_size().width));
             let chevron_bounds = self.view_options_bounds.clone();
             let open = self.view_options_open;
-            let chevron = div()
-                .id("view-options-toggle")
-                .h(px(28.))
-                .w(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(crate::theme::radius_segment_pill()))
-                .cursor_pointer()
-                .aria_label("布局选项")
-                .when(open, |button| button.bg(p.hover_strong))
-                .when(!open, |button| button.hover(move |style| style.bg(p.hover)))
-                .on_prepaint(move |bounds, _window, _cx| chevron_bounds.set(Some(bounds)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    if this.view_options_open {
-                        this.close_view_options(window, cx);
-                    } else {
-                        this.open_view_options(window, cx);
-                    }
-                }))
-                .child(widgets::glyph(icons::CHEVRON_DOWN, 12.));
+            let chevron = widgets::keyboard_focus(
+                div()
+                    .id("view-options-toggle")
+                    .h(px(28.))
+                    .w(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::theme::radius_segment_pill()))
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label("布局选项")
+                    .when(open, |button| button.bg(p.hover_strong))
+                    .when(!open, |button| button.hover(move |style| style.bg(p.hover)))
+                    .on_prepaint(move |bounds, _window, _cx| chevron_bounds.set(Some(bounds)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        if this.view_options_open {
+                            this.close_view_options(window, cx);
+                        } else {
+                            this.open_view_options(window, cx);
+                        }
+                    })),
+                p.accent,
+            )
+            .child(widgets::glyph(icons::CHEVRON_DOWN, 12.));
             let switcher = if compact {
                 let current = self.prefs.view_mode;
                 let track_bg = if p.dark {
@@ -676,23 +680,26 @@ impl OrbitApp {
                     .rounded(px(crate::theme::radius_segment_track()))
                     .bg(track_bg)
                     .child(
-                        div()
-                            .id("view-mode-compact")
-                            .h(px(24.))
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(crate::theme::radius_segment_pill()))
-                            .cursor_pointer()
-                            .role(Role::Button)
-                            .aria_label(format!("当前视图：{}，点击切换", current.label()))
-                            .hover(move |style| style.bg(p.hover))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_view_options(window, cx);
-                            }))
-                            .child(widgets::icon(current.icon(), 16., p.ink)),
+                        widgets::keyboard_focus(
+                            div()
+                                .id("view-mode-compact")
+                                .h(px(24.))
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(crate::theme::radius_segment_pill()))
+                                .cursor_pointer()
+                                .role(Role::Button)
+                                .aria_label(format!("当前视图：{}，点击切换", current.label()))
+                                .hover(move |style| style.bg(p.hover))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.open_view_options(window, cx);
+                                })),
+                            p.accent,
+                        )
+                        .child(widgets::icon(current.icon(), 16., p.ink)),
                     )
                     .child(chevron)
             } else {
