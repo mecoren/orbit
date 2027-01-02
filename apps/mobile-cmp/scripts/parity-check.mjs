@@ -1230,6 +1230,17 @@ check('第六十三轮：编辑操作预览行窄屏启用全部档位时横向�
   r63Settings.includes('.horizontalScroll(rememberScrollState()),') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63QuickActionsPreviewUiTest.kt')));
 
+// 第六十三轮：快速添加工具栏（工具档/更多/创建）桌面悬停与焦点环反馈
+const r63QuickAdd = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt');
+check('第六十三轮：快速添加工具栏工具档/更多/创建按钮补齐悬停焦点环与按压高亮',
+  (r63QuickAdd.match(/\.orbitPressHighlight\(/g) || []).length >= 3 &&
+  (r63QuickAdd.match(/\.orbitHoverFocusRing\(/g) || []).length >= 3 &&
+  r63QuickAdd.includes('orbitPressHighlight(moreInteraction, CircleShape)') &&
+  r63QuickAdd.includes('orbitHoverFocusRing(sendInteraction, cornerRadius = 20.dp)') &&
+  r63QuickAdd.includes('orbitPressHighlight(interaction, shape)') &&
+  r63QuickAdd.includes('orbitClickable(onClick = onClick, role = Role.Button, interactionSource = interaction)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63QuickAddHoverUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
