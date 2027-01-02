@@ -1,7 +1,7 @@
 package cn.wait.orbit.cmp.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.epochDay
@@ -58,6 +59,9 @@ import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTextButton
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import cn.wait.orbit.cmp.data.Priority
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import top.yukonga.miuix.kmp.basic.Text
@@ -181,10 +185,16 @@ fun SavedFiltersScreen(state: OrbitAppState) {
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                             matched.take(20).forEach { task ->
+                                val interaction = remember { MutableInteractionSource() }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { state.openTask(task.id) }
+                                        .orbitPressHighlight(interaction, OrbitShapes.small)
+                                        .orbitHoverFocusRing(interaction, OrbitShapes.small)
+                                        .orbitClickable(
+                                            onClick = { state.openTask(task.id) },
+                                            interactionSource = interaction,
+                                        )
                                         .padding(vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {

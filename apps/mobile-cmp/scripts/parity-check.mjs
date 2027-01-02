@@ -1259,6 +1259,22 @@ check('第六十三轮：关于列表/表格排序与加载更多/统计年份/�
   r63Matrix.includes('orbitHoverFocusRing(starInteraction, cornerRadius = 16.dp)') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63ScreenHoverUiTest.kt')));
 
+// 第六十三轮：搜索/回收站/保存筛选器/设置色板补齐悬停焦点环与按压高亮
+const r63Search = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r63Saved = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SavedFiltersScreen.kt');
+check('第六十三轮：搜索最近历史/结果行/回收站恢复删除/保存筛选器行/设置色板补齐悬停焦点环',
+  (r63Search.match(/orbitHoverFocusRing\(/g) || []).length >= 7 &&
+  /orbitClickable\([\s\S]{0,120}state\.clearRecentSearches\(\)[\s\S]{0,80}interactionSource = clearInteraction/.test(r63Search) &&
+  r63Search.includes('orbitClickable(onClick = { query = term }, interactionSource = termInteraction)') &&
+  r63Search.includes('orbitHoverFocusRing(restoreInteraction, CircleShape)') &&
+  r63Search.includes('orbitHoverFocusRing(deleteInteraction, CircleShape)') &&
+  r63Saved.includes('orbitHoverFocusRing(interaction, OrbitShapes.small)') &&
+  /orbitClickable\([\s\S]{0,120}state\.openTask\(task\.id\)[\s\S]{0,80}interactionSource = interaction/.test(r63Saved) &&
+  r63Settings.includes('orbitHoverFocusRing(noColorInteraction, CircleShape)') &&
+  r63Settings.includes('orbitHoverFocusRing(customInteraction, CircleShape)') &&
+  r63Settings.includes('orbitHoverFocusRing(colorInteraction, CircleShape)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63SearchHoverUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
