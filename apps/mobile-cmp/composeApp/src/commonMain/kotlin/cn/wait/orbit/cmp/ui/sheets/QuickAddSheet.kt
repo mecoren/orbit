@@ -1357,8 +1357,9 @@ fun showDurationPicker(
     onPick: (Int) -> Unit,
 ) {
     overlay.show {
+        var submitted by remember { mutableStateOf(false) }
         var minutes by remember { mutableStateOf(current.coerceIn(1, 10080)) }
-        OrbitSheet(title = "预计时长", onDismiss = overlay::dismiss) {
+        OrbitSheet(title = "预计时长", onDismiss = { if (!submitted) overlay.dismiss() }) {
             NumberPicker(
                 value = minutes,
                 onValueChange = { minutes = it },
@@ -1370,11 +1371,23 @@ fun showDurationPicker(
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
-                OrbitPrimaryButton("确定", onClick = {
-                    overlay.dismiss()
-                    onPick(minutes)
-                }, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                    enabled = !submitted,
+                )
+                OrbitPrimaryButton(
+                    "确定",
+                    enabled = !submitted,
+                    onClick = {
+                        if (submitted) return@OrbitPrimaryButton
+                        submitted = true
+                        overlay.dismiss()
+                        onPick(minutes)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

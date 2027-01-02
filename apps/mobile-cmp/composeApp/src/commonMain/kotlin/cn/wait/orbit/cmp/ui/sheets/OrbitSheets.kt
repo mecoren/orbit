@@ -205,9 +205,10 @@ fun showColorPickerSheet(
     onConfirm: (String) -> Unit,
 ) {
     overlay.show {
+        var submitted by remember { mutableStateOf(false) }
         var color by remember { mutableStateOf(hexColor(initialHex)) }
         var text by remember { mutableStateOf(colorToHex(hexColor(initialHex))) }
-        OrbitSheet(title = "自定义颜色", onDismiss = overlay::dismiss) {
+        OrbitSheet(title = "自定义颜色", onDismiss = { if (!submitted) overlay.dismiss() }) {
             OrbitTextField(
                 value = text,
                 onValueChange = { raw ->
@@ -228,14 +229,22 @@ fun showColorPickerSheet(
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                    enabled = !submitted,
+                )
                 OrbitPrimaryButton(
                     "确定",
                     onClick = {
+                        if (submitted) return@OrbitPrimaryButton
+                        submitted = true
                         overlay.dismiss()
                         onConfirm(colorToHex(color))
                     },
                     modifier = Modifier.weight(1f),
+                    enabled = !submitted,
                 )
             }
         }
@@ -326,6 +335,7 @@ fun showDatePicker(
         var month by remember { mutableStateOf(initialDay?.let { dateFromEpochDay(it).month.number } ?: today.month.number) }
         var selected by remember { mutableStateOf<Int?>(initialDay) }
         var time by remember { mutableStateOf(initialTime) }
+        var submitted by remember { mutableStateOf(false) }
         // 0 日 / 1 月 / 2 年（Flutter 标题点击循环同款）。
         var zoom by remember { mutableStateOf(0) }
         var decadeStart by remember { mutableStateOf((year / 10) * 10) }
@@ -356,7 +366,7 @@ fun showDatePicker(
             month = m
             year = y
         }
-        OrbitSheet(title = "选择日期", onDismiss = overlay::dismiss) {
+        OrbitSheet(title = "选择日期", onDismiss = { if (!submitted) overlay.dismiss() }) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -491,14 +501,22 @@ fun showDatePicker(
             TimePresetRow(selectedMinutes = time, onSelect = { time = it })
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                    enabled = !submitted,
+                )
                 OrbitPrimaryButton(
                     "确定",
                     onClick = {
+                        if (submitted) return@OrbitPrimaryButton
+                        submitted = true
                         overlay.dismiss()
                         onPick(selected, if (selected == null) null else time)
                     },
                     modifier = Modifier.weight(1f),
+                    enabled = !submitted,
                 )
             }
         }

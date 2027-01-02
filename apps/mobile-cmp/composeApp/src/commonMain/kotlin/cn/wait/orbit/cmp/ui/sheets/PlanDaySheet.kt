@@ -235,16 +235,19 @@ fun PlanPrefsSheet(
 ) {
     var draft by remember { mutableStateOf(state.repo.dayPlanPrefs()) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var submitted by remember { mutableStateOf(false) }
 
     // 层栈：排程作息压在「规划今天」之上，收层即回到下方仍保活的规划面板。
     fun backToPlan() {
+        if (submitted) return
+        submitted = true
         overlay.dismiss()
     }
 
     OrbitSheet(
         title = "排程作息",
         subtitle = "保存在本机（不参与云同步）；越界值保存时自动回落默认",
-        onDismiss = ::backToPlan,
+        onDismiss = { if (!submitted) overlay.dismiss() },
     ) {
         PrefRow("工作开始", hhmm(draft.workStartMinute)) {
             expanded = if (expanded == "ws") null else "ws"
@@ -319,11 +322,18 @@ fun PlanPrefsSheet(
         OrbitDivider()
         Spacer(Modifier.height(OrbitDimens.space12))
         Row(horizontalArrangement = Arrangement.spacedBy(OrbitDimens.space12)) {
-            OrbitTonalButton("取消", onClick = ::backToPlan, modifier = Modifier.weight(1f))
+            OrbitTonalButton(
+                "取消",
+                onClick = ::backToPlan,
+                modifier = Modifier.weight(1f),
+                enabled = !submitted,
+            )
             OrbitPrimaryButton(
                 "保存作息",
                 modifier = Modifier.weight(1f),
+                enabled = !submitted,
                 onClick = {
+                    if (submitted) return@OrbitPrimaryButton
                     state.repo.setDayPlanPrefs(draft)
                     backToPlan()
                 },
