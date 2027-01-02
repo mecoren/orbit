@@ -390,6 +390,8 @@ fun TaskListScreen(
     }
     fun handleListKey(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
+        // 第六十一轮：弹层打开时列表键盘让位（j/k/Enter/Space 不得穿透到弹层后的列表）。
+        if (overlay.content != null) return false
         if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return false
         val listKey =
             when (event.key) {
@@ -431,7 +433,7 @@ fun TaskListScreen(
     DisposableEffect(Unit) {
         val unregister =
             ListKeyboardGuard.register {
-                if (!keyboardFocused) return@register false
+                if (!keyboardFocused || overlay.content != null) return@register false
                 val update =
                     ListKeyboard.handle(
                         ListKey.ESC,
