@@ -77,6 +77,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitPageHeader
 import cn.wait.orbit.cmp.ui.components.OrbitPageHeaderHeight
 import cn.wait.orbit.cmp.ui.components.OrbitPullToRefreshTexts
 import cn.wait.orbit.cmp.ui.components.OrbitReveal
+import cn.wait.orbit.cmp.ui.components.OrbitSkeletonList
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
 import cn.wait.orbit.cmp.ui.components.hexColor
@@ -87,26 +88,36 @@ import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
 /** 大数据集统计聚合移到工作线程；小数据集保持同步。 */
 private const val LARGE_STATS_PROJECTION_THRESHOLD = 2_000
 
+/** 统计投影结果 + 是否在途：在途期间界面显示骨架，不混用旧年份数据与新标题。 */
+private data class StatsProjection(
+    val summary: StatsSummary,
+    val pending: Boolean,
+)
+
 @Composable
 private fun rememberStatsSummary(
     state: OrbitAppState,
     year: Int,
     today: LocalDate,
-): StatsSummary {
+): StatsProjection {
     val tasks = state.repo.activeTasks
     if (tasks.size < LARGE_STATS_PROJECTION_THRESHOLD) {
-        return remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
+        val summary = remember(state.repo.tasksRevision, state.repo.projectsRevision, year) {
             state.repo.stats(year, today)
         }
+        return remember(summary) { StatsProjection(summary, pending = false) }
     }
+    val key = Triple(state.repo.tasksRevision, state.repo.projectsRevision, year)
     val initial = remember { state.repo.stats(year, today) }
     var summary by remember { mutableStateOf(initial) }
-    LaunchedEffect(state.repo.tasksRevision, state.repo.projectsRevision, year) {
-        summary = withContext(Dispatchers.Default) {
-            state.repo.stats(year, today)
-        }
+    var summaryKey by remember { mutableStateOf(key) }
+    LaunchedEffect(key) {
+        if (summaryKey == key) return@LaunchedEffect
+        val next = withContext(Dispatchers.Default) { state.repo.stats(year, today) }
+        summary = next
+        summaryKey = key
     }
-    return summary
+    return StatsProjection(summary, pending = summaryKey != key)
 }
 
 /** 统计仪表盘：5 概览 + 连续完成 + 年热力图 + 三组分布。 */
@@ -117,13 +128,15 @@ fun StatsScreen(state: OrbitAppState) {
     var year by remember { mutableStateOf(today.year) }
     var refreshing by remember { mutableStateOf(false) }
     val pullScope = rememberCoroutineScope()
-    val summary = rememberStatsSummary(state, year, today)
+    val projection = rememberStatsSummary(state, year, today)
+    val summary = projection.summary
+    val pending = projection.pending
 
     OrbitGlassHeaderPage(
         header = {
         OrbitPageHeader(
             title = "统计",
-            subtitle = "完成率 ${summary.completionRate}% · 共 ${summary.total} 项",
+            subtitle = if (pending) "正在统计…" else "完成率 ${summary.completionRate}% · 共 ${summary.total} 项",
         )
         },
     ) {
@@ -152,7 +165,14 @@ fun StatsScreen(state: OrbitAppState) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (summary.total == 0) {
+            if (pending) {
+                item(key = "stats-loading-tiles") {
+                    OrbitSkeletonList(rows = 4, modifier = Modifier.fillMaxWidth())
+                }
+                item(key = "stats-loading-body") {
+                    OrbitSkeletonList(rows = 6, modifier = Modifier.fillMaxWidth())
+                }
+            } else if (summary.total == 0) {
                 item(key = "empty") {
                     OrbitEmptyState(
                         icon = OrbitIconName.barChart3,
