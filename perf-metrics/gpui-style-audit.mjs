@@ -1203,6 +1203,17 @@ ok(
   /widgets::keyboard_focus\(\s*div\(\)\s*\.id\("view-options-toggle"\)[\s\S]{0,450}\.role\(Role::Button\)[\s\S]{0,120}\.aria_label\("布局选项"\)/.test(chrome91) &&
     /widgets::keyboard_focus\(\s*div\(\)\s*\.id\("view-mode-compact"\)[\s\S]{0,450}\.role\(Role::Button\)[\s\S]{0,180}\.aria_label\(format!\("当前视图：/ .test(chrome91),
 );
+const savedFilter92 = read("views/saved_filter.rs");
+ok(
+  "R92 保存筛选器条件表单档位行/项目与标签 chips 补齐键盘焦点和语义",
+  /fn cycle_row[\s\S]{0,1200}widgets::keyboard_focus\(/.test(savedFilter92) &&
+    /let aria = SharedString::from\(format!\("\{label\}：\{value\}，点击切换"\)\);\s*widgets::keyboard_focus\(/.test(savedFilter92) &&
+    /let aria = SharedString::from\(format!\("\{label\}：\{value\}，点击选择"\)\);\s*widgets::keyboard_focus\(/.test(savedFilter92) &&
+    /\.aria_label\(SharedString::from\(format!\("按项目筛选：\{title\}"\)\)\)/.test(savedFilter92) &&
+    /\.aria_label\(SharedString::from\(format!\("按标签筛选：\{title\}"\)\)\)/.test(savedFilter92) &&
+    (savedFilter92.match(/\.aria_toggled\(selected\.into\(\)\)/g) || []).length >= 2 &&
+    (savedFilter92.match(/\.focus_visible\(move \|style\| style\.border_color\(p\.ink\)\)/g) || []).length >= 2,
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
