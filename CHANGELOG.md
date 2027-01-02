@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R90 / CMP 第六十一轮：交互全量复测与缺陷修复（2027-01-02）
+
+- **GPUI R90 详情表单与弹层**：`reload_detail` 成功分支不再清空写失败 `error`（附件三路径成功时显式清错，失败提示不再被立即抹掉）；关联选择器补齐键盘闭环（↑↓ 高亮 `next_cursor_index` + Enter 添加 + Esc 只收浮层，拦截器在按键分派前接管、输入法组合态让位，高亮行 `accent_soft` 底色，`logic::keep_index_visible` 滚动跟随并按内容总高夹取，搜索失败改独立 `relation_error` 行内提示）；详情内联评论/子任务提交加 `subtask_busy` / `comment_sending` 在途锁、成功才清草稿/收起评论并归还焦点、失败保留草稿与父级/撰写区、空评论提示「请输入评论内容」、输入变更清过期错误、评论按钮 `button_busy`「提交中…」。
+- **GPUI R90 列表与键盘可达**：新增 `ListQuerySig` 查询签名（快捷视图/项目/保存筛选器/状态·优先级·标签筛选/Logbook 范围与项目/排序键与方向/隐藏已完成/视图档/关键词），`sync_views` 发现签名变化即把主列表滚回顶部（数据刷新不打断当前滚动，关键词防抖与 Esc 清空同步走 `sync_views`）；日历开始/截止口径、时间轴跨度、五档视图 pill，统计年份步进钮/年份下拉与表格可排序列头（含固定首列）统一套 `keyboard_focus` + `Role::Button` + 中文 `aria_label`。GPUI `ui_behavior` **41** / `pure_logic` **249** / `workflow` **4** / `fmt`/`clippy --lib -D warnings` 0 / `gpui-style-audit` **181/181** / `gpui-scorecard --gate` OK ×2。
+- **CMP 第六十一轮**：命令面板「切换隐藏已完成」改为切换已完成折叠卡 `doneSectionOpen` 并同步 `hideCompleted` 偏好，列表折叠卡直接读本机设置（与 ⋮ 菜单共用 `setDoneExpanded`）即时生效；弹层打开时全局快捷键让位（仅放行 Esc/BACK 逐层关闭，不再叠层或切走底层模块），列表键盘 `handleListKey` 与 `ListKeyboardGuard` 在弹层打开时返回未处理；`orbitHoverFocusRing` 增 `Shape` 重载（outline 轮廓内缩描边）+ `OrbitCardSegment.segmentShape`，侧栏五类行、看板卡片、表格行、搜索/回收站结果行、命令面板行统一接入 `orbitPressHighlight` + `orbitHoverFocusRing`。新增 `Round61FeatureUiTest` / `Round61OverlayShortcutUiTest` / `Round61HoverFocusUiTest`；CMP 全量 UI/交互套件 **53 套 104 passed** + 定向回归 ×2 + 静态/发版门禁全通过。详见 `docs/94_gpui-r90-cmp-r61-interaction-audit-2027-01-02.md` 与 `apps/mobile-cmp/docs/PLAN-2027-01-02-round61.md`。
+
 ### GPUI R89 / CMP 第六十轮：Logbook 过滤与规划今天 1000× 缓存、快捷视图命令与任务行/徽标动效（2027-01-02）
 
 - **GPUI R89 运行时**：新增 `logic::LogbookFilterCache` 单槽缓存（键 = 快照代次/本地今日零点/范围/项目，命中复用 `Rc<Vec<usize>>` O(1)），`visible_rows` 把 Logbook 过滤下标作为候选集交给 indexed 投影，关键词/折叠/工具栏筛选变化不再重扫全表；`review_due_projects` 缓存键改为今日零点并前置命中判断（命中路径零 chrono 日序号换算）。记分板新增 `logbookFilterScanMs` / `logbookFilterCachedMs` 与 ≥1000× 门禁（20k **141,846×** / 100k **992,521×**），源码守卫锁定缓存接入与缓存优先顺序；`pure_logic` 新增对拍用例（248 passed）。
