@@ -1125,22 +1125,30 @@ private fun showLabelEditor(
     overlay.show {
         var name by remember { mutableStateOf(existing?.title ?: "") }
         var colorHex by remember { mutableStateOf(existing?.hexColor ?: LabelPaletteHexes[3]) }
-        OrbitSheet(title = if (existing == null) "新建标签" else "编辑标签", onDismiss = overlay::dismiss) {
+        var submitted by remember { mutableStateOf(false) }
+        OrbitSheet(title = if (existing == null) "新建标签" else "编辑标签", onDismiss = { if (!submitted) overlay.dismiss() }) {
             OrbitTextField(name, { name = it }, "标签名称")
             Spacer(Modifier.height(12.dp))
             OrbitColorSwatches(LabelPaletteHexes, colorHex) { colorHex = it }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrbitTonalButton("取消", onClick = overlay::dismiss, modifier = Modifier.weight(1f))
+                OrbitTonalButton(
+                    "取消",
+                    onClick = { if (!submitted) overlay.dismiss() },
+                    modifier = Modifier.weight(1f),
+                    enabled = !submitted,
+                )
                 OrbitPrimaryButton(
                     "保存",
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && !submitted,
                     onClick = {
+                        if (submitted) return@OrbitPrimaryButton
                         val trimmed = name.trim()
                         if (trimmed.isEmpty()) {
                             state.showToast("标签名称不能为空")
                             return@OrbitPrimaryButton
                         }
+                        submitted = true
                         overlay.dismiss()
                         if (existing == null) {
                             state.repo.createLabel(trimmed, colorHex)

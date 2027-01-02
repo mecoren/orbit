@@ -1171,6 +1171,23 @@ check('第六十二轮：详情内联子任务/评论表单 Ctrl+Enter 提交与
   (r62Detail.match(/TextInputPolicy.isSubmitShortcut\(event.isCtrlPressed \|\| event.isMetaPressed, submitKey\)/g) || []).length >= 2 &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62DetailFormUiTest.kt')));
 
+// 第六十二轮：共用弹层确认钮退场窗提交闸
+const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r62Quick = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt');
+const r62Plan = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/PlanDaySheet.kt');
+const r62Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+const r62Backup = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
+check('第六十二轮：日期/时长/排程作息/标签/备份恢复确认退场窗提交闸',
+  r62Sheets.includes('OrbitSheet(title = "选择日期", onDismiss = { if (!submitted) overlay.dismiss() })') &&
+  r62Sheets.includes('if (submitted) return@OrbitPrimaryButton') &&
+  (r62Sheets.match(/onDismiss = \{ if \(!submitted\) overlay\.dismiss\(\) \}/g) || []).length >= 2 &&
+  r62Quick.includes('OrbitSheet(title = "预计时长", onDismiss = { if (!submitted) overlay.dismiss() })') &&
+  r62Plan.includes('onDismiss = { if (!submitted) overlay.dismiss() }') &&
+  /enabled = !submitted,\s*onClick = \{\s*if \(submitted\) return@OrbitPrimaryButton\s*state\.repo\.setDayPlanPrefs\(draft\)/.test(r62Plan) &&
+  r62Settings.includes('enabled = name.isNotBlank() && !submitted') &&
+  r62Backup.includes('enabled = remaining <= 0 && !submitted') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62SheetGateUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);

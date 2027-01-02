@@ -769,13 +769,14 @@ private fun BackupPreviewConfirmSheet(
 ) {
     val colors = OrbitTheme.colors
     var remaining by remember(preview.createdAt, preview.schemaVersion, sourceLabel) { mutableStateOf(5) }
+    var submitted by remember { mutableStateOf(false) }
     LaunchedEffect(preview.createdAt, preview.schemaVersion, sourceLabel) {
         while (remaining > 0) {
             delay(1000)
             remaining -= 1
         }
     }
-    OrbitSheet(title = "从备份恢复全部数据", onDismiss = onDismiss) {
+    OrbitSheet(title = "从备份恢复全部数据", onDismiss = { if (!submitted) onDismiss() }) {
         Text("来源：$sourceLabel", color = colors.bodyText, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
         Text(
@@ -817,12 +818,21 @@ private fun BackupPreviewConfirmSheet(
         )
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OrbitTonalButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+            OrbitTonalButton(
+                "取消",
+                onClick = { if (!submitted) onDismiss() },
+                modifier = Modifier.weight(1f),
+                enabled = !submitted,
+            )
             OrbitPrimaryButton(
                 if (remaining > 0) "确认恢复（${remaining}s）" else "确认恢复",
-                onClick = onConfirm,
+                onClick = {
+                    if (submitted) return@OrbitPrimaryButton
+                    submitted = true
+                    onConfirm()
+                },
                 modifier = Modifier.weight(1f),
-                enabled = remaining <= 0,
+                enabled = remaining <= 0 && !submitted,
                 danger = true,
             )
         }
