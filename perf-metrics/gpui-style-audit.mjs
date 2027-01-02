@@ -1096,6 +1096,15 @@ ok(
     (detail90.match(/InputEvent::Change => \{\s*if this\.error\.take\(\)\.is_some\(\)/g) || [])
       .length >= 2,
 );
+ok(
+  "R90 切换视图/筛选/排序重置列表滚动到顶部",
+  /struct ListQuerySig/.test(app) &&
+    /fn reset_list_scroll_on_query_change\(&mut self\)/.test(app) &&
+    /fn sync_views\(&mut self, cx: &mut Context<Self>\) \{\s*self\.reset_list_scroll_on_query_change\(\);/.test(app) &&
+    /self\.list_scroll\.set_offset\(point\(px\(0\.\), px\(0\.\)\)\)/.test(app) &&
+    !/this\.keyword = value;[\s\S]{0,160}if this\.prefs\.view_mode == ViewMode::Table/.test(app) &&
+    /this\.keyword\.clear\(\);\s*this\s*\.search\s*\.update\(cx, \|state, cx\| state\.set_value\("", window, cx\)\);\s*this\.sync_views\(cx\);/.test(app),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
