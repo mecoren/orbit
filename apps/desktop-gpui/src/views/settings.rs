@@ -521,6 +521,10 @@ pub struct SettingsPage {
     sync_running: bool,
     /// 手动「测试连接」在途：防重入并驱动按钮转圈（与 `sync_running` 独立）。
     sync_testing: bool,
+    /// 保存同步配置 / 解锁或设置同步密码 / 修改同步密码在途（防重入 + 按钮忙态）。
+    sync_saving: bool,
+    sync_unlocking: bool,
+    sync_changing: bool,
     /// 增量同步历史（最近 20 条）。
     sync_history: Vec<orbit_core::models::business::SyncHistory>,
     /// 当前同步密钥方案（None = 未设置；v1 存量设备可升级）。
@@ -800,6 +804,9 @@ impl SettingsPage {
             sync_warning: None,
             sync_running: false,
             sync_testing: false,
+            sync_saving: false,
+            sync_unlocking: false,
+            sync_changing: false,
             sync_history: Vec::new(),
             sync_change_open: false,
             sync_old_password,
@@ -2918,6 +2925,9 @@ impl SettingsPage {
 
     /// 保存同步配置：非空字段覆盖，空字段沿用已存值（密码不回显）。
     fn save_sync(&mut self, cx: &mut Context<Self>) {
+        if self.sync_saving {
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             self.sync_message = Some("数据库未初始化".into());
             cx.notify();
@@ -3019,6 +3029,8 @@ impl SettingsPage {
         // Tauri `sync-section.tsx`：明文 HTTP 不拦截（局域网自建 WebDAV 是真实用法），
         // 但保存后必须让用户知道凭据会以同网段可嗅探的方式传输。
         let plain_http = input.endpoint.to_ascii_lowercase().starts_with("http://");
+        self.sync_saving = true;
+        cx.notify();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let saved = handle
@@ -3026,6 +3038,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, |this, cx| {
+                this.sync_saving = false;
                 match saved {
                     Ok(record) => {
                         this.engine_choice = record.protocol.clone();
@@ -3048,6 +3061,9 @@ impl SettingsPage {
 
     /// 设置或解锁同步密码（PBKDF2 较重，投递到 runtime）。
     fn unlock_sync(&mut self, cx: &mut Context<Self>) {
+        if self.sync_unlocking {
+            return;
+        }
         let Some(crypto) = self.crypto.clone() else {
             self.sync_message = Some("同步服务未就绪".into());
             cx.notify();
@@ -3076,6 +3092,8 @@ impl SettingsPage {
             }
         }
         let engine = self.engine.clone();
+        self.sync_unlocking = true;
+        cx.notify();
         let handle = self.service.clone();
         cx.spawn(async move |this, cx| {
             let password_for_engine = password.clone();
@@ -3100,6 +3118,7 @@ impl SettingsPage {
                 engine.set_sync_password(password_for_engine);
             }
             this.update(cx, |this, cx| {
+                this.sync_unlocking = false;
                 match result {
                     Ok(()) => {
                         this.sync_status = (true, true);
@@ -3149,6 +3168,9 @@ impl SettingsPage {
 
     /// 修改同步密码：v1 只重包装；v2 改密后全量重传，失败自动回滚。
     fn change_sync_password(&mut self, cx: &mut Context<Self>) {
+        if self.sync_changing {
+            return;
+        }
         let (Some(crypto), Some(engine), Some(pool)) =
             (self.crypto.clone(), self.engine.clone(), self.pool.clone())
         else {
@@ -3170,6 +3192,7 @@ impl SettingsPage {
             return;
         }
         let handle = self.service.clone();
+        self.sync_changing = true;
         self.sync_message = Some(if self.crypto_version.as_deref() == Some("v2") {
             "正在修改同步密码并全量重传云端…".into()
         } else {
@@ -3192,6 +3215,7 @@ impl SettingsPage {
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             this.update(cx, move |this, cx| {
+                this.sync_changing = false;
                 match result {
                     Ok(message) => {
                         // 改密成功：钥匙串缓存换成新密码（旧密码已失效）。
@@ -8341,7 +8365,7 @@ impl SettingsPage {
                             .min_w_0(),
                         )
                         .child(
-                            widgets::button(
+                            widgets::button_busy(
                                 p,
                                 "sync-unlock",
                                 if has_password {
@@ -8349,6 +8373,12 @@ impl SettingsPage {
                                 } else {
                                     "设置密码"
                                 },
+                                if has_password {
+                                    "解锁中…"
+                                } else {
+                                    "设置中…"
+                                },
+                                self.sync_unlocking,
                                 ButtonKind::Primary,
                             )
                             .on_click(
@@ -8480,7 +8510,7 @@ impl SettingsPage {
                                         }),
                                 )
                                 .child(
-                                    widgets::button(
+                                    widgets::button_busy(
                                         p,
                                         "sync-change-confirm",
                                         if self.confirm_sync_change && self.confirm_hold_remaining() > 0 {
@@ -8488,10 +8518,15 @@ impl SettingsPage {
                                         } else {
                                             "确认修改".to_string()
                                         },
+                                        "修改中…",
+                                        self.sync_changing,
                                         ButtonKind::Primary,
                                     )
                                     .on_click(cx.listener(
                                         |this, _: &ClickEvent, _window, cx| {
+                                            if this.sync_changing {
+                                                return;
+                                            }
                                             if !this.confirm_sync_change {
                                                 this.confirm_sync_change = true;
                                                 this.arm_confirm_hold(cx);
@@ -8877,10 +8912,17 @@ impl SettingsPage {
                             })),
                         )
                         .child(
-                            widgets::button(p, "sync-save", "保存配置", ButtonKind::Secondary)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.save_sync(cx)
-                                })),
+                            widgets::button_busy(
+                                p,
+                                "sync-save",
+                                "保存配置",
+                                "保存中…",
+                                self.sync_saving,
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.save_sync(cx)
+                            })),
                         )
                         .child(
                             widgets::button_busy(
