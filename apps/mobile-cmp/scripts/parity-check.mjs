@@ -1186,6 +1186,7 @@ check('第六十二轮：「更多」导航菜单打开时全局快捷键让位�
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62MoreMenuShortcutUiTest.kt')));
 const r62Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/StatsScreen.kt');
 const r62TaskList = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+const r62Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
 check('第六十二轮：大任务集统计/列表异步投影在途标记与占位，不混用旧数据',
   r62Stats.includes('private data class StatsProjection(') &&
   r62Stats.includes('pending = summaryKey != key') &&
@@ -1205,7 +1206,6 @@ check('第六十二轮：节假日缓存清空后仍可从缓存页更新并让�
 const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
 const r62Quick = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/QuickAddSheet.kt');
 const r62Plan = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/PlanDaySheet.kt');
-const r62Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
 const r62Backup = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/BackupScreen.kt');
 check('第六十二轮：日期/时长/排程作息/标签/备份恢复确认退场窗提交闸',
   r62Sheets.includes('OrbitSheet(title = "选择日期", onDismiss = { if (!submitted) overlay.dismiss() })') &&
