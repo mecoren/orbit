@@ -27,6 +27,7 @@ import cn.wait.orbit.cmp.data.model.TaskRelation
 import cn.wait.orbit.cmp.data.model.TaskStatus
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
@@ -1160,6 +1161,43 @@ class CmpScorecardTest {
         metrics["matrixCachedMs"] = round6(matrixCachedMedian)
         metrics["matrixSpeedup"] =
             if (matrixCachedMedian > 0.0) round3(matrixScanMedian / matrixCachedMedian) else 0.0
+
+        // 第六十轮：规划今天预览单槽 memo（同 tasksRevision/作息偏好/基准日/当分钟命中）
+        // vs 未缓存全表扫描 activeTasks + 排程投影。
+        val planNow = LocalDateTime(2026, 12, 24, 9, 30)
+        val planPrefs = homeRepo.dayPlanPrefs()
+        val planScanTimes =
+            sampleMs(warmups = 1, runs = 5) {
+                homeRepo.dayPlanPreviewComputed(planPrefs, planNow)
+            }
+        val planScanMedian = median(planScanTimes)
+        metrics["planDayScanMs"] = round3(planScanMedian)
+        val planExpected = homeRepo.dayPlanPreviewComputed(planPrefs, planNow)
+        assertTrue(
+            planExpected.slots.isNotEmpty() || planExpected.unscheduled.isNotEmpty(),
+            "规划今天预览(count=$count) 应有候选任务",
+        )
+        val planProbe = homeRepo.dayPlanPreview(planPrefs, planNow)
+        assertTrue(
+            planProbe == planExpected,
+            "dayPlanPreview(count=$count) 应与未缓存预览逐项一致",
+        )
+        val planBatch = 500
+        var planSink = 0
+        val planSamples =
+            (1..5).map {
+                val start = System.nanoTime()
+                repeat(planBatch) {
+                    val plan = homeRepo.dayPlanPreview(planPrefs, planNow)
+                    planSink += plan.slots.size + plan.unscheduled.size
+                }
+                (System.nanoTime() - start) / 1_000_000.0 / planBatch
+            }
+        assertTrue(planSink > 0)
+        val planCachedMedian = median(planSamples)
+        metrics["planDayCachedMs"] = round6(planCachedMedian)
+        metrics["planDaySpeedup"] =
+            if (planCachedMedian > 0.0) round3(planScanMedian / planCachedMedian) else 0.0
 
         return metrics
     }

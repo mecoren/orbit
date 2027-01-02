@@ -127,7 +127,10 @@
     "matrixSpeedup",
     "weeklyReviewScanMs",
     "weeklyReviewCachedMs",
-    "weeklyReviewSpeedup"
+    "weeklyReviewSpeedup",
+    "planDayScanMs",
+    "planDayCachedMs",
+    "planDaySpeedup"
   ],
   "gates": {
     "1000.heapMb": {
@@ -1069,6 +1072,26 @@
       "op": "<=",
       "limit": 0.05,
       "rationale": "第五十八轮：100k 任务下周回顾单槽 memo O(1) 读取 ≤0.05ms。"
+    },
+    "20000.planDaySpeedup": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "第六十轮：规划今天预览单槽 memo 相对未缓存 dayPlanPreviewComputed 全表扫描 ≥1000×。"
+    },
+    "100000.planDaySpeedup": {
+      "op": ">=",
+      "limit": 1000,
+      "rationale": "第六十轮：100k 任务下规划今天缓存读取相对未缓存全表预览 ≥1000×。"
+    },
+    "20000.planDayCachedMs": {
+      "op": "<=",
+      "limit": 0.05,
+      "rationale": "第六十轮：20k 任务下规划今天单槽 memo O(1) 读取 ≤0.05ms。"
+    },
+    "100000.planDayCachedMs": {
+      "op": "<=",
+      "limit": 0.05,
+      "rationale": "第六十轮：100k 任务下规划今天单槽 memo O(1) 读取 ≤0.05ms。"
     }
   },
   "measured": {
@@ -1203,7 +1226,10 @@
         "settingsDigestSpeedup": 1160.767,
         "matrixScanMs": 0.91,
         "matrixCachedMs": 0.000879,
-        "matrixSpeedup": 1034.812
+        "matrixSpeedup": 1034.812,
+        "planDayScanMs": 1.147,
+        "planDayCachedMs": 0.000677,
+        "planDaySpeedup": 1693.829
       },
       "20000": {
         "heapMb": 21,
@@ -1331,7 +1357,10 @@
         "settingsDigestSpeedup": 46494.083,
         "matrixScanMs": 12.969,
         "matrixCachedMs": 0.00055,
-        "matrixSpeedup": 23580.727
+        "matrixSpeedup": 23580.727,
+        "planDayScanMs": 11.448,
+        "planDayCachedMs": 0.000198,
+        "planDaySpeedup": 57702.117
       },
       "100000": {
         "heapMb": 70,
@@ -1459,7 +1488,10 @@
         "settingsDigestSpeedup": 41575.444,
         "matrixScanMs": 42.981,
         "matrixCachedMs": 0.00064,
-        "matrixSpeedup": 67116.021
+        "matrixSpeedup": 67116.021,
+        "planDayScanMs": 7.824,
+        "planDayCachedMs": 0.000214,
+        "planDaySpeedup": 36524.276
       }
     },
     "recordedAt": "2027-01-01T21:30:01.923Z",

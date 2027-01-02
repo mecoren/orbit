@@ -845,6 +845,7 @@ class OrbitRepository(
         insightsMemo = null
         eisenhowerMemo = null
         weeklyReviewMemo = null
+        dayPlanMemo = null
         data = snapshot
         bumpRevisions(previous)
         bumpBusinessWrite(previous, snapshot)
@@ -1137,6 +1138,19 @@ class OrbitRepository(
         val value: WeeklyReviewBuckets,
     )
 
+    /** 规划今天单槽 memo 键（第六十轮）：偏好、本地基准日与当日分钟共同键控。 */
+    private data class DayPlanKey(
+        val tasksRevision: Long,
+        val prefs: DayPlanPrefs,
+        val today: Int,
+        val nowMinute: Int,
+    )
+
+    private class DayPlanMemo(
+        val key: DayPlanKey,
+        val value: DayPlan,
+    )
+
     @Volatile
     private var taskListMemo: TaskListMemo? = null
 
@@ -1154,6 +1168,9 @@ class OrbitRepository(
 
     @Volatile
     private var weeklyReviewMemo: WeeklyReviewMemo? = null
+
+    @Volatile
+    private var dayPlanMemo: DayPlanMemo? = null
 
     private fun reconcileSearchIndex(
         previous: DerivedIndexes?,
@@ -3612,8 +3629,26 @@ class OrbitRepository(
      * 候选四类（对齐 core `plan_day`）：今日到期 / 逾期 / 我的一天（今天）/
      * 未排期且带时长，均须未完成未软删。`now` 仅供测试注入；
      * 生产按本地时区当前时刻取「今天零点 + 当日分钟」。
+     *
+     * 第六十轮：同 (tasksRevision, 作息偏好, 基准日, 当日分钟) 命中单槽 memo，
+     * 重复打开/重组不再全表扫 activeTasks；任务或偏好变更由键自动失效。
      */
     fun dayPlanPreview(
+        prefs: DayPlanPrefs = dayPlanPrefs(),
+        now: LocalDateTime = nowLocalDateTime(),
+    ): DayPlan {
+        val today = now.date.epochDay()
+        val nowMinute = now.hour * 60 + now.minute
+        val key = DayPlanKey(tasksRevision, prefs, today, nowMinute)
+        val memo = dayPlanMemo
+        if (memo != null && memo.key == key) return memo.value
+        val value = dayPlanPreviewComputed(prefs, now)
+        dayPlanMemo = DayPlanMemo(key, value)
+        return value
+    }
+
+    /** 规划今天预览实现（未命中 memo 时调用；记分板以它为未缓存扫描基线）。 */
+    internal fun dayPlanPreviewComputed(
         prefs: DayPlanPrefs = dayPlanPrefs(),
         now: LocalDateTime = nowLocalDateTime(),
     ): DayPlan {
