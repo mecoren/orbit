@@ -1010,6 +1010,30 @@ ok(
     /filter_commands\("help panel"/.test(pureLogic),
 );
 
+// ── R88：详情/重复规则表单闭环（标签去重与在途、提醒编辑过期提示、数字框回车应用） ──
+const detail88 = read("views/detail.rs");
+const repeat88 = read("views/repeat_editor.rs");
+ok(
+  "R88 详情新建标签同名复用 + 在途守卫 + 失败保留草稿",
+  /if self\.new_label_busy \|\| self\.loading/.test(detail88) &&
+    /self\.new_label_busy = true;/.test(detail88) &&
+    /this\.new_label_busy = false;/.test(detail88) &&
+    /eq_ignore_ascii_case\(&title\)/.test(detail88) &&
+    /create_title/.test(detail88) &&
+    /if this\.new_label\.read\(cx\)\.value\(\)\.trim\(\) == title/.test(detail88),
+);
+ok(
+  "R88 提醒编辑改选时刻清除过期校验提示",
+  /fn set_reminder_edit_time[\s\S]{0,160}self\.error = None;/.test(detail88) &&
+    (detail88.match(/this\.set_reminder_edit_time\(/g) || []).length >= 3,
+);
+ok(
+  "R88 重复规则数字框回车应用 + 输入清错误",
+  /InputEvent::PressEnter \{ \.\. \} if !input\.read\(cx\)\.is_composing\(\) => \{\s*this\.apply\(cx\);/.test(repeat88) &&
+    /debug_selector\(\|\| "repeat-end-count-field"/.test(repeat88) &&
+    /repeat_editor_enter_applies_latest_interval_value/.test(uiBehavior),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];

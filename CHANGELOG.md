@@ -25,6 +25,13 @@
 
 ## [Unreleased]
 
+### GPUI R88 / CMP 第五十九轮：表单与键盘交互闭环（2027-01-02）
+
+- **GPUI R88 详情表单**：详情内「新建标签」同名标签 trim + 忽略大小写直接复用挂接（已挂不重复写库），新增在途锁 `new_label_busy` 防连按回车重复建行，写库成功才清空输入、失败保留草稿并保留错误条，输入变更清除过期提示；提醒编辑改选时刻（日期选择器与两处快捷档）统一经 `set_reminder_edit_time` 清除「请选择提醒时间」过期提示，进入/取消编辑同步清错。
+- **GPUI R88 重复规则**：`RepeatEditor` 间隔/次数输入框订阅 `InputEvent`：输入变更清除「请选择结束日期」过期提示，非 IME 组合态回车直接应用当前值；`ui_behavior` 新增 `repeat_editor_enter_applies_latest_interval_value`（41 例）。
+- **CMP 第五十九轮**：关联筛选改词即清旧候选、打开聚焦搜索框、`Ctrl/Cmd+Enter` 提交、结果行 `submitted` 闸防退场窗重复提交；`showTextInputSheet` 单行分支补齐 `Ctrl/Cmd+Enter` 提交；标签弹层复用同名标签（trim + 忽略大小写，已挂不反向取消）并支持 `Ctrl/Cmd+Enter` 就地新建；规划今天应用后锁存「已应用」防连点重复写库/覆盖撤销快照，改选解锁。新增 `Round59RelationPickerUiTest` / `Round59SheetShortcutUiTest`，`PlanDaySheetTest` 追加断言；`parity-check` 增第五十九轮锚点。
+- **验证**：GPUI `ui_behavior` **41** / `pure_logic` **247** / `workflow` **4** / `clippy --lib -D warnings` 0 / `gpui-style-audit` **174/174** / `gpui-scorecard --gate` OK；CMP 定向 `desktopTest` ×2（4 tests）+ 回归子集 8 套 10 tests 全绿，`cmp-scorecard --gate` `SCORECARD_OK`，静态/发版门禁全通过。详见 `docs/92_gpui-r88-cmp-r59-interaction-audit-2027-01-02.md` 与 `apps/mobile-cmp/docs/PLAN-2027-01-02-round59.md`。
+
 ### CMP 第五十八轮：周回顾归集单槽 memo 1000×、周回顾命令与进度条颜色过渡（2027-01-02）
 
 - **CMP 第五十八轮运行时**：`OrbitRepository.weeklyReview` 按 `(tasksRevision, projectsRevision, today, projectId)` 单槽 `@Volatile` memo 命中（拆出 `weeklyReviewComputed` 未缓存基线，`restore` 清槽）；记分板新增 `weeklyReviewScanMs` / `weeklyReviewCachedMs` / `weeklyReviewSpeedup` 与门禁（20k **18,701×** / 100k **58,715×**，≥1000×），`cmp-scorecard` 自检 33→35 项 + 源码守卫；新增 `Round58RuntimeTest` 逐项对拍。

@@ -1077,6 +1077,29 @@ check('第五十八轮：周回顾单槽 memo + 周回顾命令 + 周回顾进�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round58FeatureTest.kt')) &&
   existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round58.md')));
 
+// 第五十九轮：关联筛选表单/通用弹层快捷键/标签去重/规划今天应用锁存
+const r59Relation = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/RelationPickerSheet.kt');
+const r59Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
+const r59Plan = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/PlanDaySheet.kt');
+check('第五十九轮：关联筛选改词清旧候选 + Ctrl/Cmd+Enter 提交 + 点行单次提交',
+  r59Relation.includes('var submitted by remember { mutableStateOf(false) }') &&
+  r59Relation.includes('results = emptyList()') &&
+  r59Relation.includes('TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)') &&
+  r59Relation.includes('if (!submitted) {') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round59RelationPickerUiTest.kt')));
+check('第五十九轮：通用单行输入弹层 Ctrl/Cmd+Enter 提交 + 标签就地去重与回车创建',
+  r59Sheets.includes('fun submitNewLabel()') &&
+  r59Sheets.includes('it.title.trim().equals(title, ignoreCase = true)') &&
+  r59Sheets.includes('if (existing.id !in (state.repo.task(taskId)?.labelIds ?: emptyList()))') &&
+  (r59Sheets.match(/TextInputPolicy.isSubmitShortcut\(event.isCtrlPressed \|\| event.isMetaPressed, submitKey\)/g) || []).length >= 2 &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round59SheetShortcutUiTest.kt')));
+check('第五十九轮：规划今天应用锁存防连点 + 改选解锁',
+  r59Plan.includes('var applied by remember { mutableStateOf(false) }') &&
+  r59Plan.includes('if (applied) return@OrbitPrimaryButton') &&
+  r59Plan.includes('enabled = selected.isNotEmpty() && !applied') &&
+  r59Plan.includes('applied = false') &&
+  existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round59.md')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
