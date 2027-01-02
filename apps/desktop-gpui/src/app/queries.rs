@@ -504,16 +504,29 @@ impl OrbitApp {
         } else {
             None
         };
-        let extra_candidates = match (label_candidates, project_candidate_slice) {
-            (Some(label), Some(project)) => Some(if project.len() < label.len() {
-                project
-            } else {
-                label
-            }),
-            (Some(label), None) => Some(label),
-            (None, Some(project)) => Some(project),
-            (None, None) => None,
+        // R89：Logbook 过滤下标走单槽缓存（同快照代次/日界/范围/项目 O(1) 复用），
+        // 作为候选集交给投影，避免关键词/折叠/工具栏筛选变化时重扫全表。
+        let logbook_candidates = if logbook_active {
+            Some(self.logbook_filter_cache.borrow_mut().get(
+                self.snapshot_rev,
+                &snapshot.tasks,
+                today_zero,
+                logbook_range,
+                logbook_project,
+            ))
+        } else {
+            None
         };
+        let logbook_slice: Option<&[usize]> = logbook_candidates.as_deref().map(Vec::as_slice);
+        let mut extra_candidates: Option<&[usize]> = None;
+        for candidates in [label_candidates, project_candidate_slice, logbook_slice]
+            .into_iter()
+            .flatten()
+        {
+            if extra_candidates.is_none_or(|current| candidates.len() < current.len()) {
+                extra_candidates = Some(candidates);
+            }
+        }
         let projection = logic::build_list_projection_indexed(
             &snapshot.tasks,
             search.as_deref(),
@@ -1342,20 +1355,23 @@ impl OrbitApp {
         list
     }
     /// 到期回顾项目 id 集（快照/日界变化才重算；侧栏行与角标共用）。
+    ///
+    /// R89：缓存键用本地今日零点，命中时不再做 chrono 日序号换算（侧栏逐行调用）。
     pub(super) fn review_due_projects(&self) -> std::rc::Rc<HashSet<i64>> {
+        let today_zero = date_utils::start_of_day(self.now_ms());
+        if let Some((rev, day_zero, due)) = self.review_due_cache.borrow().as_ref()
+            && *rev == self.snapshot_rev
+            && *day_zero == today_zero
+        {
+            return due.clone();
+        }
         let today_index = Local
-            .timestamp_millis_opt(self.now_ms())
+            .timestamp_millis_opt(today_zero)
             .single()
             .unwrap_or_else(Local::now)
             .date_naive()
             .num_days_from_ce() as i64
             - 719_163;
-        if let Some((rev, day, due)) = self.review_due_cache.borrow().as_ref()
-            && *rev == self.snapshot_rev
-            && *day == today_index
-        {
-            return due.clone();
-        }
         let due: HashSet<i64> = self
             .snapshot
             .as_ref()
@@ -1376,7 +1392,7 @@ impl OrbitApp {
             })
             .unwrap_or_default();
         let due = std::rc::Rc::new(due);
-        *self.review_due_cache.borrow_mut() = Some((self.snapshot_rev, today_index, due.clone()));
+        *self.review_due_cache.borrow_mut() = Some((self.snapshot_rev, today_zero, due.clone()));
         due
     }
     /// 待回顾项目数（周期开启且到期；暂缓只推迟到期判定）。

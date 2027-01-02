@@ -7139,3 +7139,123 @@ fn snapshot_project_lookup_matches_linear_scan_across_local_writes() {
     assert_eq!(snapshot.project(13).map(|project| project.id), Some(13));
     assert_matches(&snapshot);
 }
+
+/// R89：Logbook 过滤单槽缓存与全表 `filter_logbook` 逐项一致；同键命中复用 Rc，
+/// 快照代次/日界/范围/项目变更后自动失效并重算。
+#[test]
+fn logbook_filter_cache_matches_scan_and_reuses_hit() {
+    use orbit_gpui::logic::{LogbookFilterCache, LogbookProject, LogbookRange, filter_logbook};
+
+    let day = 86_400_000i64;
+    let today_zero = logic::day_start(1_700_000_000_000);
+    let make = |id: i64, done: i32, done_at: Option<i64>, project_id: Option<i64>| {
+        orbit_core::models::business::TodoTaskListItem {
+            id,
+            title: format!("任务 {id}"),
+            description: None,
+            project_id,
+            priority: 0,
+            status: if done == 0 {
+                "pending".into()
+            } else {
+                "done".into()
+            },
+            done,
+            done_at,
+            due_date: None,
+            start_date: None,
+            repeat_mode: 0,
+            percent_done: 0.0,
+            position: id as f64,
+            is_favorite: 0,
+            my_day_date: None,
+            duration_minutes: None,
+            is_deleted: 0,
+            created_at: today_zero - 100 * day,
+            updated_at: done_at.unwrap_or(today_zero),
+        }
+    };
+    let tasks = vec![
+        make(1, 1, Some(today_zero + 12 * 3_600_000), Some(7)),
+        make(2, 1, Some(today_zero - 3 * day + 9 * 3_600_000), Some(8)),
+        make(3, 1, Some(today_zero - 20 * day), Some(7)),
+        make(4, 0, None, Some(7)),
+    ];
+
+    let mut cache = LogbookFilterCache::default();
+    let assert_matches = |cache: &mut LogbookFilterCache,
+                          rev: u64,
+                          today: i64,
+                          range: LogbookRange,
+                          project: LogbookProject,
+                          label: &str|
+     -> std::rc::Rc<Vec<usize>> {
+        let expected = filter_logbook(&tasks, today, range, project);
+        let actual = cache.get(rev, &tasks, today, range, project);
+        assert_eq!(*actual, expected, "{label}：缓存结果必须与全表过滤逐项一致");
+        actual
+    };
+
+    let first = assert_matches(
+        &mut cache,
+        1,
+        today_zero,
+        LogbookRange::Days7,
+        LogbookProject::All,
+        "初始 Days7/All",
+    );
+    assert_eq!(*first, vec![0, 1], "近 7 天应命中今天与 3 天前完成的两条");
+    let hit = assert_matches(
+        &mut cache,
+        1,
+        today_zero,
+        LogbookRange::Days7,
+        LogbookProject::All,
+        "同键命中",
+    );
+    assert!(
+        std::rc::Rc::ptr_eq(&first, &hit),
+        "同键命中必须复用同一份 Rc（O(1) 零扫描）"
+    );
+
+    let wide = assert_matches(
+        &mut cache,
+        1,
+        today_zero,
+        LogbookRange::Days30,
+        LogbookProject::All,
+        "扩大范围 Days30",
+    );
+    assert_eq!(*wide, vec![0, 1, 2]);
+    assert!(!std::rc::Rc::ptr_eq(&wide, &first));
+
+    let scoped = assert_matches(
+        &mut cache,
+        1,
+        today_zero,
+        LogbookRange::Days30,
+        LogbookProject::Project(8),
+        "项目范围",
+    );
+    assert_eq!(*scoped, vec![1]);
+
+    let next_day = assert_matches(
+        &mut cache,
+        1,
+        today_zero + day,
+        LogbookRange::Days7,
+        LogbookProject::All,
+        "跨日失效",
+    );
+    assert_eq!(*next_day, vec![0, 1]);
+
+    let rev_changed = assert_matches(
+        &mut cache,
+        2,
+        today_zero,
+        LogbookRange::Days7,
+        LogbookProject::All,
+        "快照代次变化失效",
+    );
+    assert_eq!(*rev_changed, vec![0, 1]);
+}
