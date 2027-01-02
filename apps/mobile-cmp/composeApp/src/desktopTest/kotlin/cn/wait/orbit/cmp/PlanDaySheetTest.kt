@@ -109,6 +109,13 @@ class PlanDaySheetTest {
         assertEquals(today, repo.task(todayId)?.startDate)
         assertEquals(10 * 60 + 30, repo.task(todayId)?.startTime)
         assertEquals(today, repo.task(todayId)?.dueDate, "不得修改截止日期")
+
+        // 第五十九轮：应用后按钮锁存为「已应用」，防止连点重复写库/覆盖撤销快照；
+        // 改选勾选后解除锁存可再次应用。
+        onNodeWithText("已应用").assertExists()
+        onNodeWithText("今天的事").performClick()
+        waitForIdle()
+        onNodeWithText("应用到 1 条任务").assertExists()
     }
 
     private fun ComposeUiTest.capture(name: String) {

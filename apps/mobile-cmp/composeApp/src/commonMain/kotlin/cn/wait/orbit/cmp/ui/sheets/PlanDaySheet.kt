@@ -78,6 +78,7 @@ fun PlanDaySheet(
     var selected by remember(plan.slots.map { it.taskId }) {
         mutableStateOf(plan.slots.map { it.taskId }.toSet())
     }
+    var applied by remember { mutableStateOf(false) }
 
     OrbitSheet(
         title = "规划今天",
@@ -122,6 +123,7 @@ fun PlanDaySheet(
                     slot = slot,
                     checked = slot.taskId in selected,
                     onToggle = {
+                        applied = false
                         selected = if (slot.taskId in selected) {
                             selected - slot.taskId
                         } else {
@@ -159,12 +161,14 @@ fun PlanDaySheet(
             if (plan.slots.isNotEmpty()) {
                 Spacer(Modifier.height(OrbitDimens.space12))
                 OrbitPrimaryButton(
-                    text = "应用到 ${selected.size} 条任务",
-                    enabled = selected.isNotEmpty(),
+                    text = if (applied) "已应用" else "应用到 ${selected.size} 条任务",
+                    enabled = selected.isNotEmpty() && !applied,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
+                        if (applied) return@OrbitPrimaryButton
                         val result = repo.applyDayPlan(plan, selected)
                         if (result.applied.isNotEmpty()) {
+                            applied = true
                             state.showToast(
                                 "已应用 ${result.applied.size} 条排程",
                                 actionLabel = "撤销",
