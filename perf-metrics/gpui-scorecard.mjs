@@ -134,6 +134,7 @@ function checkSourceGuards() {
       "labels: [Option<(SharedString, Hsla)>; 2]",
       "crate::date_utils::now_ms()",
       "let mut sizes: Vec<Size<Pixels>> = Vec::with_capacity(rows.len())",
+      "logbook_filter_cache.borrow_mut().get(",
     ]) {
       if (!queries.includes(required)) {
         errors.push(`app/queries.rs 缺少索引投影路径 ${required}（关键词/标签/项目筛选必须走内存索引）`);
@@ -177,6 +178,21 @@ function checkSourceGuards() {
       errors.push("quick_counts 未读快照 O(1) 增量计数（应走 snapshot.quick_view_special_counts）");
     } else if (/special_quick_view_counts\s*\(/.test(quickCountsBody)) {
       errors.push("quick_counts 仍在全表扫描 special_quick_view_counts");
+    }
+    // R89：Logbook 过滤必须走单槽缓存候选集（同键 O(1) 复用，不重扫全表）。
+    if (!queries.includes("logbook_filter_cache.borrow_mut().get(")) {
+      errors.push("app/queries.rs 未接入 LogbookFilterCache 单槽缓存（Logbook 过滤必须复用过滤下标）");
+    }
+    const reviewDueBody = extractFunctionBody(queries, "review_due_projects");
+    if (!reviewDueBody) {
+      errors.push("app/queries.rs 找不到 review_due_projects");
+    } else {
+      const cacheIdx = reviewDueBody.indexOf("review_due_cache.borrow()");
+      const returnIdx = reviewDueBody.indexOf("return due.clone()");
+      const chronoIdx = reviewDueBody.indexOf("timestamp_millis_opt");
+      if (!(cacheIdx >= 0 && returnIdx > cacheIdx && chronoIdx > returnIdx)) {
+        errors.push("review_due_projects 必须先查缓存命中再换算 chrono 日序号（R89 侧栏逐行热路径）");
+      }
     }
     // R80：任务按 id 查找热路径必须走 Snapshot::task（task_by_id O(1)），禁止全表线性扫描。
     const appDir = path.join(SHELL_SRC, "app");
@@ -321,6 +337,15 @@ function checkSourceGuards() {
       if (highlightBody.includes("Vec<(usize, usize, Vec<char>)>")) {
         errors.push("highlight_ranges 残留逐字符 Vec<char> 分配");
       }
+    }
+    // R89：Logbook 过滤下标必须走 LogbookFilterCache 单槽缓存（同快照代次/日界/范围/项目复用）。
+    if (
+      !logicSource.includes("pub struct LogbookFilterCache") ||
+      !logicSource.includes("impl LogbookFilterCache") ||
+      !logicSource.includes("self.key == Some(key)") ||
+      !logicSource.includes("filter_logbook(tasks, today_zero, range, project)")
+    ) {
+      errors.push("logic.rs 缺少 LogbookFilterCache 单槽过滤缓存实现（R89 Logbook 过滤 O(1) 复用）");
     }
   } catch (error) {
     errors.push(`源码守卫读不到 logic.rs: ${error.message}`);

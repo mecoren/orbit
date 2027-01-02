@@ -325,6 +325,63 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
         unigram_started.elapsed().as_secs_f64() * 1000.0 / unigram_iterations as f64;
     let search_unigram_scan_ms = median(&mut unigram_scan_ms);
 
+    // 3c2) Logbook 过滤（R89）：全表 filter_logbook 基线 vs 同快照代次/日界/范围/项目
+    //      单槽缓存命中（重复读取 O(1)；夹具近 7 天必有完成任务）。
+    let logbook_today_zero =
+        logic::SummaryDeltaContext::new(Local::now().timestamp_millis()).today_zero;
+    let logbook_range = logic::LogbookRange::Days7;
+    let logbook_project = logic::LogbookProject::All;
+    let logbook_expected = logic::filter_logbook(
+        &snapshot.tasks,
+        logbook_today_zero,
+        logbook_range,
+        logbook_project,
+    );
+    assert!(
+        !logbook_expected.is_empty(),
+        "夹具近 7 天应有已完成任务（用于 Logbook 过滤指标）"
+    );
+    let mut logbook_scan_ms = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let rows = logic::filter_logbook(
+            &snapshot.tasks,
+            logbook_today_zero,
+            logbook_range,
+            logbook_project,
+        );
+        assert_eq!(rows, logbook_expected, "Logbook 全表过滤必须与缓存口径一致");
+        black_box(rows.len());
+        logbook_scan_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let logbook_scan_median = median(&mut logbook_scan_ms);
+    let mut logbook_cache = logic::LogbookFilterCache::default();
+    let logbook_first = logbook_cache.get(
+        1,
+        &snapshot.tasks,
+        logbook_today_zero,
+        logbook_range,
+        logbook_project,
+    );
+    assert_eq!(*logbook_first, logbook_expected);
+    let logbook_iterations = 5000usize;
+    let mut logbook_sink = 0usize;
+    let logbook_started = Instant::now();
+    for _ in 0..logbook_iterations {
+        let rows = logbook_cache.get(
+            1,
+            &snapshot.tasks,
+            logbook_today_zero,
+            logbook_range,
+            logbook_project,
+        );
+        logbook_sink += rows.len();
+    }
+    let logbook_cached_ms =
+        logbook_started.elapsed().as_secs_f64() * 1000.0 / logbook_iterations as f64;
+    assert!(logbook_sink > 0, "Logbook 缓存命中应返回近 7 天完成下标");
+    black_box(logbook_sink);
+
     // 3b) 关键词高亮：冻结旧实现（逐字符 Vec<char> 小写展开）vs 快路径 highlight_ranges。
     let highlight_rows: Vec<String> = (0..100)
         .map(|index| format!("Sprint planning report item {index:03} review"))
@@ -1106,6 +1163,14 @@ fn measure_dataset(tasks: i64, root: &Path, rt: &Runtime) -> Map<String, Value> 
     out.insert(
         "searchUnigramQueryMs".into(),
         json!(round_precise(search_unigram_query_ms, 7)),
+    );
+    out.insert(
+        "logbookFilterScanMs".into(),
+        json!(round_precise(logbook_scan_median, 4)),
+    );
+    out.insert(
+        "logbookFilterCachedMs".into(),
+        json!(round_precise(logbook_cached_ms, 7)),
     );
     out.insert(
         "searchIndexBuildMs".into(),

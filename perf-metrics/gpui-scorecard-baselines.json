@@ -62,7 +62,9 @@
       "projectLookupScanMs",
       "projectLookupIndexedMs",
       "searchUnigramScanMs",
-      "searchUnigramQueryMs"
+      "searchUnigramQueryMs",
+      "logbookFilterScanMs",
+      "logbookFilterCachedMs"
     ],
     "ratioGates": [
       {
@@ -280,6 +282,16 @@
           "20000",
           "100000"
         ]
+      },
+      {
+        "name": "logbookFilterSpeedup",
+        "numerator": "logbookFilterScanMs",
+        "denominator": "logbookFilterCachedMs",
+        "min": 1000,
+        "datasets": [
+          "20000",
+          "100000"
+        ]
       }
     ],
     "maxGates": []
@@ -319,7 +331,9 @@
       "overdueBoundaryScanMs": 2,
       "overdueBoundaryIndexedMs": 0.01,
       "projectLookupScanMs": 2,
-      "projectLookupIndexedMs": 0.01
+      "projectLookupIndexedMs": 0.01,
+      "logbookFilterScanMs": 20,
+      "logbookFilterCachedMs": 0.01
     },
     "20000": {
       "snapshotLoadMs": 200,
@@ -355,7 +369,9 @@
       "overdueBoundaryScanMs": 10,
       "overdueBoundaryIndexedMs": 0.01,
       "projectLookupScanMs": 10,
-      "projectLookupIndexedMs": 0.01
+      "projectLookupIndexedMs": 0.01,
+      "logbookFilterScanMs": 80,
+      "logbookFilterCachedMs": 0.01
     },
     "100000": {
       "snapshotLoadMs": 1200,
@@ -391,7 +407,9 @@
       "overdueBoundaryScanMs": 40,
       "overdueBoundaryIndexedMs": 0.01,
       "projectLookupScanMs": 40,
-      "projectLookupIndexedMs": 0.01
+      "projectLookupIndexedMs": 0.01,
+      "logbookFilterScanMs": 300,
+      "logbookFilterCachedMs": 0.01
     }
   },
   "datasets": {
@@ -450,7 +468,9 @@
       "overdueBoundaryScanMs": 0.0085,
       "overdueBoundaryIndexedMs": 0.0001226,
       "projectLookupScanMs": 0.0031,
-      "projectLookupIndexedMs": 0.0000733
+      "projectLookupIndexedMs": 0.0000733,
+      "logbookFilterScanMs": 0.3987,
+      "logbookFilterCachedMs": 0.000042
     },
     "20000": {
       "tasks": 20000,
@@ -507,7 +527,9 @@
       "overdueBoundaryScanMs": 0.1879,
       "overdueBoundaryIndexedMs": 0.0001258,
       "projectLookupScanMs": 0.0369,
-      "projectLookupIndexedMs": 0.0000683
+      "projectLookupIndexedMs": 0.0000683,
+      "logbookFilterScanMs": 6.0001,
+      "logbookFilterCachedMs": 0.0000423
     },
     "100000": {
       "tasks": 100000,
@@ -564,7 +586,9 @@
       "overdueBoundaryScanMs": 1.2613,
       "overdueBoundaryIndexedMs": 0.0001461,
       "projectLookupScanMs": 0.2087,
-      "projectLookupIndexedMs": 0.0000677
+      "projectLookupIndexedMs": 0.0000677,
+      "logbookFilterScanMs": 32.7532,
+      "logbookFilterCachedMs": 0.000033
     }
   },
   "$r64Phase2": "写路径本地增量补丁门禁：20k/100k 本地创建刷新相对整快照重拉耗时 ≥1000×、分配字节 ≥1000×；本地删除分配字节 ≥1000×且耗时 ≥50×；源码守卫覆盖写路径禁止 reload。",
@@ -577,5 +601,6 @@
   "$r80Phase1": "任务按 id 查找门禁（2027-01-01）：taskLookupScanMs 为旧全表 tasks.iter().find（表尾命中最坏情形），taskLookupIndexedMs 为 Snapshot::task（task_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 536× / 100k 4,332×；own crate 未优化放大 O(1) 查找固定开销，100k 硬门禁 ≥1000×，20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
   "$r81Phase1": "逾期边界推进门禁（2027-01-01）：overdueBoundaryScanMs 为旧 logic::next_overdue_boundary 全表扫描，overdueBoundaryIndexedMs 为 Snapshot::next_overdue_boundary_after（due_counts BTreeMap range O(log N)）均摊；两项为本机 dev profile 实测（20k 1,493× / 100k 8,633×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×，其余既有指标沿用 release 基线。",
   "$r82Phase1": "项目按 id 查找门禁（2027-01-01）：projectLookupScanMs 为旧全表 projects.iter().find（表尾命中最坏情形），projectLookupIndexedMs 为 Snapshot::project（project_by_id + GramHasher 下标表 O(1)）均摊；两项为本机 dev profile 实测（20k 540× / 100k 3,083×；与 R80 任务查找同口径，100k 硬门禁 ≥1000×、20k 按 R48 校准惯例设 ≥400× 守数量级；相对倍率不依赖构建档位），其余既有指标沿用 release 基线。",
-  "$r87Phase1": "单字符关键词一元组倒排门禁（2027-01-02）：searchUnigramScanMs 为旧单字符全表 keyword_matches 扫描（ASCII 单字逐任务 pinyin_index_text 转换，10 万条规模可见卡顿），searchUnigramQueryMs 为 TaskSearchIndex 一元组 posting（UNIGRAM_TAG | char）候选 + keyword_matches 精确校验的均摊；两项为本机 dev profile 实测（20k 95,966× / 100k 416,701×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×；一元组 posting 使 searchIndexBytes 增约 64%（100k 21,861,892→35,844,012B，仍远低于 64MB 阈值）；其余既有指标沿用 release 基线。"
+  "$r87Phase1": "单字符关键词一元组倒排门禁（2027-01-02）：searchUnigramScanMs 为旧单字符全表 keyword_matches 扫描（ASCII 单字逐任务 pinyin_index_text 转换，10 万条规模可见卡顿），searchUnigramQueryMs 为 TaskSearchIndex 一元组 posting（UNIGRAM_TAG | char）候选 + keyword_matches 精确校验的均摊；两项为本机 dev profile 实测（20k 95,966× / 100k 416,701×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×；一元组 posting 使 searchIndexBytes 增约 64%（100k 21,861,892→35,844,012B，仍远低于 64MB 阈值）；其余既有指标沿用 release 基线。",
+  "$r89Phase1": "Logbook 过滤单槽缓存门禁（2027-01-02）：logbookFilterScanMs 为 logic::filter_logbook 全表扫描基线（逐完成任务本地日换算），logbookFilterCachedMs 为 LogbookFilterCache 同快照代次/日界/范围/项目命中（Rc 共享只读下标，O(1)）；两项为本机 dev profile 实测（20k 141,846× / 100k 992,521×，相对倍率不依赖构建档位），20k/100k 硬门禁 ≥1000×；窗口投影把缓存下标作为候选集（extra_candidates），关键词/折叠/工具栏筛选变化不再重扫全表；到期回顾项目缓存键改为今天零点并前置命中判断，命中路径零 chrono 换算；其余既有指标沿用 release 基线。"
 }

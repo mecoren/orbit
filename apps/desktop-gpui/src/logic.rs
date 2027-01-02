@@ -1684,6 +1684,38 @@ pub fn filter_logbook(
         .collect()
 }
 
+/// Logbook 过滤下标单槽缓存（R89）：同快照代次 + 本地今日零点 + 范围 + 项目直接复用
+/// 上次过滤结果，避免改动关键词/折叠/可见性等其他行缓存键时重扫全表（含逐完成任务
+/// 的本地日换算）。首次未命中走 [`filter_logbook`] 全表扫描，后续同键读取 O(1)。
+#[derive(Default)]
+pub struct LogbookFilterCache {
+    key: Option<(u64, i64, LogbookRange, LogbookProject)>,
+    indices: Option<std::rc::Rc<Vec<usize>>>,
+}
+
+impl LogbookFilterCache {
+    /// 取过滤下标（共享只读 Rc）；键含快照代次，本地写/重载后自动失效。
+    pub fn get(
+        &mut self,
+        snapshot_rev: u64,
+        tasks: &[TodoTaskListItem],
+        today_zero: i64,
+        range: LogbookRange,
+        project: LogbookProject,
+    ) -> std::rc::Rc<Vec<usize>> {
+        let key = (snapshot_rev, today_zero, range, project);
+        if self.key == Some(key)
+            && let Some(indices) = &self.indices
+        {
+            return indices.clone();
+        }
+        let indices = std::rc::Rc::new(filter_logbook(tasks, today_zero, range, project));
+        self.key = Some(key);
+        self.indices = Some(indices.clone());
+        indices
+    }
+}
+
 /// Logbook 摘要（过滤后口径）：累计完成数、活跃天数、最近完成日（本地日序号）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LogbookSummary {

@@ -762,7 +762,9 @@ pub struct OrbitApp {
     project_undone_totals: std::cell::RefCell<Option<(u64, std::rc::Rc<HashMap<i64, i64>>)>>,
     /// 时间轴按天分组（可见任务 Rc + 范围键；渲染帧零克隆）。
     timeline_cache: TimelineCache,
-    /// 到期回顾项目 id 集：键 = (snapshot_rev, 今天 day index)。
+    /// Logbook 过滤下标单槽缓存（R89：同快照代次/日界/范围/项目 O(1) 命中）。
+    logbook_filter_cache: std::cell::RefCell<logic::LogbookFilterCache>,
+    /// 到期回顾项目 id 集：键 = (snapshot_rev, 今天零点)。
     review_due_cache: ReviewDueCache,
     /// 快速添加解析用的项目/标签引用（snapshot_rev 键，一次构建）。
     quick_refs_cache: QuickRefsCache,
@@ -1567,6 +1569,7 @@ impl OrbitApp {
             project_candidates_cache: std::cell::RefCell::new(None),
             project_undone_totals: std::cell::RefCell::new(None),
             timeline_cache: std::cell::RefCell::new(None),
+            logbook_filter_cache: std::cell::RefCell::new(logic::LogbookFilterCache::default()),
             review_due_cache: std::cell::RefCell::new(None),
             quick_refs_cache: std::cell::RefCell::new(None),
             quick_parse_cache: std::cell::RefCell::new(None),
