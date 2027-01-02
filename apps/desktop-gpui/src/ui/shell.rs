@@ -384,6 +384,9 @@ pub fn nav_row(
         );
 
     if let Some(count) = count {
+        // R89：计数徽标变更 160ms 淡入（减弱动效 duration=0 直接落位；几何不变）。
+        let settle_ms = super::motion::duration(std::time::Duration::from_millis(160));
+        let settle_id = ElementId::Name(format!("nav-count-{bounds_key}-{count}").into());
         row = row.child(
             div()
                 .flex_shrink_0()
@@ -392,6 +395,9 @@ pub fn nav_row(
                     palette.accent.opacity(0.78)
                 } else {
                     palette.faint
+                })
+                .with_animation(settle_id, Animation::new(settle_ms), |el, delta| {
+                    el.opacity(0.35 + 0.65 * delta)
                 })
                 .child(count.to_string()),
         );

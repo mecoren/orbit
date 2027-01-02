@@ -420,8 +420,8 @@ ok(
   );
 }
 ok(
-  "命令面板 2.0（模糊匹配/跨会话记忆/41 命令/设置分区直达）",
-  /pub const ALL: \[Command; 41\]/.test(read("views/command_palette.rs")) &&
+  "命令面板 2.0（模糊匹配/跨会话记忆/49 命令/设置分区直达）",
+  /pub const ALL: \[Command; 49\]/.test(read("views/command_palette.rs")) &&
     /pub fn fuzzy_match/.test(read("views/command_palette.rs")) &&
     /sanitize_recent_commands/.test(read("views/command_palette.rs")) &&
     /set_recent_commands/.test(read("views/command_palette.rs")) &&
@@ -1032,6 +1032,28 @@ ok(
   /InputEvent::PressEnter \{ \.\. \} if !input\.read\(cx\)\.is_composing\(\) => \{\s*this\.apply\(cx\);/.test(repeat88) &&
     /debug_selector\(\|\| "repeat-end-count-field"/.test(repeat88) &&
     /repeat_editor_enter_applies_latest_interval_value/.test(uiBehavior),
+);
+
+// ── R89：Logbook 过滤单槽缓存 + 快捷视图命令直达 + 侧栏计数徽标淡入 ─────────────
+ok(
+  "R89 Logbook 过滤单槽缓存 + 到期回顾缓存键前置",
+  /pub struct LogbookFilterCache/.test(read("logic.rs")) &&
+    /self\.key == Some\(key\)/.test(read("logic.rs")) &&
+    /logbook_filter_cache\.borrow_mut\(\)\.get\(/.test(read("app/queries.rs")) &&
+    /review_due_cache\.borrow\(\)/.test(read("app/queries.rs")) &&
+    /logbook_filter_cache_matches_scan_and_reuses_hit/.test(pureLogic) &&
+    /logbookFilterSpeedup/.test(readShell("../../perf-metrics/gpui-scorecard-baselines.json")),
+);
+ok(
+  "R89 命令面板快捷视图 8 档直达 + 侧栏计数徽标淡入",
+  /Self::QuickViewMyDay => "quick_view_my_day"/.test(read("views/command_palette.rs")) &&
+    /Self::QuickViewFavorite => "quick_view_favorite"/.test(read("views/command_palette.rs")) &&
+    /Command::QuickViewToday => self\.select_quick_view\(QuickView::Today, cx\)/.test(app) &&
+    /pub\(super\) fn select_quick_view\(/.test(read("app/navigation.rs")) &&
+    /this\.select_quick_view\(\*view, cx\)/.test(read("app/sidebar.rs")) &&
+    /nav-count-/.test(read("ui/shell.rs")) &&
+    /project-count-/.test(read("app/sidebar.rs")) &&
+    /filter_commands\("my day"/.test(pureLogic),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

@@ -50,6 +50,14 @@ pub enum Command {
     ViewCalendar,
     ViewMatrix,
     ViewLogbook,
+    QuickViewMyDay,
+    QuickViewToday,
+    QuickViewWeek,
+    QuickViewPlanned,
+    QuickViewAll,
+    QuickViewUndone,
+    QuickViewDone,
+    QuickViewFavorite,
     PageTodo,
     PageStats,
     PageTrash,
@@ -82,7 +90,7 @@ pub enum Command {
 
 impl Command {
     /// 全部命令（分组顺序即展示顺序）。
-    pub const ALL: [Command; 41] = [
+    pub const ALL: [Command; 49] = [
         Command::NewTask,
         Command::NewProject,
         Command::PlanDay,
@@ -98,6 +106,14 @@ impl Command {
         Command::ViewCalendar,
         Command::ViewMatrix,
         Command::ViewLogbook,
+        Command::QuickViewMyDay,
+        Command::QuickViewToday,
+        Command::QuickViewWeek,
+        Command::QuickViewPlanned,
+        Command::QuickViewAll,
+        Command::QuickViewUndone,
+        Command::QuickViewDone,
+        Command::QuickViewFavorite,
         Command::PageTodo,
         Command::PageStats,
         Command::PageTrash,
@@ -142,6 +158,14 @@ impl Command {
             Self::ViewCalendar => "view_calendar",
             Self::ViewMatrix => "view_matrix",
             Self::ViewLogbook => "view_logbook",
+            Self::QuickViewMyDay => "quick_view_my_day",
+            Self::QuickViewToday => "quick_view_today",
+            Self::QuickViewWeek => "quick_view_week",
+            Self::QuickViewPlanned => "quick_view_planned",
+            Self::QuickViewAll => "quick_view_all",
+            Self::QuickViewUndone => "quick_view_undone",
+            Self::QuickViewDone => "quick_view_done",
+            Self::QuickViewFavorite => "quick_view_favorite",
             Self::PageTodo => "page_todo",
             Self::PageStats => "page_stats",
             Self::PageTrash => "page_trash",
@@ -195,7 +219,15 @@ impl Command {
             | Self::ViewKanban
             | Self::ViewCalendar
             | Self::ViewMatrix
-            | Self::ViewLogbook => "视图",
+            | Self::ViewLogbook
+            | Self::QuickViewMyDay
+            | Self::QuickViewToday
+            | Self::QuickViewWeek
+            | Self::QuickViewPlanned
+            | Self::QuickViewAll
+            | Self::QuickViewUndone
+            | Self::QuickViewDone
+            | Self::QuickViewFavorite => "视图",
             Self::PageTodo
             | Self::PageStats
             | Self::PageTrash
@@ -241,6 +273,14 @@ impl Command {
             Self::ViewCalendar => "切换到日历视图",
             Self::ViewMatrix => "切换到四象限",
             Self::ViewLogbook => "完成历史",
+            Self::QuickViewMyDay => "我的一天",
+            Self::QuickViewToday => "今天",
+            Self::QuickViewWeek => "本周",
+            Self::QuickViewPlanned => "计划内",
+            Self::QuickViewAll => "全部任务",
+            Self::QuickViewUndone => "未完成",
+            Self::QuickViewDone => "已完成任务",
+            Self::QuickViewFavorite => "收藏任务",
             Self::PageTodo => "打开待办",
             Self::PageStats => "打开统计",
             Self::PageTrash => "打开回收站",
@@ -288,6 +328,14 @@ impl Command {
             Self::ViewCalendar => "view calendar",
             Self::ViewMatrix => "view matrix quadrant",
             Self::ViewLogbook => "logbook done history 完成历史 已完成 回顾",
+            Self::QuickViewMyDay => "quick view my day 我的一天 快捷视图",
+            Self::QuickViewToday => "quick view today 今天 快捷视图",
+            Self::QuickViewWeek => "quick view week 本周 快捷视图",
+            Self::QuickViewPlanned => "quick view planned 计划内 快捷视图",
+            Self::QuickViewAll => "quick view all 全部任务 快捷视图",
+            Self::QuickViewUndone => "quick view undone 未完成 快捷视图",
+            Self::QuickViewDone => "quick view done completed 已完成 快捷视图",
+            Self::QuickViewFavorite => "quick view favorite star 收藏 快捷视图",
             Self::PageTodo => "todo page",
             Self::PageStats => "stats statistics",
             Self::PageTrash => "trash page",
