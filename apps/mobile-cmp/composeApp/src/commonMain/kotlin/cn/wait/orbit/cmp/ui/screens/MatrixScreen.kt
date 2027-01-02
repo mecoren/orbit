@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +59,8 @@ import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import cn.wait.orbit.cmp.ui.components.rememberCompletionFlash
@@ -275,6 +276,7 @@ private fun QuadrantCell(
                     }
                     if (total > tasks.size) {
                         item {
+                            val interaction = remember { MutableInteractionSource() }
                             Text(
                                 "还有 ${total - tasks.size} 条 · 加载更多",
                                 color = colors.accent,
@@ -282,7 +284,9 @@ private fun QuadrantCell(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(onClick = onLoadMore)
+                                    .orbitPressHighlight(interaction, OrbitShapes.small)
+                                    .orbitHoverFocusRing(interaction, OrbitShapes.small)
+                                    .orbitClickable(onClick = onLoadMore, interactionSource = interaction)
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
@@ -344,6 +348,7 @@ private fun QuadrantRow(
                 if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
             }
             .orbitPressHighlight(interaction)
+            .orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)
             .orbitCombinedClickable(
                 onClick = { if (selecting) onToggleSelect(task.id) else onOpen(task.id) },
                 onLongClick = { if (selecting) onToggleSelect(task.id) else onLongPress(task.id) },
@@ -414,16 +419,23 @@ private fun QuadrantRow(
             }
         }
         // 星标行内开关（32dp 热区；对齐 Flutter `_QuadrantRow` onToggleFavorite）
+        val starInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
                 .size(32.dp)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) {
-                    performOrbitHaptic(haptics, if (favorite) OrbitHapticAction.FAVORITE_OFF else OrbitHapticAction.FAVORITE_ON)
-                    state.undoable(if (favorite) "已取消收藏" else "已收藏") {
-                        state.repo.toggleFavorite(task.id)
-                    }
-                }
+                .orbitPressHighlight(starInteraction, CircleShape)
+                .orbitHoverFocusRing(starInteraction, cornerRadius = 16.dp)
+                .orbitClickable(
+                    role = Role.Button,
+                    interactionSource = starInteraction,
+                    onClick = {
+                        performOrbitHaptic(haptics, if (favorite) OrbitHapticAction.FAVORITE_OFF else OrbitHapticAction.FAVORITE_ON)
+                        state.undoable(if (favorite) "已取消收藏" else "已收藏") {
+                            state.repo.toggleFavorite(task.id)
+                        }
+                    },
+                )
                 .semantics { contentDescription = if (favorite) "取消收藏" else "收藏" },
             contentAlignment = Alignment.Center,
         ) {
