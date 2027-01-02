@@ -217,6 +217,22 @@ class OrbitAppState(val repo: OrbitRepository) {
 
     fun openTaskList(spec: TaskListSpec) = navigate(Screen.TaskList(spec))
 
+    /** 打开快捷视图列表（侧栏与命令面板共用；完成档默认展示已完成）。 */
+    fun openQuickView(view: QuickView) {
+        openTaskList(
+            TaskListSpec(
+                title = view.label,
+                quickView = view,
+                showCompletedDefault = view == QuickView.DONE,
+            ),
+        )
+    }
+
+    /** 切换列表隐藏已完成（设置项 `hideCompleted` 取反；命令面板与本机偏好共用）。 */
+    fun toggleHideCompleted() {
+        repo.updateSettings { it.copy(hideCompleted = !it.hideCompleted) }
+    }
+
     /** 打开筛选器页并带入当前列表条件，进入后自动弹出预填的构建器（对齐 Flutter）。 */
     fun openSavedFiltersWithDraft(conditions: cn.wait.orbit.cmp.data.model.TaskFilterConditions) {
         pendingSavedFilterDraft = conditions

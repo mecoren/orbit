@@ -1100,6 +1100,31 @@ check('第五十九轮：规划今天应用锁存防连点 + 改选解锁',
   r59Plan.includes('applied = false') &&
   existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round59.md')));
 
+// 第六十轮：规划今天单槽 memo（运行时 1000×）+ 快捷视图/隐藏已完成命令 + TaskRow 颜色过渡/卡片路径缓存
+const r60Repo = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/data/OrbitRepository.kt');
+const r60Commands = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/CommandPalette.kt');
+const r60Palette = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+const r60State = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitAppState.kt');
+const r60Row = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitTaskRow.kt');
+const r60Card = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');
+check('第六十轮：规划今天预览单槽 memo + 快捷视图/隐藏已完成命令 + TaskRow 颜色过渡与卡片路径缓存',
+  r60Repo.includes('private class DayPlanMemo(') &&
+  r60Repo.includes('private data class DayPlanKey(') &&
+  r60Repo.includes('fun dayPlanPreviewComputed(') &&
+  r60Repo.includes('if (memo != null && memo.key == key) return memo.value') &&
+  r60Repo.includes('dayPlanMemo = null') &&
+  r60Commands.includes('QUICK_VIEW_MY_DAY,') &&
+  r60Commands.includes('TOGGLE_HIDE_COMPLETED,') &&
+  r60Palette.includes('CommandId.QUICK_VIEW_FAVORITE -> state.openQuickView(QuickView.FAVORITE)') &&
+  r60Palette.includes('CommandId.TOGGLE_HIDE_COMPLETED -> state.toggleHideCompleted()') &&
+  r60State.includes('fun openQuickView(view: QuickView)') &&
+  r60State.includes('fun toggleHideCompleted()') &&
+  r60Row.includes('private val REMINDER_ORDER =') &&
+  r60Row.includes('animateColorAsState(') &&
+  r60Card.includes('drawWithCache {') &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round60RuntimeTest.kt')) &&
+  existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round60FeatureTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);

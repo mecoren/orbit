@@ -116,10 +116,7 @@ fun TaskRow(
         )
     val openSubtasks = task.subtasks.count { !it.done }
     val now = Clock.System.now().toEpochMilliseconds()
-    val reminder = task.reminders.minWithOrNull(
-        compareBy<cn.wait.orbit.cmp.data.model.Reminder> { if (it.notified) 1 else 0 }
-            .thenBy { it.remindAt },
-    )
+    val reminder = task.reminders.minWithOrNull(REMINDER_ORDER)
     val reminderFired = reminder != null && !reminder.notified && reminder.remindAt <= now
     val metaColor = if (done) muted else colors.secondaryText
     val relationCount = repo.relationCount(task.id)
@@ -262,11 +259,16 @@ fun TaskRow(
                                 )
                             }
                             if (reminder != null) {
-                                val reminderColor = when {
-                                    done -> muted
-                                    reminderFired -> colors.destructive
-                                    else -> colors.secondaryText
-                                }
+                                // 第六十轮：提醒颜色（普通/已触发/完成）接入过渡，减弱动效直落终态。
+                                val reminderColor by animateColorAsState(
+                                    targetValue = when {
+                                        done -> muted
+                                        reminderFired -> colors.destructive
+                                        else -> colors.secondaryText
+                                    },
+                                    animationSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard),
+                                    label = "task-row-reminder-color",
+                                )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     OrbitIcon(OrbitIconName.bell, reminderColor, size = 12.dp)
                                     Spacer(Modifier.width(2.dp))
@@ -306,13 +308,19 @@ fun TaskRow(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     if (dueText != null) {
-                        Text(
-                            text = dueText,
-                            color = when {
+                        // 第六十轮：截止颜色（主题/逾期/完成灰）切换接入过渡，减弱动效直落终态。
+                        val dueColor by animateColorAsState(
+                            targetValue = when {
                                 done -> muted
                                 overdue -> colors.destructive
                                 else -> colors.accent
                             },
+                            animationSpec = orbitTransition<Color>(OrbitMotion.fast, OrbitMotion.standard),
+                            label = "task-row-due-color",
+                        )
+                        Text(
+                            text = dueText,
+                            color = dueColor,
                             fontSize = 12.sp,
                             maxLines = 1,
                         )
@@ -412,6 +420,11 @@ private fun RowStateToggle(
         OrbitIcon(icon, tint, size = 12.dp)
     }
 }
+
+/** 行内提醒选择序：未通知优先、同组按提醒时刻升序（第六十轮上收为顶层常量，避免逐行组装比较器）。 */
+private val REMINDER_ORDER =
+    compareBy<cn.wait.orbit.cmp.data.model.Reminder> { if (it.notified) 1 else 0 }
+        .thenBy { it.remindAt }
 
 /** 截止短标签（对齐 Flutter `formatDueShort`）：今天/明天/昨天/同年 M月D日，带时刻补 HH:mm。 */
 internal fun dueShortText(task: Task, today: LocalDate): String? {

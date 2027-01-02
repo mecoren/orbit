@@ -3,7 +3,7 @@ package cn.wait.orbit.cmp.ui.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
@@ -104,21 +104,30 @@ fun OrbitCardSegment(
     val fill = colors.surface
     val divider = colors.divider
     Box(
-        modifier = modifier.drawBehind {
+        // 第六十轮：路径与尺寸相关的圆角在 drawWithCache 中按 (size, edge, radius)
+        // 缓存，滚动/重组重绘不再逐行逐帧新建 Path 与 Rect。
+        modifier = modifier.drawWithCache {
             val w = size.width
             val h = size.height
-            if (w <= 0f || h <= 0f) return@drawBehind
             val r = min(radius.toPx(), min(w, h) / 2f)
             val hasTop = edge == OrbitCardEdge.FIRST || edge == OrbitCardEdge.SINGLE
             val hasBottom = edge == OrbitCardEdge.LAST || edge == OrbitCardEdge.SINGLE
             val topR = if (hasTop) r else 0f
             val bottomR = if (hasBottom) r else 0f
-            drawPath(
-                roundedRectPath(0f, 0f, w, h, topR, topR, bottomR, bottomR),
-                fill,
-            )
-            if (edge == OrbitCardEdge.FIRST || edge == OrbitCardEdge.MIDDLE) {
-                drawLine(divider, Offset(0f, h), Offset(w, h), strokeWidth = 1.dp.toPx())
+            val path =
+                if (w > 0f && h > 0f) {
+                    roundedRectPath(0f, 0f, w, h, topR, topR, bottomR, bottomR)
+                } else {
+                    null
+                }
+            val drawDivider = edge == OrbitCardEdge.FIRST || edge == OrbitCardEdge.MIDDLE
+            val dividerStroke = 1.dp.toPx()
+            onDrawBehind {
+                if (path == null) return@onDrawBehind
+                drawPath(path, fill)
+                if (drawDivider) {
+                    drawLine(divider, Offset(0f, h), Offset(w, h), strokeWidth = dividerStroke)
+                }
             }
         },
     ) { content() }
