@@ -25,6 +25,14 @@
 
 ## [Unreleased]
 
+### GPUI R89 / CMP 第六十轮：Logbook 过滤与规划今天 1000× 缓存、快捷视图命令与任务行/徽标动效（2027-01-02）
+
+- **GPUI R89 运行时**：新增 `logic::LogbookFilterCache` 单槽缓存（键 = 快照代次/本地今日零点/范围/项目，命中复用 `Rc<Vec<usize>>` O(1)），`visible_rows` 把 Logbook 过滤下标作为候选集交给 indexed 投影，关键词/折叠/工具栏筛选变化不再重扫全表；`review_due_projects` 缓存键改为今日零点并前置命中判断（命中路径零 chrono 日序号换算）。记分板新增 `logbookFilterScanMs` / `logbookFilterCachedMs` 与 ≥1000× 门禁（20k **141,846×** / 100k **992,521×**），源码守卫锁定缓存接入与缓存优先顺序；`pure_logic` 新增对拍用例（248 passed）。
+- **GPUI R89 功能与 UI**：命令面板新增 8 条快捷视图直达（我的一天/今天/本周/计划内/全部任务/未完成/已完成/收藏，`ALL` 41→49），抽出 `OrbitApp::select_quick_view` 供命令与侧栏共用；侧栏快捷视图/项目行计数徽标数值变化 160ms 淡入（减弱动效落 0）；`gpui-style-audit` **176/176**。
+- **CMP 第六十轮运行时**：`OrbitRepository.dayPlanPreview` 按 `(tasksRevision, 作息偏好, 基准日, 当分钟)` 单槽 `@Volatile` memo 命中（拆出 `dayPlanPreviewComputed` 未缓存基线，`restore` 清槽）；记分板新增 `planDayScanMs` / `planDayCachedMs` / `planDaySpeedup` 与 ≥1000× 门禁（20k **57,702×** / 100k **36,524×**），自检 35→37 项 + 源码守卫；新增 `Round60RuntimeTest` 逐项对拍。
+- **CMP 第六十轮功能与 UI**：`CommandId` 36→46 新增 9 档快捷视图直达与「切换隐藏已完成」，`OrbitAppState.openQuickView` / `toggleHideCompleted` 供侧栏与命令共用；`OrbitTaskRow` 截止/提醒颜色接入 `animateColorAsState` + `orbitTransition`、提醒排序比较器上收 `REMINDER_ORDER`；`OrbitCardSegment` 改 `drawWithCache` 缓存圆角路径；新增 `Round60FeatureTest`、`parity-check` 增第六十轮锚点、`ktlint` 基线重建。
+- **验证**：GPUI `pure_logic` **248** / `workflow` **4** / `fmt`/`check`/`clippy --lib -D warnings` 0 / `gpui-style-audit` **176/176** / `gpui-scorecard --gate` OK；CMP 定向 `desktopTest`（Round60Runtime + Round60Feature + Round58Runtime + Round58Feature + CmpScorecard）×2 通过、UI 回归子集通过、`cmp-scorecard --gate` `SCORECARD_OK`、静态/发版门禁全通过。详见 `docs/93_gpui-r89-cmp-r60-three-line-upgrade-2027-01-02.md` 与 `apps/mobile-cmp/docs/PLAN-2027-01-02-round60.md`。
+
 ### GPUI R88 / CMP 第五十九轮：表单与键盘交互闭环（2027-01-02）
 
 - **GPUI R88 详情表单**：详情内「新建标签」同名标签 trim + 忽略大小写直接复用挂接（已挂不重复写库），新增在途锁 `new_label_busy` 防连按回车重复建行，写库成功才清空输入、失败保留草稿并保留错误条，输入变更清除过期提示；提醒编辑改选时刻（日期选择器与两处快捷档）统一经 `set_reminder_edit_time` 清除「请选择提醒时间」过期提示，进入/取消编辑同步清错。
