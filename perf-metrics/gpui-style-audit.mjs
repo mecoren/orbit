@@ -1099,8 +1099,8 @@ ok(
 ok(
   "R90 切换视图/筛选/排序重置列表滚动到顶部",
   /struct ListQuerySig/.test(app) &&
-    /fn reset_list_scroll_on_query_change\(&mut self\)/.test(app) &&
-    /fn sync_views\(&mut self, cx: &mut Context<Self>\) \{\s*self\.reset_list_scroll_on_query_change\(\);/.test(app) &&
+    /fn reset_list_scroll_on_query_change\(&mut self, cx: &mut Context<Self>\)/.test(app) &&
+    /fn sync_views\(&mut self, cx: &mut Context<Self>\) \{\s*self\.reset_list_scroll_on_query_change\(cx\);/.test(app) &&
     /self\.list_scroll\.set_offset\(point\(px\(0\.\), px\(0\.\)\)\)/.test(app) &&
     !/this\.keyword = value;[\s\S]{0,160}if this\.prefs\.view_mode == ViewMode::Table/.test(app) &&
     /this\.keyword\.clear\(\);\s*this\s*\.search\s*\.update\(cx, \|state, cx\| state\.set_value\("", window, cx\)\);\s*this\.sync_views\(cx\);/.test(app),
@@ -1187,6 +1187,15 @@ ok(
     /text_color\(if self\.message_error \{ p\.danger \} else \{ p\.ok \}\)/.test(triage91) &&
     /this\.message = Some\("已撤销上一步"\.into\(\)\);\s*this\.message_error = false;/.test(triage91) &&
     /this\.message = None;\s*this\.message_error = false;/.test(triage91),
+);
+ok(
+  "R91 查询变化同步复位表格/看板/四象限滚动",
+  /self\.kanban_scroll\.set_offset\(point\(px\(0\.\), px\(0\.\)\)\);/.test(app) &&
+    /for handle in self\.kanban_column_scrolls\.borrow\(\)\.values\(\)/.test(app) &&
+    /for handle in &self\.matrix_scrolls/.test(app) &&
+    /if let Some\(view\) = self\.table_view\.clone\(\) \{\s*view\.update\(cx, \|view, cx\| view\.reset_scroll\(cx\)\);/.test(app) &&
+    /pub fn reset_scroll\(&mut self, cx: &mut Context<Self>\)/.test(read("views/table.rs")) &&
+    /self\.h_scroll\.set_offset\(point\(px\(0\.\), px\(0\.\)\)\);/.test(read("views/table.rs")),
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────

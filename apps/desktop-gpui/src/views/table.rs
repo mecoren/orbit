@@ -377,6 +377,13 @@ impl TableView {
         }
     }
 
+    /// 查询条件变化时复位表格纵/横向滚动（宿主 `reset_list_scroll_on_query_change` 调用）。
+    pub fn reset_scroll(&mut self, cx: &mut Context<Self>) {
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.h_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
     /// 宿主同步排序档（表头点击后由宿主回推，保证箭头与列表一致）。
     pub fn set_sort(&mut self, key: SortKey, dir: SortDir, cx: &mut Context<Self>) {
         if self.sort_key != key || self.sort_dir != dir {
