@@ -415,6 +415,8 @@ pub struct DetailDrawer {
     desc_input: Option<Entity<TextareaState>>,
     desc_sub: Option<Subscription>,
     subtask_input: Entity<InputState>,
+    /// 子任务提交在途锁（防连按回车重复建；失败保留草稿）。
+    subtask_busy: bool,
     /// 正在行内编辑的提醒 id（None = 不在编辑态）。
     reminder_edit: Option<i64>,
     /// 提醒编辑草稿时刻（绝对毫秒；由根级日期时间选择器回写）。
@@ -432,6 +434,8 @@ pub struct DetailDrawer {
     comment_input: Entity<TextareaState>,
     /// 评论撰写态：false = 折叠为「添加评论」入口（Tauri `composing` 同口径）。
     comment_composing: bool,
+    /// 评论提交在途锁（防连按 Ctrl+Enter 重复提交；失败保留草稿与撰写区）。
+    comment_sending: bool,
     /// 单任务活动流（默认最近 30 条；「显示更多」扩到 core 上限 100）。
     activity: Vec<ActivityLogRow>,
     /// 活动取数档位（30 / 100；切任务复位 30）。
@@ -536,6 +540,7 @@ impl DetailDrawer {
             desc_input: None,
             desc_sub: None,
             subtask_input,
+            subtask_busy: false,
             reminder_edit: None,
             reminder_edit_ms: None,
             reminder_constant: false,
@@ -547,6 +552,7 @@ impl DetailDrawer {
             clear_date_confirm: None,
             comment_input,
             comment_composing: false,
+            comment_sending: false,
             activity: Vec::new(),
             activity_limit: 30,
             relation_titles: Vec::new(),
@@ -583,14 +589,29 @@ impl DetailDrawer {
         let subscription = cx.subscribe_in(
             &this.subtask_input,
             window,
-            |this, input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
-                {
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
                     this.submit_subtask(window, cx);
                 }
+                _ => {}
             },
         );
         this.subscriptions.push(subscription);
+        let comment_sub = cx.subscribe_in(
+            &this.comment_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) && this.error.take().is_some() {
+                    cx.notify();
+                }
+            },
+        );
+        this.subscriptions.push(comment_sub);
         let label_sub = cx.subscribe_in(
             &this.new_label,
             window,
@@ -737,6 +758,7 @@ impl DetailDrawer {
     ) {
         // 切换任务：评论撰写区收起并清空草稿（Tauri 以 task id 重挂载同语义）。
         self.comment_composing = false;
+        self.comment_sending = false;
         self.comment_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.load_task(pool, task_id, cx);
@@ -921,6 +943,8 @@ impl DetailDrawer {
         self.desc_draft.clear();
         self.desc_editing = false;
         self.comment_composing = false;
+        self.comment_sending = false;
+        self.subtask_busy = false;
         self.reset_desc_preview();
         self.title_input = None;
         self.title_sub = None;
@@ -1113,6 +1137,8 @@ impl DetailDrawer {
         self.desc_draft.clear();
         self.desc_editing = false;
         self.comment_composing = false;
+        self.comment_sending = false;
+        self.subtask_busy = false;
         self.reset_desc_preview();
         self.title_input = None;
         self.title_sub = None;
@@ -1724,28 +1750,69 @@ impl DetailDrawer {
     }
 
     fn submit_subtask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.subtask_busy || self.loading {
+            return;
+        }
         let value = self.subtask_input.read(cx).value().trim().to_string();
         if value.is_empty() {
             return;
         }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
         let task_id = self.task_id;
-        let parent_uuid = self.subtask_parent.take().map(|(uuid, _)| uuid);
-        self.subtask_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.spawn_write(cx, move |pool| async move {
-            business_api::create_todo_subtask(
-                &pool,
-                &TodoSubtaskCreateInput {
-                    task_id,
-                    title: value,
-                    position: None,
-                    parent_uuid,
-                },
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-        });
+        let handle = self.handle.clone();
+        let parent_uuid = self.subtask_parent.as_ref().map(|(uuid, _)| uuid.clone());
+        let submit_parent = parent_uuid.clone();
+        let submitted = value.clone();
+        self.subtask_busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    business_api::create_todo_subtask(
+                        &pool,
+                        &TodoSubtaskCreateInput {
+                            task_id,
+                            title: submitted,
+                            position: None,
+                            parent_uuid: submit_parent,
+                        },
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+                })
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            this.update_in(cx, |this, window, cx| {
+                this.subtask_busy = false;
+                match result {
+                    Ok(()) => {
+                        this.error = None;
+                        // 在途期间改过内容/父级则保留新草稿与新父级，不覆盖用户后续输入。
+                        if this.subtask_input.read(cx).value().trim() == value {
+                            this.subtask_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        if this.subtask_parent.as_ref().map(|(uuid, _)| uuid.clone()) == parent_uuid
+                        {
+                            this.subtask_parent = None;
+                        }
+                        this.reload_detail(cx);
+                        this.reload_app(cx);
+                    }
+                    Err(error) => {
+                        this.error = Some(format!("添加子任务失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn set_subtask_done(&mut self, subtask_id: i64, done: bool, cx: &mut Context<Self>) {
@@ -2308,26 +2375,73 @@ impl DetailDrawer {
 
     /// 提交评论（Enter；输入框内容非空才写库）。
     fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let content = self.comment_input.read(cx).value().trim().to_string();
-        if content.is_empty() {
+        if self.comment_sending || self.loading {
             return;
         }
+        let content = self.comment_input.read(cx).value().trim().to_string();
+        if content.is_empty() {
+            if self.error.as_deref() != Some("请输入评论内容") {
+                self.error = Some("请输入评论内容".into());
+                cx.notify();
+            }
+            return;
+        }
+        let Some(pool) = self.pool.clone() else {
+            return;
+        };
         let task_id = self.task_id;
-        self.comment_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.comment_composing = false;
-        let _ = self.app.update(cx, |app, cx| app.focus_root(window, cx));
-        self.spawn_write(cx, move |pool| async move {
-            business_api::create_todo_comment(&pool, &TodoCommentCreateInput { task_id, content })
+        let handle = self.handle.clone();
+        let submitted = content.clone();
+        self.comment_sending = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    business_api::create_todo_comment(
+                        &pool,
+                        &TodoCommentCreateInput {
+                            task_id,
+                            content: submitted,
+                        },
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+                })
                 .await
-                .map(|_| ())
                 .map_err(|error| error.to_string())
-        });
+                .and_then(|result| result);
+            this.update_in(cx, |this, window, cx| {
+                this.comment_sending = false;
+                match result {
+                    Ok(()) => {
+                        this.error = None;
+                        // 在途期间改过评论则保留新草稿；成功才收起撰写区并清空。
+                        if this.comment_input.read(cx).value().trim() == content {
+                            this.comment_input
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        this.comment_composing = false;
+                        let _ = this.app.update(cx, |app, cx| app.focus_root(window, cx));
+                        this.reload_detail(cx);
+                        this.reload_app(cx);
+                    }
+                    Err(error) => {
+                        this.error = Some(format!("提交评论失败：{error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 展开评论撰写区并聚焦输入框。
     fn begin_comment_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_composing = true;
+        self.comment_sending = false;
         let handle = self.comment_input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
@@ -2335,6 +2449,10 @@ impl DetailDrawer {
 
     /// 收起评论撰写区（Esc / 取消 / 提交后；Tauri `collapse` 同口径），归还根焦点。
     fn collapse_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 提交在途期间不收撰写区、不清草稿（成功由提交回调收起，失败保留可重试）。
+        if self.comment_sending {
+            return;
+        }
         self.comment_composing = false;
         self.comment_input
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -5150,12 +5268,23 @@ impl DetailDrawer {
                                         ),
                                     )
                                     .child(
-                                        widgets::button(
-                                            p,
-                                            "comment-submit",
-                                            "提交评论",
-                                            ButtonKind::Ghost,
-                                        )
+                                        if self.comment_sending {
+                                            widgets::button_busy(
+                                                p,
+                                                "comment-submit",
+                                                "提交评论",
+                                                "提交中…",
+                                                true,
+                                                ButtonKind::Ghost,
+                                            )
+                                        } else {
+                                            widgets::button(
+                                                p,
+                                                "comment-submit",
+                                                "提交评论",
+                                                ButtonKind::Ghost,
+                                            )
+                                        }
                                         .h(px(28.))
                                         .on_click(
                                             cx.listener(|this, _: &ClickEvent, window, cx| {
