@@ -219,15 +219,7 @@ fun SidebarScreen(state: OrbitAppState) {
                             view = view,
                             count = counts[view] ?: 0,
                             edge = OrbitCardEdge.of(index, quickViews.size),
-                            onClick = {
-                                state.openTaskList(
-                                    TaskListSpec(
-                                        title = view.label,
-                                        quickView = view,
-                                        showCompletedDefault = view == QuickView.DONE,
-                                    ),
-                                )
-                            },
+                            onClick = { state.openQuickView(view) },
                         )
                     }
                 }

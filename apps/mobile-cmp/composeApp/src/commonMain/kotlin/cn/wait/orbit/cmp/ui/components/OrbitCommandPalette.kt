@@ -269,6 +269,16 @@ private fun executeCommand(
             state.selectModule(NavModule.SETTINGS)
             state.navigate(Screen.About)
         }
+        CommandId.TOGGLE_HIDE_COMPLETED -> state.toggleHideCompleted()
+        CommandId.QUICK_VIEW_MY_DAY -> state.openQuickView(QuickView.MY_DAY)
+        CommandId.QUICK_VIEW_TODAY -> state.openQuickView(QuickView.TODAY)
+        CommandId.QUICK_VIEW_UPCOMING -> state.openQuickView(QuickView.UPCOMING)
+        CommandId.QUICK_VIEW_NEXT_7_DAYS -> state.openQuickView(QuickView.NEXT_7_DAYS)
+        CommandId.QUICK_VIEW_ALL -> state.openQuickView(QuickView.ALL)
+        CommandId.QUICK_VIEW_OPEN -> state.openQuickView(QuickView.OPEN)
+        CommandId.QUICK_VIEW_DONE -> state.openQuickView(QuickView.DONE)
+        CommandId.QUICK_VIEW_FAVORITE -> state.openQuickView(QuickView.FAVORITE)
+        CommandId.QUICK_VIEW_NO_DATE -> state.openQuickView(QuickView.NO_DATE)
     }
 }
 
