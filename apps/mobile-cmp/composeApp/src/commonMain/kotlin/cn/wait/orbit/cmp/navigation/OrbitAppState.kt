@@ -228,9 +228,15 @@ class OrbitAppState(val repo: OrbitRepository) {
         )
     }
 
-    /** 切换列表隐藏已完成（设置项 `hideCompleted` 取反；命令面板与本机偏好共用）。 */
+    /**
+     * 切换列表隐藏已完成：列表以「已完成」折叠卡承载完成行（展开 = 显示），
+     * 切换折叠态并同步 `hideCompleted` 偏好（命令面板与列表 ⋮ 菜单共用同一状态）。
+     */
     fun toggleHideCompleted() {
-        repo.updateSettings { it.copy(hideCompleted = !it.hideCompleted) }
+        repo.updateSettings { settings ->
+            val show = !settings.doneSectionOpen
+            settings.copy(doneSectionOpen = show, hideCompleted = !show)
+        }
     }
 
     /** 打开筛选器页并带入当前列表条件，进入后自动弹出预填的构建器（对齐 Flutter）。 */

@@ -233,8 +233,12 @@ fun TaskListScreen(
             runCatching { BoardGroupBy.valueOf(state.repo.settings.kanbanGroupBy) }.getOrDefault(BoardGroupBy.PROJECT),
         )
     }
-    // 已完成折叠卡展开态（对齐 Flutter `todo_done_section_open`，默认收起）。
-    var doneExpanded by remember(spec) { mutableStateOf(state.repo.settings.doneSectionOpen) }
+    // 已完成折叠卡展开态（对齐 Flutter `todo_done_section_open`，默认收起）：
+    // 直接读本机设置，命令面板「切换隐藏已完成」与列表菜单改同一来源即即时生效。
+    val doneExpanded = state.repo.settings.doneSectionOpen
+    val setDoneExpanded: (Boolean) -> Unit = { next ->
+        state.repo.updateSettings { it.copy(doneSectionOpen = next, hideCompleted = !next) }
+    }
     // 计划内四段折叠态（对齐 Flutter `todo_planned_collapsed`，默认全展开）。
     var plannedCollapsed by remember(spec) {
         mutableStateOf(PlannedGroups.parse(state.repo.settings.plannedCollapsed))
@@ -545,10 +549,7 @@ fun TaskListScreen(
                                     selectedIds = emptySet()
                                 },
                                 doneExpanded = doneExpanded,
-                                onDoneExpandedChange = { next ->
-                                    doneExpanded = next
-                                    state.repo.updateSettings { it.copy(doneSectionOpen = next) }
-                                },
+                                onDoneExpandedChange = setDoneExpanded,
                             )
                         })
                     },
@@ -966,11 +967,7 @@ fun TaskListScreen(
                                         edge = OrbitCardEdge.of(0, if (doneExpanded) segments else 1),
                                         total = doneForFooter.size,
                                         expanded = doneExpanded,
-                                        onToggle = {
-                                            val next = !doneExpanded
-                                            doneExpanded = next
-                                            state.repo.updateSettings { it.copy(doneSectionOpen = next) }
-                                        },
+                                        onToggle = { setDoneExpanded(!doneExpanded) },
                                     )
                                 }
                                 item(key = "done-body") {
