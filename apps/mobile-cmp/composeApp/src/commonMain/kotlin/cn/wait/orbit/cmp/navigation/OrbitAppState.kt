@@ -52,6 +52,9 @@ class OrbitAppState(val repo: OrbitRepository) {
     var toast by mutableStateOf<ToastState?>(null)
         private set
 
+    /** 底部「更多」模块菜单展开态（根快捷键/返回守卫与 HomeShell 菜单共享）。 */
+    var moreMenuExpanded by mutableStateOf(false)
+
     /** 日历当前选中日（全局快速添加按它取默认日期）。 */
     var calendarSelectedDay by mutableStateOf(todayLocal().epochDay())
 

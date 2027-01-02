@@ -260,12 +260,13 @@ private fun OrbitRoot(repo: OrbitRepository) {
         val current = shortcut ?: return@LaunchedEffect
         when (current) {
             AppShortcut.BACK -> when {
+                state.moreMenuExpanded -> state.moreMenuExpanded = false
                 overlay.content != null -> overlay.dismiss()
                 state.canGoBack || state.hasModuleHistory -> state.back()
             }
-            // 第六十一轮：弹层打开时全局快捷键让位（只保留 Esc 逐层关闭），
-            // 避免 Ctrl+N / Ctrl+P / Ctrl+F 等在现有弹层上再叠一层或切换底层模块。
-            else -> if (overlay.content == null) {
+            // 第六十一轮/第六十二轮：弹层或「更多」菜单打开时全局快捷键让位
+            // （只保留 Esc 逐层关闭），避免在现有菜单上再叠一层或切走底层模块。
+            else -> if (overlay.content == null && !state.moreMenuExpanded) {
                 when (current) {
                     AppShortcut.NEW_TASK -> showQuickAdd(state, overlay)
                     AppShortcut.SEARCH -> state.selectModule(NavModule.SEARCH)
@@ -454,9 +455,11 @@ private fun OrbitRoot(repo: OrbitRepository) {
     // 根装配仅在弹层、宽屏主从分栏（无 NavDisplay）或模块历史需要在系统返回上兜底时注册。
     val pageBackOwnedByNav = state.canGoBack && !state.wideSplitActive
     PlatformBackHandler(
-        enabled = overlay.content != null || (!pageBackOwnedByNav && (state.canGoBack || state.hasModuleHistory)),
+        enabled = overlay.content != null || state.moreMenuExpanded ||
+            (!pageBackOwnedByNav && (state.canGoBack || state.hasModuleHistory)),
     ) {
         when {
+            state.moreMenuExpanded -> state.moreMenuExpanded = false
             overlay.content != null -> overlay.dismiss()
             state.canGoBack || state.hasModuleHistory -> state.back()
         }

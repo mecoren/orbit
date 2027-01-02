@@ -165,8 +165,10 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
     val glassSource = rememberOrbitGlassSource()
     val glassEnabled = remember { orbitNativeGlassSupported() }
     val saveableStateHolder = rememberSaveableStateHolder()
-    // 「更多」改锚定底栏上方的 Miuix 下拉菜单，不再弹底部抽屉。
-    var moreExpanded by remember { mutableStateOf(false) }
+    // 「更多」改锚定底栏上方的 Miuix 下拉菜单，不再弹底部抽屉；展开态上收 state，
+    // 供根级快捷键/返回守卫共用（避免菜单打开时再叠快速添加/命令面板或切走模块）。
+    val moreExpanded = state.moreMenuExpanded
+    val onMoreExpandedChange: (Boolean) -> Unit = { state.moreMenuExpanded = it }
     val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val contentInsets = if (showChrome && !wideLayout) {
         baseInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
@@ -189,7 +191,7 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                     OrbitNavigationRail(
                         state = state,
                         moreExpanded = moreExpanded,
-                        onMoreExpandedChange = { moreExpanded = it },
+                        onMoreExpandedChange = onMoreExpandedChange,
                     )
                 }
                 BoxWithConstraints(
@@ -294,7 +296,7 @@ private fun HomeShellScaffold(state: OrbitAppState, windowClass: OrbitWindowClas
                 OrbitBottomNav(
                     state = state,
                     moreExpanded = moreExpanded,
-                    onMoreExpandedChange = { moreExpanded = it },
+                    onMoreExpandedChange = onMoreExpandedChange,
                     glassSource = if (glassEnabled) glassSource else null,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
