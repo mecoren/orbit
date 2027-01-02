@@ -242,6 +242,15 @@ function selfTest() {
     result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], weeklyReviewSpeedup: 999 } } },
     baseline: { ...base, gates: { '100000.weeklyReviewSpeedup': { op: '>=', limit: 1000 } } },
   });
+  // 第六十轮负向断言（规划今天预览单槽 memo）。
+  const lowPlanDay20k = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 20000: { ...ok.workloads[20000], planDaySpeedup: 999 } } },
+    baseline: { ...base, gates: { '20000.planDaySpeedup': { op: '>=', limit: 1000 } } },
+  });
+  const lowPlanDay100k = evaluateScorecard({
+    result: { workloads: { ...ok.workloads, 100000: { ...ok.workloads[100000], planDaySpeedup: 999 } } },
+    baseline: { ...base, gates: { '100000.planDaySpeedup': { op: '>=', limit: 1000 } } },
+  });
   const checks = [
     ['missing gated metric fails', failMissing.failures.length > 0],
     ['limit exceeded fails', failGate.failures.length > 0],
@@ -277,6 +286,8 @@ function selfTest() {
     ['matrix 100k speedup below 1000x fails', lowMatrix100k.failures.length > 0],
     ['weekly review 20k speedup below 1000x fails', lowWeeklyReview20k.failures.length > 0],
     ['weekly review 100k speedup below 1000x fails', lowWeeklyReview100k.failures.length > 0],
+    ['plan day 20k speedup below 1000x fails', lowPlanDay20k.failures.length > 0],
+    ['plan day 100k speedup below 1000x fails', lowPlanDay100k.failures.length > 0],
     ['valid gate passes', evaluateScorecard({ result: ok, baseline: base }).failures.length === 0],
   ];
   const failed = checks.filter(([, pass]) => !pass);
@@ -456,6 +467,16 @@ function sourceGuards() {
   }
   if (!/weeklyReviewMemo = null/.test(repo)) {
     failures.push('OrbitRepository.restore 缺少 weeklyReviewMemo 清槽');
+  }
+  // 第六十轮：规划今天预览单槽 memo（同 tasksRevision/偏好/基准日/当分钟命中，不得回退全表重算）。
+  if (!repo.includes('fun dayPlanPreview(') || !repo.includes('dayPlanMemo') || !repo.includes('DayPlanKey')) {
+    failures.push('OrbitRepository 缺少第六十轮规划今天单槽 memo');
+  }
+  if (!repo.includes('fun dayPlanPreviewComputed(')) {
+    failures.push('OrbitRepository 缺少规划今天未缓存预览基线 dayPlanPreviewComputed');
+  }
+  if (!/dayPlanMemo = null/.test(repo)) {
+    failures.push('OrbitRepository.restore 缺少 dayPlanMemo 清槽');
   }
   return failures;
 }
