@@ -1241,6 +1241,24 @@ check('第六十三轮：快速添加工具栏工具档/更多/创建按钮补�
   r63QuickAdd.includes('orbitClickable(onClick = onClick, role = Role.Button, interactionSource = interaction)') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63QuickAddHoverUiTest.kt')));
 
+// 第六十三轮：屏幕级剩余可点行/控件补齐悬停焦点环与按压高亮
+const r63About = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/AboutScreens.kt');
+const r63Views = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt');
+const r63Stats = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/StatsScreen.kt');
+const r63Matrix = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/MatrixScreen.kt');
+check('第六十三轮：关于列表/表格排序与加载更多/统计年份/四象限星标补齐悬停焦点环',
+  (r63About.match(/orbitHoverFocusRing\(interaction, shape\)/g) || []).length >= 3 &&
+  r63About.includes('onClick = { state.navigate(Screen.ChangelogDetail(entry.version)) }') &&
+  r63About.includes('onClick = { state.navigate(Screen.OssDetail(component.name)) }') &&
+  r63About.includes('onClick = { state.navigate(Screen.LicenseDetail(license.spdx)) }') &&
+  r63Views.includes('orbitPressHighlight(interaction, OrbitShapes.small)') &&
+  /orbitClickable\([\s\S]{0,120}onSort\(column\)[\s\S]{0,120}role = Role\.Button/.test(r63Views) &&
+  r63Stats.includes('orbitHoverFocusRing(interaction, cornerRadius = 6.dp)') &&
+  r63Stats.includes('orbitClickable(onClick = { onYearChange(y) }, interactionSource = interaction)') &&
+  r63Matrix.includes('orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)') &&
+  r63Matrix.includes('orbitHoverFocusRing(starInteraction, cornerRadius = 16.dp)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63ScreenHoverUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);

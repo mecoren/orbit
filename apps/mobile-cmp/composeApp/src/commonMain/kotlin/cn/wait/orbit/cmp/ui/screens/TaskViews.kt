@@ -94,6 +94,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitClickable
 import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
@@ -473,6 +474,7 @@ fun TaskBoardView(
                         }
                         if (total > visible.size) {
                             item(key = "more") {
+                                val interaction = remember { MutableInteractionSource() }
                                 Text(
                                     "还有 ${total - visible.size} 条 · 加载更多",
                                     color = colors.accent,
@@ -480,10 +482,14 @@ fun TaskBoardView(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            columnLimits[column.key] = nextWindowLimit(limit, total, BOARD_WINDOW_PAGE)
-                                        }
-                                        .padding(top = 6.dp, bottom = 10.dp),
+                                        .orbitPressHighlight(interaction, OrbitShapes.small)
+                                        .orbitHoverFocusRing(interaction, OrbitShapes.small)
+                                        .orbitClickable(
+                                            onClick = {
+                                                columnLimits[column.key] = nextWindowLimit(limit, total, BOARD_WINDOW_PAGE)
+                                            },
+                                            interactionSource = interaction,
+                                        ).padding(top = 6.dp, bottom = 10.dp),
                                 )
                             }
                         }
@@ -813,11 +819,16 @@ fun TaskTableView(
             }
             if (sortedTasks.size > visibleTasks.size) {
                 item(key = "table-more") {
+                    val interaction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { limit = nextWindowLimit(limit, sortedTasks.size) }
-                            .padding(vertical = 14.dp),
+                            .orbitPressHighlight(interaction, OrbitShapes.small)
+                            .orbitHoverFocusRing(interaction, OrbitShapes.small)
+                            .orbitClickable(
+                                onClick = { limit = nextWindowLimit(limit, sortedTasks.size) },
+                                interactionSource = interaction,
+                            ).padding(vertical = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -867,10 +878,16 @@ private fun SortHeaderCell(
 ) {
     val colors = OrbitTheme.colors
     val active = sort.column == column
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
-            .clickable { onSort(column) }
-            .semantics { contentDescription = "按${label}排序" }
+            .orbitPressHighlight(interaction, OrbitShapes.xs)
+            .orbitHoverFocusRing(interaction, OrbitShapes.xs)
+            .orbitClickable(
+                onClick = { onSort(column) },
+                role = Role.Button,
+                interactionSource = interaction,
+            ).semantics { contentDescription = "按${label}排序" }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

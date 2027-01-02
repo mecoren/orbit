@@ -2,7 +2,7 @@ package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +55,10 @@ import cn.wait.orbit.cmp.ui.components.OrbitSettingsDivider
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsRow
 import cn.wait.orbit.cmp.ui.components.OrbitSettingsTitle
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
+import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
+import cn.wait.orbit.cmp.ui.components.segmentShape
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 更新日志列表（对齐 Flutter changelog_list_page.dart：版本分段行 + 日期/条目数右列）。 */
@@ -76,15 +80,22 @@ fun ChangelogScreen(state: OrbitAppState) {
             contentPadding = PaddingValues(top = 56.dp + 16.dp, bottom = 56.dp),
         ) {
             itemsIndexed(entries, key = { _, e -> e.version }) { index, entry ->
+                val interaction = remember { MutableInteractionSource() }
+                val shape = OrbitCardEdge.of(index, entries.size).segmentShape()
                 Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     OrbitCardSegment(
                         edge = OrbitCardEdge.of(index, entries.size),
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            state.navigate(Screen.ChangelogDetail(entry.version))
-                        },
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .orbitPressHighlight(interaction, shape)
+                                .orbitHoverFocusRing(interaction, shape)
+                                .orbitClickable(
+                                    onClick = { state.navigate(Screen.ChangelogDetail(entry.version)) },
+                                    interactionSource = interaction,
+                                ).padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -327,18 +338,23 @@ fun OssComponentsScreen(state: OrbitAppState) {
                 }
             } else {
                 itemsIndexed(filtered, key = { _, c -> c.name }) { index, component ->
+                    val interaction = remember { MutableInteractionSource() }
+                    val shape = OrbitCardEdge.of(index, filtered.size).segmentShape()
                     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         OrbitCardSegment(
                             edge = OrbitCardEdge.of(index, filtered.size),
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                state.navigate(Screen.OssDetail(component.name))
-                            },
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .clip(shape)
+                                    .orbitPressHighlight(interaction, shape)
+                                    .orbitHoverFocusRing(interaction, shape)
+                                    .orbitClickable(
+                                        onClick = { state.navigate(Screen.OssDetail(component.name)) },
+                                        interactionSource = interaction,
+                                    ).padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -494,15 +510,23 @@ fun LicenseListScreen(state: OrbitAppState) {
             contentPadding = PaddingValues(top = 56.dp + 16.dp, bottom = 32.dp),
         ) {
             itemsIndexed(licenses, key = { _, l -> l.spdx }) { index, license ->
+                val interaction = remember { MutableInteractionSource() }
+                val shape = OrbitCardEdge.of(index, licenses.size).segmentShape()
                 Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     OrbitCardSegment(
                         edge = OrbitCardEdge.of(index, licenses.size),
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            state.navigate(Screen.LicenseDetail(license.spdx))
-                        },
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(shape)
+                                .orbitPressHighlight(interaction, shape)
+                                .orbitHoverFocusRing(interaction, shape)
+                                .orbitClickable(
+                                    onClick = { state.navigate(Screen.LicenseDetail(license.spdx)) },
+                                    interactionSource = interaction,
+                                ).padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {

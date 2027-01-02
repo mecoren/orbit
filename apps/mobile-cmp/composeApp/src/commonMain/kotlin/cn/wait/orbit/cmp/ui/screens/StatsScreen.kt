@@ -3,7 +3,7 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -81,6 +81,9 @@ import cn.wait.orbit.cmp.ui.components.OrbitSkeletonList
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.OrbitStatTile
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import kotlinx.datetime.LocalDate
 import top.yukonga.miuix.kmp.basic.Text
 import cn.wait.orbit.cmp.ui.components.OrbitGlassHeaderPage
@@ -401,11 +404,14 @@ private fun OrbitHeatmap(
             ) {
                 availableYears.forEach { y ->
                     val selected = y == year
+                    val interaction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (selected) colors.accent else Color.Transparent)
-                            .clickable { onYearChange(y) }
+                            .orbitPressHighlight(interaction, RoundedCornerShape(6.dp))
+                            .orbitHoverFocusRing(interaction, cornerRadius = 6.dp)
+                            .orbitClickable(onClick = { onYearChange(y) }, interactionSource = interaction)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
