@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R92 / CMP 第六十三轮：可访问性 / 悬停反馈 / 窄屏布局收口（2027-01-02）
+
+- **GPUI R92 键盘可达**：保存筛选器条件表的档位行（`cycle_row`/`condition_menu_row`）接入 `widgets::keyboard_focus` + `Role::Button` + 中文 `aria_label`，项目/标签多选 chips 补 `aria_label`/`aria_toggled` 与 `focus_visible` 描边；搜索浮层的「清空最近搜索」/「在列表中查看全部」/ 分类筛选标签接入 Tab 链与焦点环（保留 `Ctrl+1–5` / `Ctrl+Enter` 快捷路径）。
+- **CMP 第六十三轮**：`QuickActionsScreen` 编辑操作预览行在 320dp 极窄屏启用全部 8 档时改为与快速添加工具栏同口径横向滚动，不再越出卡片（新增 `Round63QuickActionsPreviewUiTest`）；快速添加工具栏工具档/更多/创建按钮、关于页更新日志/开源组件/许可分段列表行、看板/表格加载更多、表格排序表头、统计热力图年份档、四象限任务行与星标、搜索最近历史/结果行、回收站恢复/删除、保存筛选器命中预览行、设置色板与标签改色圆钮统一接 `orbitPressHighlight` + `orbitHoverFocusRing` + `orbitClickable`（新增 `Round63QuickAddHoverUiTest` / `Round63ScreenHoverUiTest` / `Round63SearchHoverUiTest`）。
+- **验证**：GPUI `ui_behavior` **41** / `pure_logic` **249** / `workflow` **4** ×2、`fmt`/`check`/`clippy --lib -D warnings` 0、`gpui-style-audit` **191/191** ×2、`gpui-scorecard --gate` OK ×2、`audit-unbounded --gate` 0 ×2；CMP 定向回归 **24 套 32 passed ×2**、全量 `desktopTest --rerun-tasks` **190 suites / 591 passed**、`cmp-scorecard --gate` `SCORECARD_OK`、静态/发版门禁 ×2 全绿。详见 `docs/96_gpui-r92-cmp-r63-interaction-audit-2027-01-02.md` 与 `apps/mobile-cmp/docs/PLAN-2027-01-02-round63.md`。
+
 ### GPUI R91 / CMP 第六十二轮：交互全量复测与状态机 / 可访问性 / 反馈收口（2027-01-02）
 
 - **GPUI R91 键盘可达与表单**：设置分区导航/搜索命中/节假日年份/同步账本与历史折叠行、关于页标签导航/源码与许可链接/更新日志/许可清单/开源组件行统一补 `widgets::keyboard_focus` + `Role::Button` + 中文 `aria_label`；布局选项箭头与 `<1000px` 窄窗视图切换按钮补 `Role::Button` + `keyboard_focus`；保存筛选器「改名」与「编辑」统一经 `load_filter_into_form` 回填目标筛选器名称与条件（条件 JSON 损坏仍 `conditions_broken` 禁止保存），修复改名用旧/空表单条件不可逆覆盖原筛选器。
