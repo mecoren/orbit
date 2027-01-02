@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.orbit.cmp.core.theme.OrbitOverdueRed
+import cn.wait.orbit.cmp.core.theme.OrbitShapes
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
 import cn.wait.orbit.cmp.core.time.dateFromEpochDay
 import cn.wait.orbit.cmp.core.time.todayLocal
@@ -65,6 +66,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitHighlightedText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import cn.wait.orbit.cmp.ui.components.rememberCompletionFlash
@@ -474,6 +476,7 @@ private fun SearchTaskResultRow(
                 if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
             }
             .orbitPressHighlight(interaction)
+            .orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)
             .orbitCombinedClickable(onClick = onClick, onLongClick = longPress, interactionSource = interaction)
             .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.Center,

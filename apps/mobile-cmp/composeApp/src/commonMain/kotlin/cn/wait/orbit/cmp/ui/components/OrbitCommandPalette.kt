@@ -588,6 +588,8 @@ private fun paletteRowView(
                 .bringIntoViewRequester(bringIntoView)
                 .clip(OrbitShapes.small)
                 .background(rowBackground)
+                .orbitPressHighlight(interaction, OrbitShapes.small)
+                .orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
                 .semantics {
                     contentDescription = "命令: ${item.title}"

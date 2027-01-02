@@ -1144,6 +1144,25 @@ check('第六十一轮：弹层打开时全局快捷键与列表键盘不穿透'
   r61List.includes('if (overlay.content != null) return false') &&
   r61List.includes('if (!keyboardFocused || overlay.content != null) return@register false') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61OverlayShortcutUiTest.kt')));
+const r61Adaptive = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitAdaptive.kt');
+const r61Segment = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCardSegment.kt');
+const r61Sidebar = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SidebarScreen.kt');
+const r61Views = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskViews.kt');
+const r61Search = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SearchTrashScreens.kt');
+const r61PaletteUi = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitCommandPalette.kt');
+check('第六十一轮：屏幕级可点行桌面悬停/焦点反馈补齐（分段形状环 + 按压高光）',
+  r61Adaptive.includes('shape: Shape') &&
+  r61Adaptive.includes('shape.createOutline(size, layoutDirection, this)') &&
+  r61Segment.includes('fun OrbitCardEdge.segmentShape(radius: Dp = 16.dp): Shape') &&
+  (r61Sidebar.match(/orbitHoverFocusRing\(interaction, shape\)/g) || []).length >= 5 &&
+  (r61Sidebar.match(/orbitPressHighlight\(interaction, shape\)/g) || []).length >= 5 &&
+  r61Sidebar.includes('orbitCombinedClickable(') &&
+  r61Views.includes('orbitHoverFocusRing(interaction, shape)') &&
+  r61Views.includes('orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)') &&
+  r61Search.includes('orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)') &&
+  r61PaletteUi.includes('orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)') &&
+  r61PaletteUi.includes('orbitPressHighlight(interaction, OrbitShapes.small)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61HoverFocusUiTest.kt')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'

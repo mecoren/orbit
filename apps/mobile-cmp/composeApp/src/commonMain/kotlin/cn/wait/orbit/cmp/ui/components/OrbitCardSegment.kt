@@ -1,12 +1,14 @@
 package cn.wait.orbit.cmp.ui.components
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.wait.orbit.cmp.core.theme.OrbitTheme
@@ -30,6 +32,16 @@ enum class OrbitCardEdge {
             else -> MIDDLE
         }
     }
+}
+
+/**
+ * 分段行自身的裁剪 / 描边形状（R61）：首尾段外缘取卡片圆角，段间边为直角，
+ * 供行级 `orbitHoverFocusRing(interaction, shape)` 与 `clip` 复用（默认 16dp 与 [OrbitCardSegment] 同源）。
+ */
+fun OrbitCardEdge.segmentShape(radius: Dp = 16.dp): Shape {
+    val top = if (this == OrbitCardEdge.FIRST || this == OrbitCardEdge.SINGLE) radius else 0.dp
+    val bottom = if (this == OrbitCardEdge.LAST || this == OrbitCardEdge.SINGLE) radius else 0.dp
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
 /** 四角独立圆角的矩形路径（角度 0°=3 点方向，顺时针为正）。 */

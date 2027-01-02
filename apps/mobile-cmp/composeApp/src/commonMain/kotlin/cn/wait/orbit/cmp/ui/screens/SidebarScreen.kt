@@ -3,9 +3,9 @@ package cn.wait.orbit.cmp.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,7 +77,12 @@ import cn.wait.orbit.cmp.ui.components.OrbitSectionLabel
 import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.hexColor
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
+import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import cn.wait.orbit.cmp.ui.components.orbitVerticalScrollBar
+import cn.wait.orbit.cmp.ui.components.segmentShape
 import cn.wait.orbit.cmp.ui.sheets.showConfirm
 import cn.wait.orbit.cmp.ui.sheets.showSyncInfoSheet
 import cn.wait.orbit.cmp.ui.sheets.showTextInputSheet
@@ -301,8 +306,11 @@ fun SidebarScreen(state: OrbitAppState) {
                             },
                         )
                     }
-                    OrbitCardSegment(edge = OrbitCardEdge.of(projects.size, projectCardCount)) {
-                        NewProjectRow(onClick = {
+                    val newProjectEdge = OrbitCardEdge.of(projects.size, projectCardCount)
+                    OrbitCardSegment(edge = newProjectEdge) {
+                        NewProjectRow(
+                            edge = newProjectEdge,
+                            onClick = {
                             // 对齐 Flutter 侧栏新建：输入名称即创建（按现有项目数轮换 10 色预设），
                             // 颜色/上级/回顾周期后续可在编辑页继续调整。
                             showTextInputSheet(overlay, "新建项目", "", "项目名称") { name ->
@@ -325,8 +333,10 @@ fun SidebarScreen(state: OrbitAppState) {
                 item(key = "archived") {
                     Column {
                         archived.forEachIndexed { index, project ->
-                            OrbitCardSegment(edge = OrbitCardEdge.of(index, archived.size)) {
+                            val archivedEdge = OrbitCardEdge.of(index, archived.size)
+                            OrbitCardSegment(edge = archivedEdge) {
                                 ArchivedProjectRow(
+                                    edge = archivedEdge,
                                     project = project,
                                     onClick = {
                                         state.openTaskList(
@@ -390,13 +400,18 @@ private fun QuickViewRow(
         QuickView.NO_DATE -> hexColor("#6B7280")
     }
     // 对齐 Flutter 侧栏快捷行：彩色线性图标（22，无底色块）+ 16sp/500 标题 +
-    // 计数灰底徽标 + 22 右箭头；九行共拼一张分段卡。
+    // 计数灰底徽标 + 22 右箭头；九行共拼一张分段卡。R61：桌面悬停/焦点环与按压高光。
+    val interaction = remember { MutableInteractionSource() }
+    val shape = edge.segmentShape()
     OrbitCardSegment(edge = edge) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
+                .clip(shape)
+                .orbitPressHighlight(interaction, shape)
+                .orbitHoverFocusRing(interaction, shape)
+                .orbitClickable(onClick = onClick, interactionSource = interaction)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -426,12 +441,17 @@ private fun SidebarFeatureRow(
     onClick: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val shape = edge.segmentShape()
     OrbitCardSegment(edge = edge) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
+                .clip(shape)
+                .orbitPressHighlight(interaction, shape)
+                .orbitHoverFocusRing(interaction, shape)
+                .orbitClickable(onClick = onClick, interactionSource = interaction)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -467,13 +487,21 @@ private fun SidebarCountBadge(count: Int) {
 }
 
 @Composable
-private fun NewProjectRow(onClick: () -> Unit) {
+private fun NewProjectRow(
+    edge: OrbitCardEdge,
+    onClick: () -> Unit,
+) {
     val colors = OrbitTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val shape = edge.segmentShape()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
+            .clip(shape)
+            .orbitPressHighlight(interaction, shape)
+            .orbitHoverFocusRing(interaction, shape)
+            .orbitClickable(onClick = onClick, interactionSource = interaction)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -485,17 +513,23 @@ private fun NewProjectRow(onClick: () -> Unit) {
 
 @Composable
 private fun ArchivedProjectRow(
+    edge: OrbitCardEdge,
     project: Project,
     onClick: () -> Unit,
     onRestore: () -> Unit,
 ) {
     val colors = OrbitTheme.colors
     val tint = if (project.hexColor.isBlank()) colors.accent else hexColor(project.hexColor)
+    val interaction = remember { MutableInteractionSource() }
+    val shape = edge.segmentShape()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
+            .clip(shape)
+            .orbitPressHighlight(interaction, shape)
+            .orbitHoverFocusRing(interaction, shape)
+            .orbitClickable(onClick = onClick, interactionSource = interaction)
             .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -552,6 +586,8 @@ private fun ProjectRow(
     val latestMoveBy by rememberUpdatedState(onMoveBy)
     val latestLongPress by rememberUpdatedState(onLongPress)
     val latestClick by rememberUpdatedState(onClick)
+    val interaction = remember { MutableInteractionSource() }
+    val shape = edge.segmentShape()
 
     OrbitCardSegment(
         edge = edge,
@@ -580,12 +616,16 @@ private fun ProjectRow(
                         },
                     )
                 }
-                .combinedClickable(
+                .clip(shape)
+                .orbitPressHighlight(interaction, shape)
+                .orbitHoverFocusRing(interaction, shape)
+                .orbitCombinedClickable(
                     onClick = { latestClick() },
                     onLongClick = {
                         performOrbitHaptic(haptics, OrbitHapticAction.LONG_PRESS)
                         latestLongPress()
                     },
+                    interactionSource = interaction,
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
