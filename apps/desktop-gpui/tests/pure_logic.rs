@@ -5560,6 +5560,26 @@ fn list_top_offset_aligns_selected_row_with_viewport_top() {
     assert_eq!(list_top_offset(&heights, 99, 200.), -84.);
 }
 
+/// R90：固定行高列表（关联候选弹层）键盘高亮滚动跟随：只滚到刚好露出该行并夹取不滚出空白。
+#[test]
+fn keep_index_visible_scrolls_minimally_and_clamps() {
+    use orbit_gpui::logic::keep_index_visible;
+    // 8 行 × 32px + 2px 间距，视口 224px（内容总高 270，最大滚动 46）。
+    let scroll = |current: f32, index: usize| keep_index_visible(current, index, 8, 32., 2., 224.);
+    assert_eq!(scroll(0., 0), 0.);
+    assert_eq!(scroll(0., 5), 0., "视口内行保持不动");
+    assert_eq!(scroll(0., 6), -12., "贴边行越界 12px 只滚 12px");
+    assert_eq!(scroll(0., 7), -46., "末行越界滚到内容底，不滚出空白");
+    assert_eq!(scroll(-46., 0), 0., "回退到首行滚回顶部");
+    assert_eq!(scroll(-46., 1), -34., "视口上方行滚到刚好置顶");
+    assert_eq!(scroll(-20., 3), -20., "已在视口内保持不动");
+    // 视口大于内容、空列表、越界下标均安全。
+    assert_eq!(keep_index_visible(-10., 1, 3, 32., 2., 400.), 0.);
+    assert_eq!(keep_index_visible(0., 0, 0, 32., 2., 224.), 0.);
+    assert_eq!(keep_index_visible(-46., 99, 8, 32., 2., 224.), -46.);
+    assert_eq!(keep_index_visible(-12., 4, 8, 32., 2., 0.), -12.);
+}
+
 #[test]
 fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     use orbit_gpui::views::command_palette::{

@@ -3240,6 +3240,39 @@ pub fn list_top_offset(row_heights: &[f32], target: usize, viewport_height: f32)
     -top.min(max)
 }
 
+/// 固定行高列表键盘高亮滚动跟随：返回保持 `index` 可见后的负向滚动偏移。
+///
+/// `current` 为当前负向偏移（0 或负数），`row_height`/`gap`/`viewport` 为 px，
+/// `count` 为总行数。高亮行在视口内时原样返回；越界时只滚到刚好露出该行，
+/// 并按内容总高夹取不滚出空白（视图尚未布局时 `viewport <= 0.` 原样返回）。
+pub fn keep_index_visible(
+    current: f32,
+    index: usize,
+    count: usize,
+    row_height: f32,
+    gap: f32,
+    viewport: f32,
+) -> f32 {
+    if count == 0 || row_height <= 0. || viewport <= 0. || index >= count {
+        return current;
+    }
+    let gap = gap.max(0.);
+    let pitch = row_height + gap;
+    let top = index as f32 * pitch;
+    let bottom = top + row_height;
+    let total = count as f32 * pitch - gap;
+    let max = (total - viewport).max(0.);
+    let visible_top = -current;
+    let next = if top < visible_top {
+        -top
+    } else if bottom > visible_top + viewport {
+        -(bottom - viewport)
+    } else {
+        current
+    };
+    next.clamp(-max, 0.)
+}
+
 /// 表头拖拽重排：把 `dragged` 与相邻的可见项交换槽位。
 ///
 /// `hidden` 中的项保持原槽位（跳过它们找邻居），用于表格列拖拽；
