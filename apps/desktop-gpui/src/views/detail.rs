@@ -396,6 +396,8 @@ pub struct DetailDrawer {
     labels: std::rc::Rc<Vec<TodoLabel>>,
     /// 新建标签输入（回车即创建并挂到当前任务）。
     new_label: Entity<InputState>,
+    /// 新建标签写库在途锁（防重复回车建出同名标签，失败保留草稿）。
+    new_label_busy: bool,
     /// 正在为哪个子任务添加子级（uuid, 标题）；None = 添加到顶层。
     subtask_parent: Option<(String, String)>,
     loading: bool,
@@ -513,6 +515,7 @@ impl DetailDrawer {
             projects: std::rc::Rc::new(Vec::new()),
             labels: std::rc::Rc::new(Vec::new()),
             new_label,
+            new_label_busy: false,
             subtask_parent: None,
             loading: false,
             error: None,
@@ -581,11 +584,16 @@ impl DetailDrawer {
         let label_sub = cx.subscribe_in(
             &this.new_label,
             window,
-            |this, input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
-                {
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
                     this.create_label_and_attach(window, cx);
                 }
+                _ => {}
             },
         );
         this.subscriptions.push(label_sub);
@@ -615,7 +623,7 @@ impl DetailDrawer {
                         }
                         DetailPickerTarget::ReminderEdit(_) => {
                             if let Some(remind_at) = *value {
-                                this.reminder_edit_ms = Some(remind_at);
+                                this.set_reminder_edit_time(remind_at, cx);
                             }
                         }
                         DetailPickerTarget::RepeatEnd => {
@@ -895,6 +903,7 @@ impl DetailDrawer {
         self.reminder_interval_min =
             logic::default_constant_interval_min(crate::settings::load().constant_interval_ms);
         self.repeat_open = false;
+        self.new_label_busy = false;
 
         let handle = self.handle.clone();
         cx.spawn(async move |this, cx| {
@@ -1062,6 +1071,7 @@ impl DetailDrawer {
         self.projects = std::rc::Rc::new(Vec::new());
         self.labels = std::rc::Rc::new(Vec::new());
         self.task_id = 0;
+        self.new_label_busy = false;
         self.show_delete_confirm = false;
         self.title_draft.clear();
         self.desc_draft.clear();
@@ -1832,13 +1842,37 @@ impl DetailDrawer {
     }
 
     /// 新建标签并立即挂到当前任务（Tauri 标签弹层内的「新建标签」同语义）。
+    ///
+    /// 同名标签直接复用并挂接，不重复建行；写库在途防重入，输入仅成功清空，
+    /// 失败保留草稿并写全局错误条以便原样重试。
     fn create_label_and_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_label_busy || self.loading {
+            return;
+        }
         let title = self.new_label.read(cx).value().trim().to_string();
         if title.is_empty() {
             return;
         }
-        self.new_label
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        if let Some(existing) = self
+            .labels
+            .iter()
+            .find(|label| label.title.trim().eq_ignore_ascii_case(&title))
+        {
+            let label_id = existing.id;
+            let attached = self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.labels.iter().any(|item| item.label.id == label_id));
+            self.new_label
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.error = None;
+            if attached {
+                cx.notify();
+            } else {
+                self.attach_label(label_id, cx);
+            }
+            return;
+        }
         let Some(pool) = self.pool.clone() else {
             return;
         };
@@ -1848,13 +1882,17 @@ impl DetailDrawer {
         let color = LABEL_COLORS[self.labels.len() % LABEL_COLORS.len()].to_string();
         let task_id = self.task_id;
         let handle = self.handle.clone();
-        cx.spawn(async move |this, cx| {
+        let create_title = title.clone();
+        self.new_label_busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
             let result = handle
                 .spawn(async move {
                     let label = business_api::create_todo_label(
                         &pool,
                         &TodoLabelCreateInput {
-                            title,
+                            title: create_title,
                             hex_color: Some(color),
                         },
                     )
@@ -1873,19 +1911,27 @@ impl DetailDrawer {
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
+                this.new_label_busy = false;
                 match result {
-                    Ok(label) => std::rc::Rc::make_mut(&mut this.labels).push(label),
+                    Ok(label) => {
+                        std::rc::Rc::make_mut(&mut this.labels).push(label);
+                        this.error = None;
+                        // 在途期间改过名称则保留新草稿，不覆盖用户后续输入。
+                        if this.new_label.read(cx).value().trim() == title {
+                            this.new_label
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        this.reload_detail(cx);
+                        this.reload_app(cx);
+                    }
                     Err(error) => this.error = Some(format!("新建标签失败：{error}")),
                 }
-                this.reload_detail(cx);
-                this.reload_app(cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
     fn detach_label(&mut self, task_label_id: i64, cx: &mut Context<Self>) {
@@ -1943,12 +1989,21 @@ impl DetailDrawer {
         self.reminder_constant = is_constant != 0;
         self.reminder_interval_min = (interval_ms / 60_000).clamp(1, 1440);
         self.reminder_confirm = None;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// 编辑态选择/改选提醒时刻：同步收起上次「请选择提醒时间」过期提示。
+    fn set_reminder_edit_time(&mut self, remind_at: i64, cx: &mut Context<Self>) {
+        self.reminder_edit_ms = Some(remind_at);
+        self.error = None;
         cx.notify();
     }
 
     fn cancel_reminder_edit(&mut self, cx: &mut Context<Self>) {
         self.reminder_edit = None;
         self.reminder_edit_ms = None;
+        self.error = None;
         cx.notify();
     }
 
@@ -2041,8 +2096,7 @@ impl DetailDrawer {
                     .checked(time_selected == Some(at))
                     .on_click(move |_window, cx| {
                         entity.update(cx, |this, cx| {
-                            this.reminder_edit_ms = Some(at);
-                            cx.notify();
+                            this.set_reminder_edit_time(at, cx);
                         });
                     });
                 if let Some(hint) = hint {
@@ -2065,8 +2119,7 @@ impl DetailDrawer {
                     .checked(time_selected == Some(at))
                     .on_click(move |_window, cx| {
                         entity.update(cx, |this, cx| {
-                            this.reminder_edit_ms = Some(at);
-                            cx.notify();
+                            this.set_reminder_edit_time(at, cx);
                         });
                     }),
             );
@@ -4438,7 +4491,11 @@ impl DetailDrawer {
                         .flex_shrink_0()
                         .text_size(crate::theme::font(FONT_TINY))
                         .text_color(p.faint)
-                        .child("回车创建"),
+                        .child(if self.new_label_busy {
+                            "添加中…"
+                        } else {
+                            "回车创建"
+                        }),
                 ),
         );
         section.into_any_element()
