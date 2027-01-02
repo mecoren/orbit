@@ -39,6 +39,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +73,7 @@ import cn.wait.orbit.cmp.core.ui.OrbitIcon
 import cn.wait.orbit.cmp.core.ui.OrbitIconName
 import cn.wait.orbit.cmp.data.AttachmentLimits
 import cn.wait.orbit.cmp.data.Priority
+import cn.wait.orbit.cmp.data.TextInputPolicy
 import cn.wait.orbit.cmp.data.repeatLabel
 import cn.wait.orbit.cmp.data.flattenSubtasks
 import cn.wait.orbit.cmp.data.model.Attachment
@@ -931,7 +939,7 @@ private fun DetailSubtasksCard(state: OrbitAppState, overlay: OrbitOverlayState,
                 SubtaskDraftRow(
                     modifier = Modifier.padding(start = ((row.depth + 1) * 16).dp, top = 4.dp),
                     draft = draft,
-                    onDraftChange = { draft = it },
+                    onDraftChange = { draft = TextInputPolicy.limit(it) },
                     focus = focus,
                     onSubmit = ::submit,
                     onCancel = ::cancelAdding,
@@ -942,7 +950,7 @@ private fun DetailSubtasksCard(state: OrbitAppState, overlay: OrbitOverlayState,
             SubtaskDraftRow(
                 modifier = Modifier.padding(top = 4.dp),
                 draft = draft,
-                onDraftChange = { draft = it },
+                onDraftChange = { draft = TextInputPolicy.limit(it) },
                 focus = focus,
                 onSubmit = ::submit,
                 onCancel = ::cancelAdding,
@@ -969,7 +977,20 @@ private fun SubtaskDraftRow(
             value = draft,
             onValueChange = onDraftChange,
             placeholder = "子任务标题",
-            modifier = Modifier.weight(1f),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { event ->
+                        val submitKey =
+                            event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
+                            onSubmit()
+                            true
+                        } else {
+                            false
+                        }
+                    },
             singleLine = true,
             focusRequester = focus,
         )
@@ -1086,9 +1107,22 @@ private fun DetailCommentsCard(state: OrbitAppState, overlay: OrbitOverlayState,
         Row(verticalAlignment = Alignment.CenterVertically) {
             OrbitTextField(
                 value = draft,
-                onValueChange = { draft = it },
+                onValueChange = { draft = TextInputPolicy.limit(it) },
                 placeholder = "输入评论...",
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .onPreviewKeyEvent { event ->
+                            val submitKey =
+                                event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            if (TextInputPolicy.isSubmitShortcut(event.isCtrlPressed || event.isMetaPressed, submitKey)) {
+                                submit()
+                                true
+                            } else {
+                                false
+                            }
+                        },
                 singleLine = false,
                 maxLines = 4,
             )
