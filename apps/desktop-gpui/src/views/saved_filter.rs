@@ -172,35 +172,41 @@ fn cycle_row(
     id: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(SPACE_MD))
-        .h(px(30.))
-        .px(px(SPACE_SM))
-        .rounded(px(crate::theme::radius_control()))
-        .cursor_pointer()
-        .hover(|style| style.bg(p.hover))
-        .on_click(on_click)
-        .child(
-            div()
-                .w(px(88.))
-                .flex_shrink_0()
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(crate::theme::font(FONT_XS))
-                .text_color(p.ink)
-                .child(value),
-        )
-        .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint))
+    let aria = SharedString::from(format!("{label}：{value}，点击切换"));
+    widgets::keyboard_focus(
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(aria)
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .h(px(30.))
+            .px(px(SPACE_SM))
+            .rounded(px(crate::theme::radius_control()))
+            .cursor_pointer()
+            .hover(|style| style.bg(p.hover))
+            .on_click(on_click)
+            .child(
+                div()
+                    .w(px(88.))
+                    .flex_shrink_0()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(crate::theme::font(FONT_XS))
+                    .text_color(p.ink)
+                    .child(value),
+            )
+            .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint)),
+        p.accent,
+    )
 }
 
 /// 条件编辑里用菜单选档的三行（其余行仍循环/多选）。
@@ -709,61 +715,67 @@ impl SavedFilterDialog {
     ) -> AnyElement {
         let trigger_bounds = orbit_menu::trigger_bounds();
         let slot = trigger_bounds.clone();
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(px(SPACE_MD))
-            .h(px(30.))
-            .px(px(SPACE_SM))
-            .rounded(px(crate::theme::radius_control()))
-            .cursor_pointer()
-            .hover(|style| style.bg(p.hover))
-            .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                let dialog = cx.entity().downgrade();
-                let items: Vec<OrbitMenuItem> = this
-                    .condition_options(field)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (label, checked))| {
-                        let dialog = dialog.clone();
-                        OrbitMenuItem::new(label)
-                            .checked(checked)
-                            .on_click(move |window, cx| {
-                                let _ = dialog.update(cx, |this, cx| {
-                                    this.apply_condition(field, index, window, cx);
-                                    cx.notify();
-                                });
-                            })
-                    })
-                    .collect();
-                orbit_menu::open_global(
-                    orbit_menu::trigger_anchor(&trigger_bounds, window),
-                    items,
-                    window,
-                    cx,
-                );
-            }))
-            .child(
-                div()
-                    .w(px(88.))
-                    .flex_shrink_0()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.muted)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.ink)
-                    .child(value),
-            )
-            .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint))
-            .into_any_element()
+        let aria = SharedString::from(format!("{label}：{value}，点击选择"));
+        widgets::keyboard_focus(
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(aria)
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .h(px(30.))
+                .px(px(SPACE_SM))
+                .rounded(px(crate::theme::radius_control()))
+                .cursor_pointer()
+                .hover(|style| style.bg(p.hover))
+                .on_prepaint(move |bounds, _window, _cx| slot.set(Some(bounds)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let dialog = cx.entity().downgrade();
+                    let items: Vec<OrbitMenuItem> = this
+                        .condition_options(field)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (label, checked))| {
+                            let dialog = dialog.clone();
+                            OrbitMenuItem::new(label).checked(checked).on_click(
+                                move |window, cx| {
+                                    let _ = dialog.update(cx, |this, cx| {
+                                        this.apply_condition(field, index, window, cx);
+                                        cx.notify();
+                                    });
+                                },
+                            )
+                        })
+                        .collect();
+                    orbit_menu::open_global(
+                        orbit_menu::trigger_anchor(&trigger_bounds, window),
+                        items,
+                        window,
+                        cx,
+                    );
+                }))
+                .child(
+                    div()
+                        .w(px(88.))
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.muted)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.ink)
+                        .child(value),
+                )
+                .child(widgets::icon(widgets::icons::CHEVRON_DOWN, 12., p.faint)),
+            p.accent,
+        )
+        .into_any_element()
     }
 
     /// 单个绝对日期字段（纯日期选择器触发钮 + 清空；无自由文本，非法输入不可产生）。
@@ -989,11 +1001,16 @@ impl SavedFilterDialog {
                 project_chips = project_chips.child(
                     div()
                         .id(("filter-project", id as usize))
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(format!("按项目筛选：{title}")))
+                        .aria_toggled(selected.into())
+                        .tab_index(0)
                         .h(px(26.))
                         .px(px(8.))
                         .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
+                        .focus_visible(move |style| style.border_color(p.ink))
                         .bg(if selected { p.accent_soft() } else { p.control })
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if selected { p.accent } else { p.muted })
@@ -1053,11 +1070,16 @@ impl SavedFilterDialog {
                 label_chips = label_chips.child(
                     div()
                         .id(("filter-label", id as usize))
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(format!("按标签筛选：{title}")))
+                        .aria_toggled(selected.into())
+                        .tab_index(0)
                         .h(px(26.))
                         .px(px(8.))
                         .rounded(px(crate::theme::radius_control()))
                         .border_1()
                         .border_color(if selected { p.accent } else { p.stroke })
+                        .focus_visible(move |style| style.border_color(p.ink))
                         .bg(if selected { p.accent_soft() } else { p.control })
                         .text_size(crate::theme::font(FONT_XS))
                         .text_color(if selected { p.accent } else { p.muted })
