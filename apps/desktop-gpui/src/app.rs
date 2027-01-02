@@ -680,6 +680,24 @@ enum SyncBadge {
     Error(SharedString),
 }
 
+/// 列表查询签名（R90）：视图/筛选/排序/关键词任一变化都会把列表滚回顶部；
+/// 数据刷新（完成/删除/同步）签名不变，保留当前滚动位置。
+#[derive(Clone, PartialEq, Eq)]
+struct ListQuerySig {
+    selection: Selection,
+    active_filter: Option<i64>,
+    status_filter: u8,
+    priority_filter: Option<i32>,
+    label_filter: Option<i64>,
+    logbook_range: logic::LogbookRange,
+    logbook_project: logic::LogbookProject,
+    sort_key: SortKey,
+    sort_dir: SortDir,
+    hide_done: bool,
+    view_mode: ViewMode,
+    keyword: String,
+}
+
 pub struct OrbitApp {
     dark: bool,
     theme_mode: String,
@@ -923,6 +941,8 @@ pub struct OrbitApp {
     cursor: Option<i64>,
     /// 主列表虚拟滚动句柄：键盘移动时把选中行滚进视野。
     list_scroll: VirtualListScrollHandle,
+    /// 上次同步列表时的查询签名（变化即把列表滚回顶部）。
+    list_query_sig: Option<ListQuerySig>,
     /// 侧栏滚动句柄（自绘滚动条与「滚动时让位」共用）。
     sidebar_scroll: ScrollHandle,
     /// 日历议程虚拟滚动句柄。
@@ -1660,6 +1680,7 @@ impl OrbitApp {
             project_edit_probed: false,
             cursor: None,
             list_scroll: VirtualListScrollHandle::new(),
+            list_query_sig: None,
             sidebar_scroll: ScrollHandle::new(),
             agenda_scroll: VirtualListScrollHandle::new(),
             trash_scroll: VirtualListScrollHandle::new(),
@@ -1886,10 +1907,9 @@ impl OrbitApp {
                                 return;
                             }
                             this.keyword = value;
+                            // 关键词也是查询条件：签名变化时 sync_views 把列表滚回顶部；
                             // 表格是独立 Entity，只有它可见时才需要推数据。
-                            if this.prefs.view_mode == ViewMode::Table {
-                                this.sync_views(cx);
-                            }
+                            this.sync_views(cx);
                             cx.notify();
                         })
                         .ok();
@@ -2550,7 +2570,34 @@ impl OrbitApp {
 
     /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
     /// （表格虚拟列表 / 看板）；快捷视图、搜索、排序变化后都需调用。
+    /// 查询条件变化（切快捷视图/项目/筛选器/筛选/排序/隐藏已完成/视图档/关键词）
+    /// 时把主列表滚回顶部：虚拟列表只按内容高度夹取旧偏移，短列表会直接停在
+    /// 中底部。数据刷新（完成/删除/同步）签名不变，不打断当前滚动位置。
+    fn reset_list_scroll_on_query_change(&mut self) {
+        let sig = ListQuerySig {
+            selection: self.selection,
+            active_filter: self.active_filter.as_ref().map(|(id, _, _)| *id),
+            status_filter: self.status_filter,
+            priority_filter: self.priority_filter,
+            label_filter: self.label_filter,
+            logbook_range: self.logbook_range,
+            logbook_project: self.logbook_project,
+            sort_key: self.prefs.sort_key,
+            sort_dir: self.prefs.effective_sort_dir(),
+            hide_done: self.prefs.hide_done,
+            view_mode: self.prefs.view_mode,
+            keyword: self.keyword.clone(),
+        };
+        if let Some(previous) = &self.list_query_sig
+            && *previous != sig
+        {
+            self.list_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.list_query_sig = Some(sig);
+    }
+
     pub fn sync_views(&mut self, cx: &mut Context<Self>) {
+        self.reset_list_scroll_on_query_change();
         // 表格数据只在表格视图可见时构建（列表/看板/日历不需要这份 20k 行模型）。
         if self.prefs.view_mode == ViewMode::Table
             && let Some(view) = self.table_view.clone()
@@ -5724,6 +5771,7 @@ impl Render for OrbitApp {
                         this.keyword.clear();
                         this.search
                             .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.sync_views(cx);
                         cx.notify();
                     }
                     cx.stop_propagation();
