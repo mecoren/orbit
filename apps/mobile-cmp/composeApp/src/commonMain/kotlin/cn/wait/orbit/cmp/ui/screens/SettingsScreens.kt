@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -2693,7 +2694,14 @@ fun QuickActionsScreen(state: OrbitAppState) {
                 if (previewList.isEmpty()) {
                     Text("全部收进了「更多」，工具栏只剩「...」入口。", color = colors.deactivatedText, fontSize = 12.sp)
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // 窄屏（320dp）启用多档时会超出卡片：与快速添加工具栏同口径横向滚动，不再画到卡外。
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick-actions-preview")
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         previewList.forEach { id ->
                             val lifting = dragId == id
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {

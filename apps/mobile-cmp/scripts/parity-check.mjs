@@ -1223,6 +1223,13 @@ check('第六十二轮：日期/时长/排程作息/标签/备份恢复确认退
   r62Backup.includes('enabled = remaining <= 0 && !submitted') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62SheetGateUiTest.kt')));
 
+// 第六十三轮：编辑操作预览行窄屏（320dp）启用全部档位时横向滚动不越出卡片
+const r63Settings = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/SettingsScreens.kt');
+check('第六十三轮：编辑操作预览行窄屏启用全部档位时横向滚动不越出卡片',
+  r63Settings.includes('.testTag("quick-actions-preview")') &&
+  r63Settings.includes('.horizontalScroll(rememberScrollState()),') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round63QuickActionsPreviewUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
