@@ -1139,7 +1139,7 @@ check('第六十一轮：命令面板切换隐藏已完成与列表已完成折�
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61FeatureUiTest.kt')));
 const r61App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
 check('第六十一轮：弹层打开时全局快捷键与列表键盘不穿透',
-  r61App.includes('else -> if (overlay.content == null) {') &&
+  r61App.includes('overlay.content == null') &&
   r61App.includes('AppShortcut.BACK -> when {') &&
   r61List.includes('if (overlay.content != null) return false') &&
   r61List.includes('if (!keyboardFocused || overlay.content != null) return@register false') &&
@@ -1174,6 +1174,16 @@ check('第六十二轮：图片附件预览接入根 Overlay 栈，Esc/返回先
   r62Detail.includes('AttachmentPreviewOverlay(attachment) { overlay.dismiss() }') &&
   !r62Detail.includes('preview?.let { attachment ->') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62PreviewBackUiTest.kt')));
+const r62State = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitAppState.kt');
+const r62Shell = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/shell/HomeShell.kt');
+const r62App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
+check('第六十二轮：「更多」导航菜单打开时全局快捷键让位，Esc 先关菜单不返回',
+  r62State.includes('var moreMenuExpanded by mutableStateOf(false)') &&
+  r62Shell.includes('val moreExpanded = state.moreMenuExpanded') &&
+  r62Shell.includes('val onMoreExpandedChange: (Boolean) -> Unit = { state.moreMenuExpanded = it }') &&
+  r62App.includes('state.moreMenuExpanded -> state.moreMenuExpanded = false') &&
+  r62App.includes('if (overlay.content == null && !state.moreMenuExpanded)') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62MoreMenuShortcutUiTest.kt')));
 
 // 第六十二轮：共用弹层确认钮退场窗提交闸
 const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
