@@ -1076,11 +1076,25 @@ ok(
     /logic::next_cursor_index\(Some\(self\.relation_highlight\), rows\.len\(\), delta\)/.test(detail90) &&
     /logic::keep_index_visible\(/.test(detail90) &&
     /relation_weak[\s\S]{0,400}handle_relation_key\(key, window, cx\)/.test(detail90) &&
-    /if !self\.relation_input\.read\(cx\)\.focus_handle\(cx\)\.is_focused\(window\)/.test(detail90) &&
     /if self\.relation_input\.read\(cx\)\.is_composing\(\)/.test(detail90) &&
+    /if !self[\s\S]{0,80}\.relation_input[\s\S]{0,80}\.focus_handle\(cx\)[\s\S]{0,60}\.is_focused\(window\)/.test(detail90) &&
     /else if self\.relation_open \{[\s\S]{0,120}set_relation_open\(false, window, cx\)/.test(detail90) &&
     /relation_error: Option<SharedString>/.test(detail90) &&
     /keep_index_visible_scrolls_minimally_and_clamps/.test(pureLogic),
+);
+ok(
+  "R90 详情内联评论/子任务提交在途守卫与失败保留草稿",
+  /subtask_busy: bool/.test(detail90) &&
+    /comment_sending: bool/.test(detail90) &&
+    /fn submit_subtask[\s\S]{0,220}if self\.subtask_busy \|\| self\.loading/.test(detail90) &&
+    /fn submit_comment[\s\S]{0,220}if self\.comment_sending \|\| self\.loading/.test(detail90) &&
+    /添加子任务失败：\{error\}/.test(detail90) &&
+    /提交评论失败：\{error\}/.test(detail90) &&
+    /请输入评论内容/.test(detail90) &&
+    /fn collapse_comment[\s\S]{0,220}if self\.comment_sending/.test(detail90) &&
+    /button_busy\([\s\S]{0,160}"comment-submit"/.test(detail90) &&
+    (detail90.match(/InputEvent::Change => \{\s*if this\.error\.take\(\)\.is_some\(\)/g) || [])
+      .length >= 2,
 );
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
