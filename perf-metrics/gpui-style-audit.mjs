@@ -1160,6 +1160,21 @@ ok(
     /row = row\.child\(choices\);/.test(review91) &&
     !/line = line\.child\(choices\);/.test(review91),
 );
+ok(
+  "R91 同步配置保存/密码解锁/改密在途守卫与按钮忙态",
+  /sync_saving: bool/.test(settings91) &&
+    /sync_unlocking: bool/.test(settings91) &&
+    /sync_changing: bool/.test(settings91) &&
+    /fn save_sync[\s\S]{0,120}if self\.sync_saving \{\s*return;\s*\}/.test(settings91) &&
+    /fn unlock_sync[\s\S]{0,160}if self\.sync_unlocking \{\s*return;\s*\}/.test(settings91) &&
+    /fn change_sync_password[\s\S]{0,160}if self\.sync_changing \{\s*return;\s*\}/.test(settings91) &&
+    /this\.sync_saving = false;/.test(settings91) &&
+    /this\.sync_unlocking = false;/.test(settings91) &&
+    /this\.sync_changing = false;/.test(settings91) &&
+    /"sync-unlock",[\s\S]{0,220}self\.sync_unlocking,/.test(settings91) &&
+    /"sync-save",[\s\S]{0,160}self\.sync_saving,/.test(settings91) &&
+    /"sync-change-confirm",[\s\S]{0,360}self\.sync_changing,/.test(settings91),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
