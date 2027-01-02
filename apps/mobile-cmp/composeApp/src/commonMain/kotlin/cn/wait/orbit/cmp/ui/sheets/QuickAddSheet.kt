@@ -1,8 +1,8 @@
 package cn.wait.orbit.cmp.ui.sheets
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -34,6 +34,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +76,9 @@ import cn.wait.orbit.cmp.ui.components.OrbitSheet
 import cn.wait.orbit.cmp.ui.components.OrbitTextField
 import cn.wait.orbit.cmp.ui.components.OrbitTonalButton
 import cn.wait.orbit.cmp.ui.components.hexColor
+import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.time.Clock
@@ -537,33 +541,47 @@ fun QuickAddSheet(
                     QuickToolbarButton(id, draft, state, onClick = { handleAction(id) })
                 }
             }
+            val moreInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier =
                     Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .clickable {
-                            showHiddenActions(overlay, hidden, onSettings = {
-                                // 层栈 = [快速添加, 更多操作]：连续关两层，避免快加面板在设置页上重新浮出。
-                                overlay.dismiss()
-                                overlay.dismiss()
-                                state.navigate(cn.wait.orbit.cmp.navigation.Screen.QuickActions)
-                            }) { picked -> handleAction(picked) }
-                        }.semantics { contentDescription = "更多操作" },
+                        .orbitPressHighlight(moreInteraction, CircleShape)
+                        .orbitHoverFocusRing(moreInteraction, cornerRadius = 21.dp)
+                        .orbitClickable(
+                            onClick = {
+                                showHiddenActions(overlay, hidden, onSettings = {
+                                    // 层栈 = [快速添加, 更多操作]：连续关两层，避免快加面板在设置页上重新浮出。
+                                    overlay.dismiss()
+                                    overlay.dismiss()
+                                    state.navigate(cn.wait.orbit.cmp.navigation.Screen.QuickActions)
+                                }) { picked -> handleAction(picked) }
+                            },
+                            role = Role.Button,
+                            interactionSource = moreInteraction,
+                        ).semantics { contentDescription = "更多操作" },
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(OrbitIconName.ellipsis, colors.iconText, size = 20.dp)
             }
             Spacer(Modifier.width(8.dp))
             val canSubmit = draft.title.isNotBlank() && !submitted
+            val sendInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier =
                     Modifier
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(if (canSubmit) colors.accent else colors.surfaceSecondary)
-                        .semantics { contentDescription = "创建任务" }
-                        .clickable(enabled = canSubmit) { submit() },
+                        .orbitPressHighlight(sendInteraction, CircleShape)
+                        .orbitHoverFocusRing(sendInteraction, cornerRadius = 20.dp)
+                        .orbitClickable(
+                            onClick = { submit() },
+                            enabled = canSubmit,
+                            role = Role.Button,
+                            interactionSource = sendInteraction,
+                        ).semantics { contentDescription = "创建任务" },
                 contentAlignment = Alignment.Center,
             ) {
                 OrbitIcon(
@@ -630,26 +648,32 @@ private fun QuickToolbarButton(
             active -> colors.accent
             else -> colors.iconText
         }
+    val interaction = remember { MutableInteractionSource() }
     if (value == null) {
         Box(
             modifier =
                 Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onClick)
+                    .orbitPressHighlight(interaction, CircleShape)
+                    .orbitHoverFocusRing(interaction, cornerRadius = 21.dp)
+                    .orbitClickable(onClick = onClick, role = Role.Button, interactionSource = interaction)
                     .semantics { contentDescription = id.label },
             contentAlignment = Alignment.Center,
         ) {
             OrbitIcon(id.icon, tone, size = 20.dp)
         }
     } else {
+        val shape = RoundedCornerShape(10.dp)
         Row(
             modifier =
                 Modifier
                     .height(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(shape)
                     .background(tone.copy(alpha = 0.12f))
-                    .clickable(onClick = onClick)
+                    .orbitPressHighlight(interaction, shape)
+                    .orbitHoverFocusRing(interaction, cornerRadius = 10.dp)
+                    .orbitClickable(onClick = onClick, role = Role.Button, interactionSource = interaction)
                     .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
