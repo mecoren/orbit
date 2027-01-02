@@ -1004,7 +1004,8 @@ impl DetailDrawer {
                         this.relation_titles = bundle.relation_titles;
                         this.attachments = bundle.attachments;
                         this.attachment_thumbs = bundle.attachment_thumbs;
-                        this.error = None;
+                        // 不在这里清 `error`：写失败路径先写 error 再 reload_detail 对账，
+                        // 成功重载会把失败提示立即抹掉。清错由各成功路径显式负责。
                     }
                     Err(error) => this.error = Some(error),
                 }
@@ -2485,6 +2486,8 @@ impl DetailDrawer {
                 this.attachment_busy = false;
                 if let Err(error) = result {
                     this.error = Some(format!("附件上传失败：{error}"));
+                } else {
+                    this.error = None;
                 }
                 this.reload_detail(cx);
                 this.reload_app(cx);
@@ -2547,6 +2550,8 @@ impl DetailDrawer {
                 this.attachment_busy = false;
                 if let Err(error) = result {
                     this.error = Some(format!("粘贴图片失败：{error}"));
+                } else {
+                    this.error = None;
                 }
                 this.reload_detail(cx);
                 this.reload_app(cx);
@@ -2598,6 +2603,8 @@ impl DetailDrawer {
                 this.attachment_busy = false;
                 if let Err(error) = result {
                     this.error = Some(format!("拖入附件失败：{error}"));
+                } else {
+                    this.error = None;
                 }
                 this.reload_detail(cx);
                 this.reload_app(cx);

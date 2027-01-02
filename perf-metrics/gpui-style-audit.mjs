@@ -1056,6 +1056,19 @@ ok(
     /filter_commands\("my day"/.test(pureLogic),
 );
 
+// ── R90：交互复测修复（错误保留 / 关联键盘 / 评论子任务守卫 / 列表滚动复位） ──
+const detail90 = read("views/detail.rs");
+const reloadBody90 = detail90.slice(
+  detail90.indexOf("fn reload_detail"),
+  detail90.indexOf("fn reload_app"),
+);
+ok(
+  "R90 详情写失败错误提示不被自动重载清空",
+  reloadBody90.length > 0 &&
+    !/this\.error = None/.test(reloadBody90) &&
+    (detail90.match(/this\.error = Some\(format!\("(?:附件上传|粘贴图片|拖入附件)失败：\{error\}"\)\);\s*\} else \{\s*this\.error = None;\s*\}/g) || []).length === 3,
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
