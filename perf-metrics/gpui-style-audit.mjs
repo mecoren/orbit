@@ -1214,6 +1214,13 @@ ok(
     (savedFilter92.match(/\.aria_toggled\(selected\.into\(\)\)/g) || []).length >= 2 &&
     (savedFilter92.match(/\.focus_visible\(move \|style\| style\.border_color\(p\.ink\)\)/g) || []).length >= 2,
 );
+const search92 = read("views/search.rs");
+ok(
+  "R92 搜索浮层清空历史/查看全部/分类标签接入键盘焦点",
+  /let clear = widgets::keyboard_focus\(\s*div\(\)\s*\.id\("search-history-clear"\)[\s\S]{0,500}\.role\(Role::Button\)/.test(search92) &&
+    /let chip = widgets::keyboard_focus\(\s*div\(\)\s*\.id\(\("search-filter", index\)\)\s*\.role\(Role::Tab\)/.test(search92) &&
+    /widgets::keyboard_focus\(\s*div\(\)\s*\.id\("search-show-all"\)[\s\S]{0,250}\.role\(Role::Button\)/.test(search92),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
