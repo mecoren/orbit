@@ -1,7 +1,9 @@
 package cn.wait.orbit.cmp
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -22,6 +24,7 @@ import cn.wait.orbit.cmp.data.model.OrbitData
 import cn.wait.orbit.cmp.data.model.TaskDraft
 import cn.wait.orbit.cmp.navigation.OrbitAppState
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
+import cn.wait.orbit.cmp.ui.components.OrbitOverlayHost
 import cn.wait.orbit.cmp.ui.components.OrbitOverlayState
 import cn.wait.orbit.cmp.ui.screens.DetailScreen
 import kotlinx.serialization.json.Json
@@ -43,10 +46,15 @@ class AttachmentPreviewTest {
         val taskId = repo.createTask(TaskDraft(title = "带附件的任务"))
         repo.addAttachment(taskId, "dot.png", "image/png", ONE_PIXEL_PNG)
 
+        val overlay = OrbitOverlayState()
+        val state = OrbitAppState(repo)
         setContent {
             OrbitTheme(darkTheme = false) {
-                CompositionLocalProvider(LocalOverlay provides remember { OrbitOverlayState() }) {
-                    DetailScreen(remember { OrbitAppState(repo) }, taskId)
+                CompositionLocalProvider(LocalOverlay provides overlay) {
+                    Box(Modifier.fillMaxSize()) {
+                        DetailScreen(state, taskId)
+                        OrbitOverlayHost(overlay)
+                    }
                 }
             }
         }
