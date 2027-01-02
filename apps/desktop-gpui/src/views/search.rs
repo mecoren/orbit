@@ -878,19 +878,22 @@ impl SearchOverlay {
             .into_any_element();
         }
         let p = *palette;
-        let clear = div()
-            .id("search-history-clear")
-            .role(Role::Button)
-            .aria_label("清空搜索历史")
-            .px(px(6.))
-            .py(px(2.))
-            .rounded(px(crate::theme::radius_control()))
-            .text_size(crate::theme::font(FONT_TINY))
-            .text_color(p.muted)
-            .cursor_pointer()
-            .hover(move |style| style.bg(p.hover).text_color(p.ink))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.clear_history(cx)))
-            .child("清空");
+        let clear = widgets::keyboard_focus(
+            div()
+                .id("search-history-clear")
+                .role(Role::Button)
+                .aria_label("清空搜索历史")
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(crate::theme::radius_control()))
+                .text_size(crate::theme::font(FONT_TINY))
+                .text_color(p.muted)
+                .cursor_pointer()
+                .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.clear_history(cx)))
+                .child("清空"),
+            p.accent,
+        );
         let mut list = div()
             .id("search-history-list")
             .max_h(px(RESULTS_MAX_HEIGHT))
@@ -1020,30 +1023,34 @@ impl SearchOverlay {
         for (index, filter) in SearchFilter::ALL.into_iter().enumerate() {
             let active = self.filter == filter;
             let count = filter_count(&self.results, filter);
-            let chip = div()
-                .id(("search-filter", index))
-                .role(Role::Tab)
-                .aria_label(format!("{}（{} 条）", filter.label(), count))
-                .aria_selected(active)
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(FILTER_CHIP_HEIGHT))
-                .w(px(widths[index]))
-                .rounded(px(theme::radius_chip()))
-                .text_size(theme::font(FONT_TINY))
-                .when(active, |chip| {
-                    chip.text_color(p.accent).font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!active, |chip| {
-                    chip.text_color(p.muted)
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(p.hover).text_color(p.ink))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.set_filter(filter, cx);
-                }))
-                .child(SharedString::from(labels[index].clone()));
+            let chip = widgets::keyboard_focus(
+                div()
+                    .id(("search-filter", index))
+                    .role(Role::Tab)
+                    .aria_label(format!("{}（{} 条）", filter.label(), count))
+                    .aria_selected(active)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(FILTER_CHIP_HEIGHT))
+                    .w(px(widths[index]))
+                    .rounded(px(theme::radius_chip()))
+                    .text_size(theme::font(FONT_TINY))
+                    .when(active, |chip| {
+                        chip.text_color(p.accent).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!active, |chip| {
+                        chip.text_color(p.muted)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(p.hover).text_color(p.ink))
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_filter(filter, cx);
+                    }))
+                    .child(SharedString::from(labels[index].clone())),
+                p.accent,
+            );
             chips = chips.child(chip);
         }
         div()
@@ -1061,36 +1068,39 @@ impl SearchOverlay {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *palette;
-        div()
-            .id("search-show-all")
-            .role(Role::Button)
-            .aria_label(format!("在列表中查看「{keyword}」的全部结果"))
-            .h(px(RESULT_HEIGHT))
-            .flex()
-            .items_center()
-            .gap(px(SPACE_MD))
-            .px(px(SPACE_XL))
-            .border_t_1()
-            .border_color(p.stroke)
-            .cursor_pointer()
-            .hover(move |style| style.bg(p.hover))
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.show_all_in_list(cx);
-            }))
-            .child(widgets::icon(widgets::icons::LIST, ICON_MD, p.muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(crate::theme::font(FONT_SM))
-                    .text_color(p.ink)
-                    .child(SharedString::from(format!(
-                        "在列表中查看「{keyword}」的全部结果"
-                    ))),
-            )
-            .child(widgets::kbd(&p, "Ctrl+Enter"))
-            .into_any_element()
+        widgets::keyboard_focus(
+            div()
+                .id("search-show-all")
+                .role(Role::Button)
+                .aria_label(format!("在列表中查看「{keyword}」的全部结果"))
+                .h(px(RESULT_HEIGHT))
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .px(px(SPACE_XL))
+                .border_t_1()
+                .border_color(p.stroke)
+                .cursor_pointer()
+                .hover(move |style| style.bg(p.hover))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.show_all_in_list(cx);
+                }))
+                .child(widgets::icon(widgets::icons::LIST, ICON_MD, p.muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(crate::theme::font(FONT_SM))
+                        .text_color(p.ink)
+                        .child(SharedString::from(format!(
+                            "在列表中查看「{keyword}」的全部结果"
+                        ))),
+                )
+                .child(widgets::kbd(&p, "Ctrl+Enter")),
+            p.accent,
+        )
+        .into_any_element()
     }
 
     /// 分组结果列表（任务 → 项目 → 评论 → 标签，组间插分组头；只渲染过滤后的行）。
