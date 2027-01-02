@@ -1137,6 +1137,13 @@ check('第六十一轮：命令面板切换隐藏已完成与列表已完成折�
   r61List.includes('onDoneExpandedChange = setDoneExpanded') &&
   r61List.includes('onToggle = { setDoneExpanded(!doneExpanded) }') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61FeatureUiTest.kt')));
+const r61App = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/App.kt');
+check('第六十一轮：弹层打开时全局快捷键与列表键盘不穿透',
+  r61App.includes('else -> if (overlay.content == null) {') &&
+  r61App.includes('AppShortcut.BACK -> when {') &&
+  r61List.includes('if (overlay.content != null) return false') &&
+  r61List.includes('if (!keyboardFocused || overlay.content != null) return@register false') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61OverlayShortcutUiTest.kt')));
 
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'

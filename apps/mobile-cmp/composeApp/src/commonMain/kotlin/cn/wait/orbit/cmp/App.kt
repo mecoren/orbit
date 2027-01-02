@@ -257,22 +257,29 @@ private fun OrbitRoot(repo: OrbitRepository) {
     // 与通知意图同构，桌面壳写入、根装配消费；Esc 先关弹层再退栈。
     val shortcut by PendingShortcuts.events.collectAsState()
     LaunchedEffect(shortcut) {
-        when (shortcut) {
-            AppShortcut.NEW_TASK -> showQuickAdd(state, overlay)
-            AppShortcut.SEARCH -> state.selectModule(NavModule.SEARCH)
-            AppShortcut.PALETTE -> showCommandPalette(state, overlay)
-            AppShortcut.SETTINGS -> state.selectModule(NavModule.SETTINGS)
-            AppShortcut.TODAY -> state.selectModule(NavModule.TODAY)
-            AppShortcut.UNDO -> state.undo()
-            AppShortcut.REDO -> state.redo()
-            AppShortcut.SHORTCUT_HELP -> showShortcutHelp(overlay)
+        val current = shortcut ?: return@LaunchedEffect
+        when (current) {
             AppShortcut.BACK -> when {
                 overlay.content != null -> overlay.dismiss()
                 state.canGoBack || state.hasModuleHistory -> state.back()
             }
-            null -> Unit
+            // 第六十一轮：弹层打开时全局快捷键让位（只保留 Esc 逐层关闭），
+            // 避免 Ctrl+N / Ctrl+P / Ctrl+F 等在现有弹层上再叠一层或切换底层模块。
+            else -> if (overlay.content == null) {
+                when (current) {
+                    AppShortcut.NEW_TASK -> showQuickAdd(state, overlay)
+                    AppShortcut.SEARCH -> state.selectModule(NavModule.SEARCH)
+                    AppShortcut.PALETTE -> showCommandPalette(state, overlay)
+                    AppShortcut.SETTINGS -> state.selectModule(NavModule.SETTINGS)
+                    AppShortcut.TODAY -> state.selectModule(NavModule.TODAY)
+                    AppShortcut.UNDO -> state.undo()
+                    AppShortcut.REDO -> state.redo()
+                    AppShortcut.SHORTCUT_HELP -> showShortcutHelp(overlay)
+                    else -> Unit
+                }
+            }
         }
-        if (shortcut != null) PendingShortcuts.consume()
+        PendingShortcuts.consume()
     }
     // 桌面小组件：数据面随每次 mutation 刷新；勾选队列在每次回前台时落库。
     val widgetResumption by cn.wait.orbit.cmp.core.platform.WidgetEvents.resumptions.collectAsState()
