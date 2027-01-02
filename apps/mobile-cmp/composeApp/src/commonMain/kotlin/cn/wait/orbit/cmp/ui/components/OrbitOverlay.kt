@@ -65,6 +65,7 @@ import cn.wait.orbit.cmp.data.performOrbitHaptic
 import cn.wait.orbit.cmp.navigation.ToastState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import kotlinx.coroutines.delay
+import kotlin.time.Clock
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -219,6 +220,9 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
     val colors = OrbitTheme.colors
     val reduceMotion = LocalOrbitReduceMotion.current
     var last by remember { mutableStateOf<ToastState?>(null) }
+    // R62：动作防抖窗——撤销后紧接发布的「重做」Toast 位于同一位置，双击第二下不得误触重做；
+    // 退场窗保留的旧 Toast（toast == null）也不再接受动作。
+    var lastActionAtMs by remember { mutableStateOf(0L) }
     if (toast != null) last = toast
     LaunchedEffect(toast?.id) {
         if (toast != null) {
@@ -278,6 +282,10 @@ fun OrbitToastHost(toast: ToastState?, onDismiss: () -> Unit) {
                     TextButton(
                         text = current.actionLabel,
                         onClick = {
+                            if (toast == null) return@TextButton
+                            val now = Clock.System.now().toEpochMilliseconds()
+                            if (now - lastActionAtMs in 0 until 400L) return@TextButton
+                            lastActionAtMs = now
                             // 先收起当前提示，再执行动作：撤销/重做动作会立刻发布新提示，
                             // 后置 dismiss 会把新提示一起清掉（撤销后「重做」消失）。
                             onDismiss()

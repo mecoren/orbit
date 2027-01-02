@@ -1201,6 +1201,11 @@ check('第六十二轮：节假日缓存清空后仍可从缓存页更新并让�
   r62Settings.includes('"点击上方「立即更新」或「按年份范围获取」重新拉取"') &&
   !r62Settings.includes('暂无节假日缓存")\n            return@OrbitGlassHeaderPage') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62HolidayEmptyUiTest.kt')));
+const r62Overlay = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/components/OrbitOverlay.kt');
+check('第六十二轮：Toast 动作防抖与退场窗动作失效',
+  r62Overlay.includes('now - lastActionAtMs in 0 until 400L') &&
+  r62Overlay.includes('if (toast == null) return@TextButton') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62ToastActionGuardUiTest.kt')));
 
 // 第六十二轮：共用弹层确认钮退场窗提交闸
 const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');
