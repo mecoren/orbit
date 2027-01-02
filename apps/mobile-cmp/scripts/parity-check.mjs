@@ -1164,6 +1164,13 @@ check('第六十一轮：屏幕级可点行桌面悬停/焦点反馈补齐（分
   r61PaletteUi.includes('orbitPressHighlight(interaction, OrbitShapes.small)') &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61HoverFocusUiTest.kt')));
 
+// 第六十二轮：详情内联子任务/评论表单 Ctrl/Cmd+Enter 与 5000 字上限
+const r62Detail = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/DetailScreens.kt');
+check('第六十二轮：详情内联子任务/评论表单 Ctrl+Enter 提交与 5000 字上限',
+  r62Detail.includes('onValueChange = { draft = TextInputPolicy.limit(it) }') &&
+  (r62Detail.match(/TextInputPolicy.isSubmitShortcut\(event.isCtrlPressed \|\| event.isMetaPressed, submitKey\)/g) || []).length >= 2 &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62DetailFormUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
