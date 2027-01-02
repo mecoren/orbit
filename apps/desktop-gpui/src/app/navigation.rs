@@ -430,6 +430,16 @@ impl OrbitApp {
         }
         cx.notify();
     }
+    /// 切换到快捷视图（侧栏与命令面板共用）：清保存筛选器、回待办页、收起详情并同步视图。
+    pub(super) fn select_quick_view(&mut self, view: QuickView, cx: &mut Context<Self>) {
+        self.selection = Selection::QuickView(view);
+        self.remember_selection();
+        self.active_filter = None;
+        self.page = Page::Todo;
+        self.dismiss_details(cx);
+        self.sync_views(cx);
+        cx.notify();
+    }
     /// 搜索命中：总是打开详情（不按 toggle 语义）。
     pub fn reveal_task(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Todo;

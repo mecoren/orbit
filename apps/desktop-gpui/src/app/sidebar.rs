@@ -37,13 +37,7 @@ impl OrbitApp {
                     None,
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.selection = Selection::QuickView(*view);
-                    this.remember_selection();
-                    this.active_filter = None;
-                    this.page = Page::Todo;
-                    this.dismiss_details(cx);
-                    this.sync_views(cx);
-                    cx.notify();
+                    this.select_quick_view(*view, cx);
                 }))
                 .into_any_element(),
             );
@@ -779,6 +773,9 @@ impl OrbitApp {
             );
         }
         if count > 0 {
+            // R89：项目行计数变更 160ms 淡入（与 nav_row 同源；减弱动效直接落位）。
+            let settle_ms = motion::duration(std::time::Duration::from_millis(160));
+            let settle_id = ElementId::Name(format!("project-count-{id}-{count}").into());
             row = row.child(
                 div()
                     .text_size(crate::theme::font(FONT_TINY))
@@ -786,6 +783,9 @@ impl OrbitApp {
                         p.accent.opacity(0.78)
                     } else {
                         p.faint
+                    })
+                    .with_animation(settle_id, Animation::new(settle_ms), |el, delta| {
+                        el.opacity(0.35 + 0.65 * delta)
                     })
                     .child(count.to_string()),
             );

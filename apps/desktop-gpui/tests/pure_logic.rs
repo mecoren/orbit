@@ -5568,8 +5568,8 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
     };
     assert_eq!(
         Command::ALL.len(),
-        41,
-        "命令面板 41 条（R87 新增快捷键面板/任务模板设置/同步冲突记录；R82 新增打开回顾中心；R81 新增完成历史；R80 新增清除列表筛选；R79 新增切换减弱动态效果）"
+        49,
+        "命令面板 49 条（R89 新增 8 条快捷视图直达；R87 新增快捷键面板/任务模板设置/同步冲突记录；R82 新增打开回顾中心；R81 新增完成历史；R80 新增清除列表筛选；R79 新增切换减弱动态效果）"
     );
     let mut ids: Vec<&str> = Command::ALL.iter().map(|command| command.id()).collect();
     ids.sort_unstable();
@@ -5650,6 +5650,27 @@ fn command_palette_fuzzy_recents_and_persistence_roundtrip() {
             .map(|item| item.command),
         Some(Command::ToggleHelp),
         "英文关键词应命中快捷键面板命令"
+    );
+    assert_eq!(
+        filter_commands("my day", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::QuickViewMyDay),
+        "R89：英文关键词应命中我的一天快捷视图命令"
+    );
+    assert_eq!(
+        filter_commands("全部任务", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::QuickViewAll),
+        "R89：搜索「全部任务」应命中全部任务快捷视图命令"
+    );
+    assert_eq!(
+        filter_commands("favorite", &[])
+            .first()
+            .map(|item| item.command),
+        Some(Command::QuickViewFavorite),
+        "R89：英文关键词应命中收藏任务快捷视图命令"
     );
     assert_eq!(
         filter_commands("任务模板", &[])
