@@ -48,6 +48,10 @@ const PRIORITY_LABELS: [&str; 6] = ["无", "低", "中", "高", "紧急", "立�
 
 /// 抽屉宽度：规格 max-w-xl = 576px，React 侧视觉内边距一致，取 560 留出圆角观感。
 const DRAWER_WIDTH: f32 = 560.0;
+/// 关联选择器候选行高 / 行距 / 视口高（px；与 render 内的列表几何同源）。
+const RELATION_ROW_HEIGHT: f32 = 32.;
+const RELATION_ROW_GAP: f32 = 2.;
+const RELATION_VIEWPORT_HEIGHT: f32 = 224.;
 
 /// 空更新（`TodoTaskUpdateInput` 没有 Default，只填要改的字段）。
 fn empty_update() -> TodoTaskUpdateInput {
@@ -448,6 +452,10 @@ pub struct DetailDrawer {
     relation_loading: bool,
     /// 关联搜索结果（task_id / 标题 / 是否完成）。
     relation_results: Vec<(i64, String, bool)>,
+    /// 关联候选键盘高亮下标（已剔除已关联任务后的可见行序号）。
+    relation_highlight: usize,
+    /// 关联搜索失败提示（独立于写库 error，改词即清）。
+    relation_error: Option<SharedString>,
     /// 任务附件（含本地缓存状态）。
     attachments: Vec<TaskAttachmentView>,
     /// 图片附件缩略图（hash → 32px 位图；随附件重拉一起刷新）。
@@ -549,6 +557,8 @@ impl DetailDrawer {
             relation_debounce: None,
             relation_loading: false,
             relation_results: Vec::new(),
+            relation_highlight: 0,
+            relation_error: None,
             attachments: Vec::new(),
             attachment_thumbs: std::collections::HashMap::new(),
             attachment_confirm: None,
@@ -694,6 +704,26 @@ impl DetailDrawer {
             }
         });
         this.subscriptions.push(ime_escape);
+        // R90：关联选择器键盘闭环（↑↓ 移动高亮、Enter 添加、Esc 只收浮层）。
+        // 输入框把 ↑↓/Enter 绑成光标动作，必须在按键分派前拦截；输入法组合态
+        // 让给候选上屏（R84 同口径）。
+        let relation_weak = cx.weak_entity();
+        let relation_keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let key = event.keystroke.key.as_str();
+            if !matches!(key, "up" | "down" | "enter" | "escape") {
+                return;
+            }
+            if event.keystroke.modifiers.control || event.keystroke.modifiers.alt {
+                return;
+            }
+            let consumed = relation_weak
+                .update(cx, |this, cx| this.handle_relation_key(key, window, cx))
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
+        this.subscriptions.push(relation_keys);
         this
     }
 
@@ -885,6 +915,7 @@ impl DetailDrawer {
         self.relation_debounce = None;
         self.relation_loading = false;
         self.relation_results.clear();
+        self.relation_highlight = 0;
         self.show_delete_confirm = false;
         self.title_draft.clear();
         self.desc_draft.clear();
@@ -1034,6 +1065,10 @@ impl DetailDrawer {
         } else if self.comment_composing {
             // Esc 只收评论撰写区，不关详情（Tauri 评论输入框同口径）。
             self.collapse_comment(window, cx);
+            return;
+        } else if self.relation_open {
+            // Esc 只收关联选择器，不关详情（R90 键盘闭环；焦点不在输入框时同样兜底）。
+            self.set_relation_open(false, window, cx);
             return;
         } else if self.preview_image.is_some() {
             self.preview_image = None;
@@ -2325,6 +2360,8 @@ impl DetailDrawer {
         self.relation_debounce = None;
         self.relation_loading = false;
         self.relation_results.clear();
+        self.relation_highlight = 0;
+        self.relation_error = None;
         self.relation_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         if open {
@@ -2345,6 +2382,8 @@ impl DetailDrawer {
         let generation = self.relation_generation;
         self.relation_debounce = None;
         self.relation_results.clear();
+        self.relation_highlight = 0;
+        self.relation_error = None;
         self.relation_loading = false;
 
         if keyword.is_empty() {
@@ -2397,16 +2436,102 @@ impl DetailDrawer {
                 }
                 this.relation_loading = false;
                 match result {
-                    Ok(rows) => this.relation_results = rows,
+                    Ok(rows) => {
+                        this.relation_results = rows;
+                        this.relation_highlight = 0;
+                    }
                     Err(message) => {
                         this.relation_results.clear();
-                        this.error = Some(message);
+                        this.relation_highlight = 0;
+                        this.relation_error = Some(message.into());
                     }
                 }
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// 关联候选（按当前详情已关联集合剔除后的可见行）。
+    fn relation_candidates(&self) -> Vec<(i64, String, bool)> {
+        let related: std::collections::HashSet<i64> = self
+            .detail
+            .as_ref()
+            .map(|detail| {
+                detail
+                    .relations
+                    .iter()
+                    .map(|relation| relation.other_task_id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.relation_results
+            .iter()
+            .filter(|(id, _, _)| !related.contains(id))
+            .cloned()
+            .collect()
+    }
+
+    /// 关联选择器键盘闭环：↑↓ 移动高亮并滚动跟随，Enter 添加高亮候选，Esc 只收浮层。
+    /// 仅在浮层展开、搜索框持有焦点且输入法未组合时接管按键。
+    fn handle_relation_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.relation_open {
+            return false;
+        }
+        if !self
+            .relation_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
+            return false;
+        }
+        if self.relation_input.read(cx).is_composing() {
+            return false;
+        }
+        match key {
+            "escape" => {
+                self.set_relation_open(false, window, cx);
+                true
+            }
+            "up" | "down" => {
+                let rows = self.relation_candidates();
+                if rows.is_empty() {
+                    return true;
+                }
+                let delta = if key == "down" { 1 } else { -1 };
+                if let Some(next) =
+                    logic::next_cursor_index(Some(self.relation_highlight), rows.len(), delta)
+                {
+                    self.relation_highlight = next;
+                    let current = f32::from(self.relation_scroll.offset().y);
+                    let offset = logic::keep_index_visible(
+                        current,
+                        next,
+                        rows.len(),
+                        RELATION_ROW_HEIGHT,
+                        RELATION_ROW_GAP,
+                        RELATION_VIEWPORT_HEIGHT,
+                    );
+                    self.relation_scroll.set_offset(point(px(0.), px(offset)));
+                }
+                cx.notify();
+                true
+            }
+            "enter" => {
+                let rows = self.relation_candidates();
+                if let Some(id) = rows.get(self.relation_highlight).map(|(id, _, _)| *id) {
+                    self.add_relation(id, window, cx);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     fn add_relation(&mut self, other_task_id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -4721,18 +4846,13 @@ impl DetailDrawer {
         }
 
         // 关联：点「添加关联」弹搜索浮层（与 Tauri RelationsSection 同口径：
-        // 输入防抖搜任务、点选即建关联）；已关联任务从候选里剔除。
-        let related: std::collections::HashSet<i64> = detail
-            .relations
-            .iter()
-            .map(|relation| relation.other_task_id)
-            .collect();
-        let picker_rows: Vec<(i64, String, bool)> = self
-            .relation_results
-            .iter()
-            .filter(|(id, _, _)| !related.contains(id))
-            .cloned()
-            .collect();
+        // 输入防抖搜任务、点选即建关联；R90 起支持 ↑↓/Enter/Esc 键盘闭环）；
+        // 已关联任务从候选里剔除。
+        let picker_rows = self.relation_candidates();
+        let picker_highlight = self
+            .relation_highlight
+            .min(picker_rows.len().saturating_sub(1));
+        let picker_error = self.relation_error.clone();
         let picker_empty = self.relation_input.read(cx).value().trim().is_empty();
         let picker_loading = self.relation_loading;
         let relation_menu = {
@@ -4778,10 +4898,10 @@ impl DetailDrawer {
                             ),
                     );
                     let mut list = div()
-                        .max_h(px(224.))
+                        .max_h(px(RELATION_VIEWPORT_HEIGHT))
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap(px(RELATION_ROW_GAP))
                         .id("relation-picker-list")
                         .track_scroll(&relation_scroll)
                         .overflow_y_scroll();
@@ -4793,24 +4913,34 @@ impl DetailDrawer {
                                 .text_size(crate::theme::font(FONT_XS))
                                 .text_color(picker_palette.faint),
                         );
+                    } else if let Some(error) = picker_error.clone() {
+                        list = list.child(
+                            div()
+                                .px(px(SPACE_SM))
+                                .text_size(crate::theme::font(FONT_XS))
+                                .text_color(picker_palette.danger)
+                                .child(error),
+                        );
                     } else if picker_rows.is_empty() {
                         list = list.child(Self::muted_hint(&picker_palette, "没有可关联的任务"));
                     }
-                    for (id, title, done) in picker_rows.iter() {
+                    for (index, (id, title, done)) in picker_rows.iter().enumerate() {
                         let entity = picker_entity.clone();
                         let row_palette = picker_palette;
                         let id = *id;
+                        let highlighted = index == picker_highlight;
                         let title: SharedString = title.clone().into();
                         list = list.child(
                             div()
                                 .id(("relation-candidate", id as usize))
-                                .h(px(32.))
+                                .h(px(RELATION_ROW_HEIGHT))
                                 .flex()
                                 .items_center()
                                 .gap(px(SPACE_SM))
                                 .px(px(SPACE_SM))
                                 .rounded(px(crate::theme::radius_control()))
                                 .cursor_pointer()
+                                .when(highlighted, |row| row.bg(row_palette.accent_soft()))
                                 .hover(move |style| style.bg(row_palette.hover))
                                 .child(
                                     div()

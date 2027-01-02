@@ -1068,6 +1068,20 @@ ok(
     !/this\.error = None/.test(reloadBody90) &&
     (detail90.match(/this\.error = Some\(format!\("(?:附件上传|粘贴图片|拖入附件)失败：\{error\}"\)\);\s*\} else \{\s*this\.error = None;\s*\}/g) || []).length === 3,
 );
+ok(
+  "R90 详情关联选择器键盘导航 + Esc 先收浮层 + 滚动跟随",
+  /relation_highlight: usize/.test(detail90) &&
+    /fn relation_candidates\(&self\)/.test(detail90) &&
+    /fn handle_relation_key\(/.test(detail90) &&
+    /logic::next_cursor_index\(Some\(self\.relation_highlight\), rows\.len\(\), delta\)/.test(detail90) &&
+    /logic::keep_index_visible\(/.test(detail90) &&
+    /relation_weak[\s\S]{0,400}handle_relation_key\(key, window, cx\)/.test(detail90) &&
+    /if !self\.relation_input\.read\(cx\)\.focus_handle\(cx\)\.is_focused\(window\)/.test(detail90) &&
+    /if self\.relation_input\.read\(cx\)\.is_composing\(\)/.test(detail90) &&
+    /else if self\.relation_open \{[\s\S]{0,120}set_relation_open\(false, window, cx\)/.test(detail90) &&
+    /relation_error: Option<SharedString>/.test(detail90) &&
+    /keep_index_visible_scrolls_minimally_and_clamps/.test(pureLogic),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
