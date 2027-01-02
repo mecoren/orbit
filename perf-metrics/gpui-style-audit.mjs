@@ -1175,6 +1175,19 @@ ok(
     /"sync-save",[\s\S]{0,400}self\.sync_saving,/.test(settings91) &&
     /"sync-change-confirm",[\s\S]{0,700}self\.sync_changing,/.test(settings91),
 );
+const planDay91 = read("views/plan_day.rs");
+const triage91 = read("views/triage.rs");
+ok(
+  "R91 规划今天/分诊提示区分成功与错误色，成功提示不再被刷新清空",
+  /message_error: bool/.test(planDay91) &&
+    /message_error: bool/.test(triage91) &&
+    !/fn refresh[\s\S]{0,500}self\.message = None;/.test(planDay91) &&
+    /this\.message_error = false;\s*this\.prefs_loaded = true;\s*this\.refresh\(cx\);/.test(planDay91) &&
+    /text_color\(if self\.message_error \{ p\.danger \} else \{ p\.ok \}\)/.test(planDay91) &&
+    /text_color\(if self\.message_error \{ p\.danger \} else \{ p\.ok \}\)/.test(triage91) &&
+    /this\.message = Some\("已撤销上一步"\.into\(\)\);\s*this\.message_error = false;/.test(triage91) &&
+    /this\.message = None;\s*this\.message_error = false;/.test(triage91),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
