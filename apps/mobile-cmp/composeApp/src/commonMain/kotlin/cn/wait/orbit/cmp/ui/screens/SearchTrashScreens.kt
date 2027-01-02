@@ -1,7 +1,6 @@
 package cn.wait.orbit.cmp.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
@@ -66,6 +65,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitHighlightedText
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitClickable
 import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
@@ -248,6 +248,7 @@ fun SearchScreen(state: OrbitAppState) {
                     lineHeight = 17.sp,
                 )
                 if (recent.isNotEmpty()) {
+                    val clearInteraction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -260,17 +261,25 @@ fun SearchScreen(state: OrbitAppState) {
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { state.clearRecentSearches() }
+                                .orbitPressHighlight(clearInteraction, RoundedCornerShape(8.dp))
+                                .orbitHoverFocusRing(clearInteraction, cornerRadius = 8.dp)
+                                .orbitClickable(
+                                    onClick = { state.clearRecentSearches() },
+                                    interactionSource = clearInteraction,
+                                )
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .semantics { contentDescription = "清除最近搜索" },
                         )
                     }
                     recent.forEach { term ->
+                        val termInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { query = term }
+                                .orbitPressHighlight(termInteraction, RoundedCornerShape(10.dp))
+                                .orbitHoverFocusRing(termInteraction, cornerRadius = 10.dp)
+                                .orbitClickable(onClick = { query = term }, interactionSource = termInteraction)
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -379,12 +388,18 @@ fun SearchScreen(state: OrbitAppState) {
             if (result.projects.isNotEmpty()) {
                 item(key = "projects-label") { OrbitSectionLabel("项目", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 items(result.projects, key = { "sp-${it.id}" }, contentType = { "search-project" }) { project ->
+                    val interaction = remember { MutableInteractionSource() }
                     Row(
                         modifier = orbitItemMotion()
                             .fillMaxWidth()
-                            .clickable {
-                                state.openTaskList(TaskListSpec(title = project.title, projectId = project.id))
-                            }
+                            .orbitPressHighlight(interaction, OrbitShapes.small)
+                            .orbitHoverFocusRing(interaction, OrbitShapes.small)
+                            .orbitClickable(
+                                onClick = {
+                                    state.openTaskList(TaskListSpec(title = project.title, projectId = project.id))
+                                },
+                                interactionSource = interaction,
+                            )
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -408,10 +423,13 @@ fun SearchScreen(state: OrbitAppState) {
             if (result.comments.isNotEmpty()) {
                 item(key = "comments-label") { OrbitSectionLabel("评论", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 items(result.comments, key = { "sc-${it.second.id}" }, contentType = { "search-comment" }) { (task, comment) ->
+                    val interaction = remember { MutableInteractionSource() }
                     Row(
                         modifier = orbitItemMotion()
                             .fillMaxWidth()
-                            .clickable { state.openTask(task.id) }
+                            .orbitPressHighlight(interaction, OrbitShapes.small)
+                            .orbitHoverFocusRing(interaction, OrbitShapes.small)
+                            .orbitClickable(onClick = { state.openTask(task.id) }, interactionSource = interaction)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
@@ -663,6 +681,8 @@ fun TrashScreen(state: OrbitAppState) {
                             padding = PaddingValues(14.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                val restoreInteraction = remember { MutableInteractionSource() }
+                                val deleteInteraction = remember { MutableInteractionSource() }
                                 Column(Modifier.weight(1f)) {
                                     Text(task.title, color = colors.bodyText, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val deleted = task.deletedAt?.let { dateFromEpochDay(it) }
@@ -687,9 +707,14 @@ fun TrashScreen(state: OrbitAppState) {
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(colors.accent.copy(alpha = 0.10f))
-                                        .clickable {
-                                            state.undoable("已恢复任务") { state.repo.restoreTask(task.id) }
-                                        }
+                                        .orbitPressHighlight(restoreInteraction, CircleShape)
+                                        .orbitHoverFocusRing(restoreInteraction, CircleShape)
+                                        .orbitClickable(
+                                            onClick = {
+                                                state.undoable("已恢复任务") { state.repo.restoreTask(task.id) }
+                                            },
+                                            interactionSource = restoreInteraction,
+                                        )
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -700,7 +725,12 @@ fun TrashScreen(state: OrbitAppState) {
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(colors.destructive.copy(alpha = 0.08f))
-                                        .clickable { purge(task) }
+                                        .orbitPressHighlight(deleteInteraction, CircleShape)
+                                        .orbitHoverFocusRing(deleteInteraction, CircleShape)
+                                        .orbitClickable(
+                                            onClick = { purge(task) },
+                                            interactionSource = deleteInteraction,
+                                        )
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +78,8 @@ import cn.wait.orbit.cmp.navigation.SettingsSearchEntry
 import cn.wait.orbit.cmp.ui.components.LocalOverlay
 import cn.wait.orbit.cmp.ui.components.orbitBottomNavClearance
 import cn.wait.orbit.cmp.ui.components.orbitClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
+import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import cn.wait.orbit.cmp.ui.components.orbitVerticalScrollBar
 import cn.wait.orbit.cmp.ui.components.OrbitActionRow
 import cn.wait.orbit.cmp.ui.components.OrbitCardBox
@@ -916,6 +919,7 @@ fun ColorSwatchRow(
         ) {
             if (includeNoColor) {
                 val noColorSelected = selected.isBlank()
+                val noColorInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(30.dp)
@@ -926,7 +930,9 @@ fun ColorSwatchRow(
                             color = if (noColorSelected) OrbitTheme.colors.titleText else OrbitTheme.colors.divider,
                             shape = CircleShape,
                         )
-                        .clickable { onSelect("") },
+                        .orbitPressHighlight(noColorInteraction, CircleShape)
+                        .orbitHoverFocusRing(noColorInteraction, CircleShape)
+                        .orbitClickable(onClick = { onSelect("") }, interactionSource = noColorInteraction),
                     contentAlignment = Alignment.Center,
                 ) {
                     OrbitIcon(OrbitIconName.x, OrbitTheme.colors.secondaryText, size = 14.dp)
@@ -934,13 +940,16 @@ fun ColorSwatchRow(
             }
             palette.forEach { hex ->
                 val color = hexColor(hex)
+                val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(color)
                         .then(if (selected == hex) Modifier.border(2.dp, OrbitTheme.colors.titleText, CircleShape) else Modifier)
-                        .clickable { onSelect(hex) },
+                        .orbitPressHighlight(interaction, CircleShape)
+                        .orbitHoverFocusRing(interaction, CircleShape)
+                        .orbitClickable(onClick = { onSelect(hex) }, interactionSource = interaction),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected == hex) {
@@ -949,13 +958,16 @@ fun ColorSwatchRow(
                 }
             }
             if (allowCustom) {
+                val customInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(OrbitTheme.colors.surfaceSecondary)
                         .border(1.dp, OrbitTheme.colors.divider, CircleShape)
-                        .clickable { customOpen = !customOpen },
+                        .orbitPressHighlight(customInteraction, CircleShape)
+                        .orbitHoverFocusRing(customInteraction, CircleShape)
+                        .orbitClickable(onClick = { customOpen = !customOpen }, interactionSource = customInteraction),
                     contentAlignment = Alignment.Center,
                 ) {
                     OrbitIcon(OrbitIconName.plus, OrbitTheme.colors.secondaryText, size = 16.dp, strokeWidth = 2.4f)
@@ -1058,11 +1070,14 @@ private fun LabelRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 色点即改色入口（热区 48，视觉 16）
+                val colorInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onChangeColor)
+                        .orbitPressHighlight(colorInteraction, CircleShape)
+                        .orbitHoverFocusRing(colorInteraction, CircleShape)
+                        .orbitClickable(onClick = onChangeColor, interactionSource = colorInteraction)
                         .semantics { contentDescription = "更换颜色" },
                     contentAlignment = Alignment.Center,
                 ) {
