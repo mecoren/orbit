@@ -92,6 +92,8 @@ pub struct TriageDialog {
     /// 写库在途锁：动作串行化，防止连按快捷键双写/跳卡（Tauri `busy` 同口径）。
     busy: bool,
     message: Option<SharedString>,
+    /// 当前提示是否为错误（成功用 ok 色，错误用 danger 色）。
+    message_error: bool,
     /// 已分诊（指派项目/日期/优先级等）计数。
     handled: usize,
     /// 跳过计数（Enter/S）。
@@ -120,6 +122,7 @@ impl TriageDialog {
             picking_project: false,
             busy: false,
             message: None,
+            message_error: false,
             handled: 0,
             skipped: 0,
             deleted: 0,
@@ -138,6 +141,7 @@ impl TriageDialog {
         self.picking_project = false;
         self.busy = false;
         self.message = None;
+        self.message_error = false;
         self.handled = 0;
         self.skipped = 0;
         self.deleted = 0;
@@ -208,7 +212,10 @@ impl TriageDialog {
                         this.index = 0;
                         this.projects = projects;
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -318,7 +325,10 @@ impl TriageDialog {
                         this.history.push(undo);
                         cx.emit(TriageEvent::Changed);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -370,9 +380,13 @@ impl TriageDialog {
                             )
                             .into(),
                         );
+                        this.message_error = false;
                         cx.emit(TriageEvent::Changed);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -406,13 +420,18 @@ impl TriageDialog {
                     Ok(()) => {
                         this.index += 1;
                         this.deleted += 1;
+                        this.message = None;
+                        this.message_error = false;
                         cx.emit(TriageEvent::Deleted {
                             id: task.id,
                             title: task.title.clone(),
                         });
                         cx.emit(TriageEvent::Changed);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -431,6 +450,8 @@ impl TriageDialog {
             self.skipped += 1;
             self.index += 1;
             self.picking_project = false;
+            self.message = None;
+            self.message_error = false;
             cx.notify();
         }
     }
@@ -462,12 +483,17 @@ impl TriageDialog {
                         this.index += 1;
                         this.handled += 1;
                         this.picking_project = false;
+                        this.message = None;
+                        this.message_error = false;
                         if let Some(undo) = undo {
                             this.history.push(undo);
                         }
                         cx.emit(TriageEvent::Changed);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -502,12 +528,17 @@ impl TriageDialog {
                     Ok(()) => {
                         this.index += 1;
                         this.handled += 1;
+                        this.message = None;
+                        this.message_error = false;
                         if let Some(undo) = undo {
                             this.history.push(undo);
                         }
                         cx.emit(TriageEvent::Changed);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -570,9 +601,13 @@ impl TriageDialog {
                             this.handled = this.handled.saturating_sub(1);
                         }
                         this.message = Some("已撤销上一步".into());
+                        this.message_error = false;
                         cx.emit(TriageEvent::Changed);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -596,6 +631,8 @@ impl ModalClose for TriageDialog {
             self.projects.clear();
             self.index = 0;
             self.busy = false;
+            self.message = None;
+            self.message_error = false;
             self.history.clear();
             self.pool = None;
             cx.emit(TriageEvent::Closed);
@@ -905,7 +942,7 @@ impl Render for TriageDialog {
             footer = footer.child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.danger)
+                    .text_color(if self.message_error { p.danger } else { p.ok })
                     .child(message.clone()),
             );
         }

@@ -60,6 +60,8 @@ pub struct PlanDayDialog {
     selected: HashSet<i64>,
     /// 错误/提示文案。
     message: Option<SharedString>,
+    /// 当前提示是否为错误（成功用 ok 色，错误用 danger 色）。
+    message_error: bool,
     applying: bool,
     /// 工作窗开始/结束输入（分钟，展示为 HH:MM）。
     start_input: Entity<InputState>,
@@ -139,6 +141,7 @@ impl PlanDayDialog {
             plan: None,
             selected: HashSet::new(),
             message: None,
+            message_error: false,
             applying: false,
             start_input: start,
             end_input: end,
@@ -173,6 +176,7 @@ impl PlanDayDialog {
         self.day_start_ms = date_utils::start_of_day(now_ms);
         self.plan = None;
         self.message = None;
+        self.message_error = false;
         self.selected.clear();
         self.prefs_loaded = false;
         // 默认工作窗/午休回填到输入框；core 偏好到达后再覆盖成已保存值。
@@ -254,7 +258,6 @@ impl PlanDayDialog {
             return;
         };
         self.loading = true;
-        self.message = None;
         cx.notify();
 
         let apply_ui = self.prefs_loaded;
@@ -304,7 +307,10 @@ impl PlanDayDialog {
                         this.selected = plan.slots.iter().map(|slot| slot.task_id).collect();
                         this.plan = Some(plan);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -327,6 +333,7 @@ impl PlanDayDialog {
         let lunch_end = parse_clock(&self.lunch_end_input.read(cx).value());
         let (Some(start), Some(end)) = (start, end) else {
             self.message = Some("工作时段格式应为 HH:MM".into());
+            self.message_error = true;
             cx.notify();
             return;
         };
@@ -368,10 +375,14 @@ impl PlanDayDialog {
                             )
                             .into(),
                         );
+                        this.message_error = false;
                         this.prefs_loaded = true;
                         this.refresh(cx);
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -402,12 +413,14 @@ impl PlanDayDialog {
             .collect();
         if slots.is_empty() {
             self.message = Some("没有选中任何槽位".into());
+            self.message_error = true;
             cx.notify();
             return;
         }
 
         self.applying = true;
         self.message = None;
+        self.message_error = false;
         cx.notify();
 
         let day_start_ms = self.day_start_ms;
@@ -429,7 +442,10 @@ impl PlanDayDialog {
                         this.open = false;
                         cx.emit(PlanDayEvent::Applied(applied.applied));
                     }
-                    Err(error) => this.message = Some(error.into()),
+                    Err(error) => {
+                        this.message = Some(error.into());
+                        this.message_error = true;
+                    }
                 }
                 cx.notify();
             })
@@ -464,6 +480,7 @@ impl ModalClose for PlanDayDialog {
             self.prefs_loaded = false;
             self.applying = false;
             self.message = None;
+            self.message_error = false;
             self.pool = None;
             cx.emit(PlanDayEvent::Closed);
             cx.notify();
@@ -543,9 +560,11 @@ impl Render for PlanDayDialog {
                 )
                 .child(
                     widgets::button(&p, "plan-day-recompute", "重新排程", ButtonKind::Secondary)
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh(cx)),
-                        ),
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.message = None;
+                            this.message_error = false;
+                            this.refresh(cx);
+                        })),
                 ),
         );
 
@@ -762,7 +781,7 @@ impl Render for PlanDayDialog {
             body = body.child(
                 div()
                     .text_size(crate::theme::font(FONT_XS))
-                    .text_color(p.danger)
+                    .text_color(if self.message_error { p.danger } else { p.ok })
                     .child(message.clone()),
             );
         }
