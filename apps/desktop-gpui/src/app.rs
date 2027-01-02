@@ -2571,9 +2571,9 @@ impl OrbitApp {
     /// 视图数据同步：把当前筛选后的任务与项目集推给独立视图实体
     /// （表格虚拟列表 / 看板）；快捷视图、搜索、排序变化后都需调用。
     /// 查询条件变化（切快捷视图/项目/筛选器/筛选/排序/隐藏已完成/视图档/关键词）
-    /// 时把主列表滚回顶部：虚拟列表只按内容高度夹取旧偏移，短列表会直接停在
-    /// 中底部。数据刷新（完成/删除/同步）签名不变，不打断当前滚动位置。
-    fn reset_list_scroll_on_query_change(&mut self) {
+    /// 时把主列表、表格、看板与四象限滚回顶部：虚拟列表只按内容高度夹取旧偏移，
+    /// 短列表会直接停在中底部。数据刷新（完成/删除/同步）签名不变，不打断当前滚动位置。
+    fn reset_list_scroll_on_query_change(&mut self, cx: &mut Context<Self>) {
         let sig = ListQuerySig {
             selection: self.selection,
             active_filter: self.active_filter.as_ref().map(|(id, _, _)| *id),
@@ -2592,12 +2592,22 @@ impl OrbitApp {
             && *previous != sig
         {
             self.list_scroll.set_offset(point(px(0.), px(0.)));
+            self.kanban_scroll.set_offset(point(px(0.), px(0.)));
+            for handle in self.kanban_column_scrolls.borrow().values() {
+                handle.set_offset(point(px(0.), px(0.)));
+            }
+            for handle in &self.matrix_scrolls {
+                handle.set_offset(point(px(0.), px(0.)));
+            }
+            if let Some(view) = self.table_view.clone() {
+                view.update(cx, |view, cx| view.reset_scroll(cx));
+            }
         }
         self.list_query_sig = Some(sig);
     }
 
     pub fn sync_views(&mut self, cx: &mut Context<Self>) {
-        self.reset_list_scroll_on_query_change();
+        self.reset_list_scroll_on_query_change(cx);
         // 表格数据只在表格视图可见时构建（列表/看板/日历不需要这份 20k 行模型）。
         if self.prefs.view_mode == ViewMode::Table
             && let Some(view) = self.table_view.clone()
