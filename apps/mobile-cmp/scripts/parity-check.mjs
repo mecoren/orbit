@@ -1126,6 +1126,18 @@ check('第六十轮：规划今天预览单槽 memo + 快捷视图/隐藏已完�
   existsSync(join(appRoot, 'composeApp/src/commonTest/kotlin/cn/wait/orbit/cmp/Round60FeatureTest.kt')) &&
   existsSync(join(appRoot, 'docs/PLAN-2027-01-02-round60.md')));
 
+// 第六十一轮：命令面板「切换隐藏已完成」与列表折叠卡同源 + 弹层打开时快捷键/列表键不穿透
+const r61State = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/navigation/OrbitAppState.kt');
+const r61List = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/screens/TaskListScreen.kt');
+check('第六十一轮：命令面板切换隐藏已完成与列表已完成折叠卡同源生效',
+  r61State.includes('val show = !settings.doneSectionOpen') &&
+  r61State.includes('settings.copy(doneSectionOpen = show, hideCompleted = !show)') &&
+  r61List.includes('val doneExpanded = state.repo.settings.doneSectionOpen') &&
+  r61List.includes('val setDoneExpanded: (Boolean) -> Unit = { next ->') &&
+  r61List.includes('onDoneExpandedChange = setDoneExpanded') &&
+  r61List.includes('onToggle = { setDoneExpanded(!doneExpanded) }') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round61FeatureUiTest.kt')));
+
 console.log(failures === 0
   ? '\nPARITY_OK：功能面与依赖口径全部通过'
   : `\nPARITY_FAIL：${failures} 项不通过`);
