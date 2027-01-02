@@ -1200,56 +1200,59 @@ impl SettingsPage {
             for (index, title) in titles.into_iter().enumerate() {
                 let (icon, description) = setting_meta(title);
                 let last = index + 1 == count;
-                let hit = row_frame(p, last)
-                    .id(SharedString::from(format!(
-                        "settings-hit-{section_index}-{title}"
-                    )))
-                    .role(Role::Button)
-                    .aria_label(title)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(p.hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.locate_setting(section_index, title, window, cx);
-                    }))
-                    .child(
-                        div()
-                            .w(px(20.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(widgets::icon(icon, ICON_MD, p.muted)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
+                let hit = widgets::keyboard_focus(
+                    row_frame(p, last)
+                        .id(SharedString::from(format!(
+                            "settings-hit-{section_index}-{title}"
+                        )))
+                        .role(Role::Button)
+                        .aria_label(title)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(p.hover)),
+                    p.accent,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.locate_setting(section_index, title, window, cx);
+                }))
+                .child(
+                    div()
+                        .w(px(20.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(widgets::icon(icon, ICON_MD, p.muted)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(crate::theme::font(FONT_SM))
+                                .text_color(p.ink)
+                                .child(title),
+                        )
+                        .when_some(description, |column, description| {
+                            column.child(
                                 div()
                                     .truncate()
-                                    .text_size(crate::theme::font(FONT_SM))
-                                    .text_color(p.ink)
-                                    .child(title),
+                                    .text_size(crate::theme::font(FONT_XS))
+                                    .text_color(p.muted)
+                                    .child(description),
                             )
-                            .when_some(description, |column, description| {
-                                column.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(crate::theme::font(FONT_XS))
-                                        .text_color(p.muted)
-                                        .child(description),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(crate::theme::font(FONT_TINY))
-                            .text_color(p.faint)
-                            .child(SETTINGS_SECTIONS[section_index as usize]),
-                    );
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.faint)
+                        .child(SETTINGS_SECTIONS[section_index as usize]),
+                );
                 body = body.child(hit);
             }
             out = out.child(
@@ -5176,50 +5179,55 @@ impl SettingsPage {
         let holiday_row_hover = p.hover;
         for (year, count) in self.holiday_years.clone() {
             let expanded = self.holiday_expanded_year == Some(year);
-            card = card.child(
+            let year_row = widgets::keyboard_focus(
                 row_frame(p, false)
                     .id(("holiday-year", year as usize))
+                    .role(Role::Button)
+                    .aria_label(format!("{year} 年节假日（{count} 条），点击展开或收起"))
                     .cursor_pointer()
-                    .hover(move |style| style.bg(holiday_row_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.holiday_expanded_year = if this.holiday_expanded_year == Some(year) {
-                            None
-                        } else {
-                            Some(year)
-                        };
-                        cx.notify();
-                    }))
-                    .child(label_cell(p, format!("{year} 年（{count} 条）")))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(SPACE_SM))
-                            .child(
-                                widgets::button_small(
-                                    p,
-                                    SharedString::from(format!("holiday-refresh-{year}")),
-                                    "更新该年",
-                                    ButtonKind::Ghost,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _window, cx| {
-                                        cx.stop_propagation();
-                                        this.fetch_holiday_year_now(year, cx)
-                                    },
-                                )),
+                    .hover(move |style| style.bg(holiday_row_hover)),
+                p.accent,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.holiday_expanded_year = if this.holiday_expanded_year == Some(year) {
+                    None
+                } else {
+                    Some(year)
+                };
+                cx.notify();
+            }))
+            .child(label_cell(p, format!("{year} 年（{count} 条）")));
+            card = card.child(
+                year_row.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(SPACE_SM))
+                        .child(
+                            widgets::button_small(
+                                p,
+                                SharedString::from(format!("holiday-refresh-{year}")),
+                                "更新该年",
+                                ButtonKind::Ghost,
                             )
-                            .child(widgets::glyph(
-                                if expanded {
-                                    widgets::icons::CHEVRON_UP
-                                } else {
-                                    widgets::icons::CHEVRON_DOWN
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.fetch_holiday_year_now(year, cx)
                                 },
-                                12.,
                             )),
-                    ),
+                        )
+                        .child(widgets::glyph(
+                            if expanded {
+                                widgets::icons::CHEVRON_UP
+                            } else {
+                                widgets::icons::CHEVRON_DOWN
+                            },
+                            12.,
+                        )),
+                ),
             );
             if expanded {
                 let mut days = div()
@@ -8221,24 +8229,26 @@ impl SettingsPage {
         let collapse_row_hover = p.hover;
         // 同步账本（`sync_state.json` 只读诊断）：折叠卡，展开才读取。
         let ledger_open = self.sync_ledger_open;
-        card = card.child(
+        let ledger_toggle = widgets::keyboard_focus(
             row_frame(p, false)
                 .id("sync-ledger-toggle")
+                .role(Role::Button)
+                .aria_label("同步账本，点击展开或收起")
                 .cursor_pointer()
-                .hover(move |style| style.bg(collapse_row_hover))
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_ledger(cx)),
-                )
-                .child(label_cell(p, "同步账本"))
-                .child(widgets::glyph(
-                    if ledger_open {
-                        icons::CHEVRON_DOWN
-                    } else {
-                        icons::CHEVRON_RIGHT
-                    },
-                    14.,
-                )),
-        );
+                .hover(move |style| style.bg(collapse_row_hover)),
+            p.accent,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_ledger(cx)))
+        .child(label_cell(p, "同步账本"))
+        .child(widgets::glyph(
+            if ledger_open {
+                icons::CHEVRON_DOWN
+            } else {
+                icons::CHEVRON_RIGHT
+            },
+            14.,
+        ));
+        card = card.child(ledger_toggle);
         if ledger_open {
             if self.sync_ledger_failed {
                 card = card.child(
@@ -8955,46 +8965,48 @@ impl SettingsPage {
 
         // 同步历史（A20）：折叠卡头，展开后四档筛选 + 最近 50 条。
         let history_open = self.sync_history_open;
-        card = card.child(
+        let history_toggle = widgets::keyboard_focus(
             row_frame(p, false)
                 .id("sync-history-toggle")
+                .role(Role::Button)
+                .aria_label("同步历史，点击展开或收起")
                 .cursor_pointer()
-                .hover(move |style| style.bg(collapse_row_hover))
-                .on_click(
-                    cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_history(cx)),
+                .hover(move |style| style.bg(collapse_row_hover)),
+            p.accent,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_sync_history(cx)))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .text_size(crate::theme::font(FONT_XS))
+                        .text_color(p.ink)
+                        .child("同步历史"),
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_MD))
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(FONT_XS))
-                                .text_color(p.ink)
-                                .child("同步历史"),
-                        )
-                        .child(
-                            div()
-                                .text_size(crate::theme::font(FONT_TINY))
-                                .text_color(p.muted)
-                                .child(if self.sync_history_loading {
-                                    "读取中…".to_string()
-                                } else {
-                                    format!("最近 {} 条", self.sync_history.len())
-                                }),
-                        ),
-                )
-                .child(widgets::glyph(
-                    if history_open {
-                        icons::CHEVRON_DOWN
-                    } else {
-                        icons::CHEVRON_RIGHT
-                    },
-                    14.,
-                )),
-        );
+                        .text_size(crate::theme::font(FONT_TINY))
+                        .text_color(p.muted)
+                        .child(if self.sync_history_loading {
+                            "读取中…".to_string()
+                        } else {
+                            format!("最近 {} 条", self.sync_history.len())
+                        }),
+                ),
+        )
+        .child(widgets::glyph(
+            if history_open {
+                icons::CHEVRON_DOWN
+            } else {
+                icons::CHEVRON_RIGHT
+            },
+            14.,
+        ));
+        card = card.child(history_toggle);
         if history_open {
             card = card.child(segmented_row(
                 p,
@@ -10848,16 +10860,19 @@ fn nav_item(
     }
     let icon_color = if active { p.ink } else { p.faint };
     let hover_bg = if active { active_bg } else { p.hover };
-    item.child(widgets::icon(section.icon(), ICON_MD, icon_color))
-        .child(div().flex_1().min_w_0().truncate().child(section.label()))
-        .when_some(badge.filter(|count| *count > 0), |item, count| {
-            item.child(crate::ui::shell::status_badge(p, count.to_string(), true))
-        })
-        .id(section.id())
-        .role(Role::Button)
-        .aria_label(section.label())
-        .hover(move |style| style.bg(hover_bg).text_color(p.ink))
-        .on_click(on_click)
+    widgets::keyboard_focus(
+        item.child(widgets::icon(section.icon(), ICON_MD, icon_color))
+            .child(div().flex_1().min_w_0().truncate().child(section.label()))
+            .when_some(badge.filter(|count| *count > 0), |item, count| {
+                item.child(crate::ui::shell::status_badge(p, count.to_string(), true))
+            })
+            .id(section.id())
+            .role(Role::Button)
+            .aria_label(section.label()),
+        p.accent,
+    )
+    .hover(move |style| style.bg(hover_bg).text_color(p.ink))
+    .on_click(on_click)
 }
 
 /// 分区卡标题块：18 semibold 标题 + 12 muted 描述。

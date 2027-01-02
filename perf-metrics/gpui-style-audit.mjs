@@ -1119,6 +1119,31 @@ ok(
     /aria_label\(format!\("按\{\}排序", column\.label\(\)\)\)/.test(read("views/table.rs")),
 );
 
+// ── R91：设置/关于可点行键盘焦点与读屏语义补齐 ─────────────────────────────
+const settings91 = read("views/settings.rs");
+const about91 = read("app/about_view.rs");
+ok(
+  "R91 设置页分区导航/搜索命中/节假日与同步折叠行补齐键盘焦点和语义",
+  (settings91.match(/widgets::keyboard_focus\(/g) || []).length >= 5 &&
+    /aria_label\("同步账本，点击展开或收起"\)/.test(settings91) &&
+    /aria_label\("同步历史，点击展开或收起"\)/.test(settings91) &&
+    /aria_label\(format!\("\{year\} 年节假日（\{count\} 条），点击展开或收起"\)\)/.test(settings91) &&
+    /let hit = widgets::keyboard_focus\(\s*row_frame\(p, last\)/.test(settings91) &&
+    /let year_row = widgets::keyboard_focus\(\s*row_frame\(p, false\)/.test(settings91) &&
+    /widgets::keyboard_focus\(\s*item\.child\(widgets::icon\(section\.icon\(\)/.test(settings91),
+);
+ok(
+  "R91 关于页标签/顶部链接/更新日志/许可与组件行补齐键盘焦点和语义",
+  /nav_items\.push\(widgets::keyboard_focus\(row, p\.accent\)\.into_any_element\(\)\)/.test(about91) &&
+    /aria_label\("源码仓库"\)/.test(about91) &&
+    /aria_label\("开源许可"\)/.test(about91) &&
+    /aria_label\(format!\(\s*"v\{\} 更新日志（\{\}），点击\{\}"/.test(about91) &&
+    /aria_label\(format!\("\{\} 开源许可，打开项目主页", row\.name\)\)/.test(about91) &&
+    /aria_label\(format!\(\s*"\{\} \{\}，许可 \{\}，点击\{\}"/.test(about91) &&
+    /card\.child\(widgets::keyboard_focus\(item, p\.accent\)\)/.test(about91) &&
+    /block = block\.child\(widgets::keyboard_focus\(item, p\.accent\)\)/.test(about91),
+);
+
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);
 const pageVariants = pageEnum ? [...pageEnum[1].matchAll(/^\s*(\w+),/gm)].map((m) => m[1]) : [];
