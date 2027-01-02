@@ -8,10 +8,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.wait.orbit.cmp.core.theme.OrbitDimens
@@ -48,6 +49,16 @@ fun orbitDetailPaneWidth(availableWidth: Dp): Dp {
 fun Modifier.orbitHoverFocusRing(
     interactionSource: MutableInteractionSource,
     cornerRadius: Dp = OrbitDimens.space16,
+): Modifier = orbitHoverFocusRing(interactionSource, RoundedCornerShape(cornerRadius))
+
+/**
+ * 任意形状的悬停 / 焦点反馈环（R61：卡片分段行按首尾段各自圆角描边，
+ * 不再用单一圆角矩形把分段边角画歪）。描边沿形状轮廓内缩，不改变布局。
+ */
+@Composable
+fun Modifier.orbitHoverFocusRing(
+    interactionSource: MutableInteractionSource,
+    shape: Shape,
 ): Modifier {
     val colors = OrbitTheme.colors
     val hovered by interactionSource.collectIsHoveredAsState()
@@ -57,14 +68,16 @@ fun Modifier.orbitHoverFocusRing(
     val strokeWidth = if (focused) 2.dp else 1.dp
     return drawWithContent {
         drawContent()
-        val strokePx = strokeWidth.toPx()
-        drawRoundRect(
-            color = strokeColor,
-            topLeft = Offset(strokePx / 2f, strokePx / 2f),
-            size = Size(size.width - strokePx, size.height - strokePx),
-            cornerRadius = CornerRadius(cornerRadius.toPx()),
-            style = Stroke(width = strokePx),
-        )
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val path = Path().apply { addOutline(outline) }
+        // 双倍描边裁掉外侧一半，留下沿轮廓内缩的 1dp/2dp 描边（与圆角矩形版视觉一致）。
+        clipPath(path) {
+            drawPath(
+                path = path,
+                color = strokeColor,
+                style = Stroke(width = strokeWidth.toPx() * 2f),
+            )
+        }
     }
 }
 

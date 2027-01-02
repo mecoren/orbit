@@ -94,6 +94,7 @@ import cn.wait.orbit.cmp.ui.components.OrbitStrikethroughText
 import cn.wait.orbit.cmp.ui.components.OrbitEmptyState
 import cn.wait.orbit.cmp.ui.components.OrbitCheckbox
 import cn.wait.orbit.cmp.ui.components.orbitCombinedClickable
+import cn.wait.orbit.cmp.ui.components.orbitHoverFocusRing
 import cn.wait.orbit.cmp.ui.components.orbitItemMotion
 import cn.wait.orbit.cmp.ui.components.orbitPressHighlight
 import cn.wait.orbit.cmp.ui.components.rememberCompletionFlash
@@ -575,6 +576,7 @@ private fun BoardCard(
                 if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
             }
             .orbitPressHighlight(interaction, shape)
+            .orbitHoverFocusRing(interaction, shape)
             .orbitCombinedClickable(onClick = onOpen, onLongClick = onLongPress, interactionSource = interaction)
             .padding(12.dp),
     ) {
@@ -928,6 +930,7 @@ private fun TableRow(
                 if (progress < 1f) drawRect(colors.accent.copy(alpha = CompletionFeedback.flashAlpha(progress)))
             }
             .orbitPressHighlight(interaction)
+            .orbitHoverFocusRing(interaction, cornerRadius = OrbitShapes.radiusSmall.dp)
             .orbitCombinedClickable(onClick = onOpen, onLongClick = onLongPress, interactionSource = interaction)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
