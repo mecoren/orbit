@@ -25,6 +25,12 @@
 
 ## [Unreleased]
 
+### GPUI R91 / CMP 第六十二轮：交互全量复测与状态机 / 可访问性 / 反馈收口（2027-01-02）
+
+- **GPUI R91 键盘可达与表单**：设置分区导航/搜索命中/节假日年份/同步账本与历史折叠行、关于页标签导航/源码与许可链接/更新日志/许可清单/开源组件行统一补 `widgets::keyboard_focus` + `Role::Button` + 中文 `aria_label`；布局选项箭头与 `<1000px` 窄窗视图切换按钮补 `Role::Button` + `keyboard_focus`；保存筛选器「改名」与「编辑」统一经 `load_filter_into_form` 回填目标筛选器名称与条件（条件 JSON 损坏仍 `conditions_broken` 禁止保存），修复改名用旧/空表单条件不可逆覆盖原筛选器。
+- **GPUI R91 同步/反馈/响应式/滚动**：同步配置保存、同步密码解锁/设置、修改同步密码新增 `sync_saving`/`sync_unlocking`/`sync_changing` 在途守卫与 `button_busy`（保存中…/解锁中…/修改中…）；规划今天/分诊提示 `message_error` 分流成功 `p.ok` 与错误 `p.danger`，保存作息成功提示不再被 `refresh` 同帧清空，推进下一张卡清旧提示；项目回顾周期 6 档位改为独立 `flex_wrap` 行不再溢出 560px 卡片；`ListQuerySig` 变化同步复位看板板面/各列、四象限四列表与表格纵/横向（`TableView::reset_scroll`）。GPUI `ui_behavior` **41** / `pure_logic` **249** / `workflow` **4** ×2、`fmt`/`check`/`clippy --lib -D warnings` 0、`gpui-style-audit` **189/189**、`gpui-scorecard --gate` OK、`audit-unbounded --gate` 0。
+- **CMP 第六十二轮**：详情内联子任务/评论接 `TextInputPolicy.limit`（5000 字）与 `Ctrl/Cmd+Enter` 提交；日期/自定义颜色/预计时长/排程作息保存/新建编辑标签/备份恢复预览确认钮统一 `submitted` 退场窗提交闸（至多一次回调、不摘下层）；图片附件全屏预览改经根 `overlay.show` 入栈，Esc/系统返回先关预览不退出详情；「更多」导航菜单上收 `OrbitAppState.moreMenuExpanded`，菜单打开时全局快捷键让位且返回先关菜单；大任务集（≥2000）统计/列表异步投影新增投影键与在途骨架/「正在筛选…」占位，不混用旧年份/旧筛选数据；节假日缓存清空后移除提前 return，保留「立即更新/按年份范围获取」入口并让过玻璃页头；`OrbitToastHost` 动作钮 400ms 防抖 + 退场旧层不响应。新增 `Round62DetailFormUiTest` / `Round62SheetGateUiTest`（3 例）/ `Round62PreviewBackUiTest` / `Round62MoreMenuShortcutUiTest` / `Round62HolidayEmptyUiTest` / `Round62ToastActionGuardUiTest`；定向回归 **15 套 20 passed ×2**、全量 `desktopTest` **186 套 587 passed** 与静态/发版门禁全通过。详见 `docs/95_gpui-r91-cmp-r62-interaction-audit-2027-01-02.md` 与 `apps/mobile-cmp/docs/PLAN-2027-01-02-round62.md`。
+
 ### GPUI R90 / CMP 第六十一轮：交互全量复测与缺陷修复（2027-01-02）
 
 - **GPUI R90 详情表单与弹层**：`reload_detail` 成功分支不再清空写失败 `error`（附件三路径成功时显式清错，失败提示不再被立即抹掉）；关联选择器补齐键盘闭环（↑↓ 高亮 `next_cursor_index` + Enter 添加 + Esc 只收浮层，拦截器在按键分派前接管、输入法组合态让位，高亮行 `accent_soft` 底色，`logic::keep_index_visible` 滚动跟随并按内容总高夹取，搜索失败改独立 `relation_error` 行内提示）；详情内联评论/子任务提交加 `subtask_busy` / `comment_sending` 在途锁、成功才清草稿/收起评论并归还焦点、失败保留草稿与父级/撰写区、空评论提示「请输入评论内容」、输入变更清过期错误、评论按钮 `button_busy`「提交中…」。
