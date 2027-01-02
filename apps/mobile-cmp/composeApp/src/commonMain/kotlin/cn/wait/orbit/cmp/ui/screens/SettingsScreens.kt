@@ -2184,14 +2184,14 @@ fun HolidayCacheScreen(state: OrbitAppState) {
             OrbitPageHeader(title = "节假日数据缓存", onBack = { state.back() })
         },
     ) {
-        if (holidays.isEmpty()) {
-            OrbitEmptyState(OrbitIconName.calendarDays, "暂无节假日缓存")
-            return@OrbitGlassHeaderPage
-        }
         val off = holidays.count { it.isOffDay }
         val work = holidays.size - off
         val years = holidays.mapNotNull { it.date.take(4).toIntOrNull() }.distinct().sorted()
-        val yearLabel = if (years.size == 1) "${years.first()}" else "${years.first()}–${years.last()}"
+        val yearLabel = when {
+            years.isEmpty() -> "暂无"
+            years.size == 1 -> "${years.first()}"
+            else -> "${years.first()}–${years.last()}"
+        }
         val busy = rangeBusy || yearBusy != null || updating
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -2325,6 +2325,15 @@ fun HolidayCacheScreen(state: OrbitAppState) {
                             }
                         }
                     }
+                }
+            }
+            if (years.isEmpty()) {
+                item(key = "empty") {
+                    OrbitEmptyState(
+                        OrbitIconName.calendarDays,
+                        "暂无节假日缓存",
+                        "点击上方「立即更新」或「按年份范围获取」重新拉取",
+                    )
                 }
             }
         }
