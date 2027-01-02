@@ -1152,6 +1152,14 @@ ok(
     !/this\.renaming = Some\(id\);/.test(savedFilter91) &&
     /self\.conditions_broken = true;/.test(savedFilter91),
 );
+const review91 = read("views/review.rs");
+ok(
+  "R91 项目回顾周期档位独立成行并允许换行，避免溢出卡片",
+  /let mut row = div\(\)\.flex\(\)\.flex_col\(\)\.gap\(px\(SPACE_XS\)\)\.child\(line\);/.test(review91) &&
+    /flex_wrap\(\)/.test(review91) &&
+    /row = row\.child\(choices\);/.test(review91) &&
+    !/line = line\.child\(choices\);/.test(review91),
+);
 
 // ── 9. 视图 / 入口 / 虚拟化 / 性能门禁 ────────────────────────────────────
 const pageEnum = app.match(/enum Page \{([\s\S]*?)\}/);

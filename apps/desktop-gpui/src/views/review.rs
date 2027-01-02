@@ -423,7 +423,7 @@ impl ReviewCenter {
         };
         let detail = format!("{overdue} · {open} 件待处理", open = row.open_task_count);
 
-        let mut line = div()
+        let line = div()
             .flex()
             .items_center()
             .gap(px(SPACE_MD))
@@ -515,12 +515,15 @@ impl ReviewCenter {
                 })),
             );
 
+        let mut row = div().flex().flex_col().gap(px(SPACE_XS)).child(line);
         if self.editing_interval == Some(project_id) {
             let mut choices = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(SPACE_SM))
-                .pl(px(SPACE_XL));
+                .pl(px(SPACE_XL))
+                .pr(px(SPACE_SM));
             for (days, label) in INTERVALS {
                 choices = choices.child(
                     widgets::button(
@@ -536,10 +539,10 @@ impl ReviewCenter {
                     )),
                 );
             }
-            line = line.child(choices);
+            row = row.child(choices);
         }
 
-        div().flex().flex_col().child(line).into_any_element()
+        row.into_any_element()
     }
 }
 
