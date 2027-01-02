@@ -2678,3 +2678,90 @@ fn label_manager_enter_submits_once_without_duplicates(cx: &mut TestAppContext) 
     let _ = runtime.block_on(pool.close());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+struct RepeatEditorDemo {
+    editor: Option<Entity<orbit_gpui::views::repeat_editor::RepeatEditor>>,
+    _sub: Option<Subscription>,
+}
+
+impl Render for RepeatEditorDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut root = div().p(px(16.));
+        if let Some(editor) = self.editor.clone() {
+            root = root.child(editor);
+        }
+        root
+    }
+}
+
+/// R88：重复规则数字框回车即应用，输入修改后回车以最新数值提交。
+#[gpui::test]
+fn repeat_editor_enter_applies_latest_interval_value(cx: &mut TestAppContext) {
+    use orbit_gpui::views::repeat_editor::{RepeatDraft, RepeatEditor, RepeatEditorEvent};
+
+    let applied = Rc::new(RefCell::new(None::<RepeatDraft>));
+    let applied_for_sub = applied.clone();
+    let (view, cx) = cx.add_window_view(|_, _| RepeatEditorDemo {
+        editor: None,
+        _sub: None,
+    });
+    cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        orbit_gpui::theme::apply(false, Some(window), cx);
+        let editor = cx.new(|cx| RepeatEditor::new(window, cx));
+        view.update(cx, |this, cx| {
+            this._sub = Some(
+                cx.subscribe(&editor, move |_, _, event: &RepeatEditorEvent, _| {
+                    if let RepeatEditorEvent::Applied(draft) = event {
+                        *applied_for_sub.borrow_mut() = Some(*draft);
+                    }
+                }),
+            );
+            this.editor = Some(editor.clone());
+            cx.notify();
+        });
+        editor.update(cx, |editor, cx| {
+            editor.set_draft(
+                RepeatDraft {
+                    mode: 1,
+                    after: 2,
+                    end_type: 2,
+                    end_param: 7,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    let bounds = cx
+        .debug_bounds("repeat-end-count-field")
+        .expect("次数输入框应渲染并带 debug_selector");
+    let x = f32::from(bounds.center().x);
+    let y = f32::from(bounds.center().y);
+    cx.update(|window, cx| {
+        dispatch_pointer_move(window, x, y, false, cx);
+        dispatch_pointer_down(window, x, y, 1, cx);
+        dispatch_pointer_up(window, x, y, cx);
+        window.draw(cx).clear(cx);
+    });
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        applied.borrow().map(|draft| draft.end_param),
+        Some(7),
+        "次数输入框回车应以当前次数应用"
+    );
+
+    *applied.borrow_mut() = None;
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_keystrokes("3");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        applied.borrow().map(|draft| draft.end_param),
+        Some(3),
+        "修改次数后回车应提交最新数值"
+    );
+}

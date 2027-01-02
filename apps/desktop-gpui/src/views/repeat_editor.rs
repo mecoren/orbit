@@ -8,7 +8,8 @@
 //! 事件：应用 → `Applied(draft)`；取消 → `Cancelled`，父视图负责收起。
 
 use chrono::{Local, TimeZone as _};
-use gpui_kit::component::input::InputState;
+use gpui_kit::Subscription;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use orbit_core::models::business::TodoTask;
@@ -73,18 +74,55 @@ pub struct RepeatEditor {
     interval: Entity<InputState>,
     end_count: Entity<InputState>,
     error: Option<SharedString>,
+    _interval_sub: Option<Subscription>,
+    _end_count_sub: Option<Subscription>,
 }
 
 impl RepeatEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let interval = cx.new(|cx| InputState::new(window, cx).placeholder("1"));
         let end_count = cx.new(|cx| InputState::new(window, cx).placeholder("次数"));
-        Self {
+        let mut this = Self {
             draft: RepeatDraft::default(),
             interval,
             end_count,
             error: None,
-        }
+            _interval_sub: None,
+            _end_count_sub: None,
+        };
+        let interval_sub = cx.subscribe_in(
+            &this.interval,
+            window,
+            |this, input, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                    this.apply(cx);
+                }
+                _ => {}
+            },
+        );
+        let end_sub = cx.subscribe_in(
+            &this.end_count,
+            window,
+            |this, input, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                    this.apply(cx);
+                }
+                _ => {}
+            },
+        );
+        this._interval_sub = Some(interval_sub);
+        this._end_count_sub = Some(end_sub);
+        this
     }
 
     /// 打开编辑器：从任务（或草稿）回填全部字段。
@@ -348,7 +386,13 @@ impl Render for RepeatEditor {
                         },
                     )),
                 )
-                .child(div().w(px(56.)).child(field::input(&self.interval)))
+                .child(
+                    div()
+                        .id("repeat-interval-field")
+                        .debug_selector(|| "repeat-interval-field".into())
+                        .w(px(56.))
+                        .child(field::input(&self.interval)),
+                )
                 .child(
                     crate::ui::widgets::icon_button(
                         &p,
@@ -508,7 +552,13 @@ impl Render for RepeatEditor {
                 .child(self.end_chip(&p, "次数", 2, cx))
                 .child(self.end_chip(&p, "日期", 1, cx));
             if self.draft.end_type == 2 {
-                end = end.child(div().w(px(72.)).child(field::input(&self.end_count)));
+                end = end.child(
+                    div()
+                        .id("repeat-end-count-field")
+                        .debug_selector(|| "repeat-end-count-field".into())
+                        .w(px(72.))
+                        .child(field::input(&self.end_count)),
+                );
             }
             if self.draft.end_type == 1 {
                 let end_text = if self.draft.end_param > 0 {
