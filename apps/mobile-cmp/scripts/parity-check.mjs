@@ -1170,6 +1170,10 @@ check('第六十二轮：详情内联子任务/评论表单 Ctrl+Enter 提交与
   r62Detail.includes('onValueChange = { draft = TextInputPolicy.limit(it) }') &&
   (r62Detail.match(/TextInputPolicy.isSubmitShortcut\(event.isCtrlPressed \|\| event.isMetaPressed, submitKey\)/g) || []).length >= 2 &&
   existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62DetailFormUiTest.kt')));
+check('第六十二轮：图片附件预览接入根 Overlay 栈，Esc/返回先关预览不退出详情',
+  r62Detail.includes('AttachmentPreviewOverlay(attachment) { overlay.dismiss() }') &&
+  !r62Detail.includes('preview?.let { attachment ->') &&
+  existsSync(join(appRoot, 'composeApp/src/desktopTest/kotlin/cn/wait/orbit/cmp/Round62PreviewBackUiTest.kt')));
 
 // 第六十二轮：共用弹层确认钮退场窗提交闸
 const r62Sheets = read('composeApp/src/commonMain/kotlin/cn/wait/orbit/cmp/ui/sheets/OrbitSheets.kt');

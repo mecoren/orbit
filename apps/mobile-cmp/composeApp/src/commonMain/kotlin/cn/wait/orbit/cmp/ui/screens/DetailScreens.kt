@@ -159,7 +159,6 @@ fun DetailScreen(
         return
     }
     val project = state.repo.project(task.projectId)
-    var preview by remember { mutableStateOf<Attachment?>(null) }
     // 历史取数档位对齐 Flutter：默认 30 条，满档可展到 core 上限 100。
     var activityLimit by remember { mutableStateOf(30) }
 
@@ -477,7 +476,11 @@ fun DetailScreen(
                                 .clickable {
                                     val bytes = attachment.dataBase64.unb64()
                                     if (isImage) {
-                                        preview = attachment
+                                        // 走根 Overlay 层栈：Esc/系统返回先关预览、不退出详情，
+                                        // 且预览期间全局快捷键让位（C61 弹层守卫同口径）。
+                                        overlay.show {
+                                            AttachmentPreviewOverlay(attachment) { overlay.dismiss() }
+                                        }
                                     } else {
                                         fileIO.openBytes(attachment.fileName, bytes, attachment.mimeType) { ok ->
                                             state.showToast(if (ok) "已打开附件" else "未找到可用应用，请导出后打开")
@@ -774,9 +777,6 @@ fun DetailScreen(
                 }
             }
         }
-        }
-        preview?.let { attachment ->
-            AttachmentPreviewOverlay(attachment) { preview = null }
         }
     }
 }
